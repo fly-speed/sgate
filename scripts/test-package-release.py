@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Check packaging preflight and failed builds without root access."""
+import os
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+class PackageReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="sgate-package-test-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = pathlib.Path(self.tmp.name) / "source with spaces"
+        (self.root / "package").mkdir(parents=True)
+        (self.root / "internal/buildinfo").mkdir(parents=True)
+        (self.root / "internal/buildinfo/version.go").write_text('const Version = "1.2.3"\n')
+        self.script = self.root / "package/package-release.sh"
+        shutil.copy2(ROOT / "package/package-release.sh", self.script)
+        self.bin = pathlib.Path(self.tmp.name) / "bin"
+        self.bin.mkdir()
+        self.output = pathlib.Path(self.tmp.name) / "output with spaces"
+        self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"])
+        self.env.pop("SUDO_USER", None)
+
+    def command(self, name, body):
+        path = self.bin / name
+        path.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
+        path.chmod(0o755)
+
+    def run_package(self):
+        return subprocess.run(
+            ["sh", str(self.script), "ubuntu", "amd64", str(self.output)],
+            env=self.env, capture_output=True, text=True,
+        )
+
+    def test_old_go_fails_before_creating_output(self):
+        self.command("go", "echo 'go version go1.18.1 linux/amd64'")
+        self.env["GO"] = str(self.bin / "go")
+        result = self.run_package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Go 1.24 or later is required", result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_missing_go_fails_before_creating_output(self):
+        self.env["GO"] = str(self.bin / "missing-go")
+        result = self.run_package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Go was not found", result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_invalid_output_directory(self):
+        self.command("go", "echo 'go version go1.26.11 linux/amd64'")
+        self.env["GO"] = str(self.bin / "go")
+        self.output.write_text("existing file")
+        result = self.run_package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Output directory is not writable", result.stderr)
+        self.assertEqual(self.output.read_text(), "existing file")
+
+    def test_failed_build_preserves_existing_release(self):
+        self.command("go", "echo 'go version go1.26.11 linux/amd64'")
+        self.env["GO"] = str(self.bin / "go")
+        self.command("git", "exit 0")
+        self.command("make", "exit 9")
+        self.output.mkdir()
+        archive = self.output / "sgate-1.2.3-ubuntu-amd64.tar.gz"
+        archive.write_text("previous release")
+        result = self.run_package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(archive.read_text(), "previous release")
+        self.assertFalse(pathlib.Path(str(archive) + ".sha256").exists())
+        self.assertFalse(list(self.output.glob(".sgate-package.*")))
+
+    def test_installer_help_without_installation_files(self):
+        installer = self.root / "install.sh"
+        shutil.copy2(ROOT / "package/install.sh", installer)
+        # There are no binaries or installation scripts in this fixture.
+        # Help must work without touching even an invalid installation target.
+        env = dict(self.env, PREFIX="relative/path", DESTDIR="relative/staging")
+        for option in ("--help", "-h"):
+            with self.subTest(option=option):
+                result = subprocess.run(["sh", str(installer), option],
+                                        env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for word in ("all", "client", "server", "PREFIX", "DESTDIR", "/opt/soft/sgate"):
+                    self.assertIn(word, result.stdout)
+                self.assertEqual(result.stderr, "")
+
+    def test_installer_rejects_extra_arguments(self):
+        result = subprocess.run(["sh", str(ROOT / "package/install.sh"), "client", "server"],
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("用法", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

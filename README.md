@@ -35,6 +35,8 @@ PREFIX="$HOME/.local/sgate" ./install.sh
 
 **从源码构建** 需要 Go 1.24 或更新版本。在仓库根目录运行 `make build`，将客户端、服务端和独立 `sgate-vpn` 编译到 `bin/`，再用 `sudo make install` 安装；跨平台打包可运行 `./package/package-release.sh ubuntu amd64` 或 `./package/package-release.sh macos arm64`。Windows 安装包构建入口是 `package\build-windows-installer.bat`。运行 `sgate-client -version` 查看版本，或用 `sgate-server -verbose` 同时查看构建时间。
 
+打包无需 sudo：在 `package/` 目录运行 `./package-release.sh ubuntu amd64`，归档和 SHA-256 校验文件默认输出到仓库的 `dist/`。第三个参数可指定其他有写权限的输出目录。可用 `GO=/绝对路径/go` 指定编译器。解压后运行 `./install.sh --help` 查看安装参数，运行 `sudo ./install.sh` 安装到 `/opt/soft/sgate`。
+
 ## 第一次跑通代理
 
 以下用同一台 macOS 或 Ubuntu 机器验证。默认模板让客户端的 `127.0.0.1:9000` 经服务端的 `127.0.0.1:8081` 访问后端 `127.0.0.1:8080`。若示例端口已被占用，请选用空闲端口，并同步修改两端的 `.cf`、客户端的 `conf/sgate-proxies.json` 和下方命令。
