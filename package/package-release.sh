@@ -22,11 +22,29 @@ esac
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 output=${3:-"$root/dist"}
-mkdir -p "$output"
-output=$(CDPATH= cd -- "$output" && pwd)
 version=$(sed -n 's/^const Version = "\([0-9][0-9.]*\)"$/\1/p' "$root/internal/buildinfo/version.go")
 [ -n "$version" ] || { printf '%s\n' 'Cannot determine the sgate release version.' >&2; exit 1; }
 name="sgate-$version-$platform-$arch"
+
+# Fail before creating an output directory when the selected Go is too old.
+go_command=${GO:-go}
+command -v "$go_command" >/dev/null 2>&1 || {
+    printf '%s\n' 'Go was not found. Install Go 1.24 or later, or set GO to its executable path.' >&2
+    exit 1
+}
+go_version=$("$go_command" version)
+if ! printf '%s\n' "$go_version" | awk '
+    { sub(/^go/, "", $3); split($3, v, "."); exit !(v[1] > 1 || (v[1] == 1 && v[2] >= 24)) }
+'; then
+    printf '%s\n' "Go 1.24 or later is required; selected: $go_version. Set GO to a newer executable path." >&2
+    exit 1
+fi
+
+if ! mkdir -p "$output" || [ ! -w "$output" ]; then
+    printf '%s\n' "Output directory is not writable: $output. Use the default dist/ directory or another user-writable directory." >&2
+    exit 1
+fi
+output=$(CDPATH= cd -- "$output" && pwd)
 
 # Never package local deployment settings or the shared key from the checkout.
 if ! git -C "$root" diff HEAD --quiet -- sgate-client.cf sgate-server.cf sgate-proxies.json samples; then
@@ -58,12 +76,7 @@ for file in LICENSE sgate-client.cf sgate-server.cf sgate-proxies.json \
     cp "$root/$file" "$package/$file"
 done
 
-cat > "$package/install.sh" <<'INSTALL'
-#!/bin/sh
-set -eu
-root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-exec sh "$root/scripts/install.sh" "$root" "$root/bin" "${PREFIX:-/opt/soft/sgate}" "${DESTDIR:-}" "${1:-all}"
-INSTALL
+cp "$root/package/install.sh" "$package/install.sh"
 chmod 0755 "$package/install.sh"
 
 cat > "$package/README.txt" <<README
@@ -71,6 +84,7 @@ sgate $version for $platform ($arch)
 
 Install both programs and the Web management files with sudo ./install.sh.
 Use ./install.sh client or ./install.sh server to install just one role.
+Run ./install.sh --help for role, directory and staging options (no sudo needed).
 Set PREFIX to override /opt/soft/sgate. Set DESTDIR for an offline staging install.
 The installer preserves existing configuration and keys, and never starts or restarts services.
 For a fresh installation, review conf/ before starting either service.

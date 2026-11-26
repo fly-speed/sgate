@@ -35,6 +35,8 @@ On **Windows**, run the installer and open **sgate Client** from the Start menu,
 
 To **build from source**, use Go 1.24 or later and run `make build` from the repository root, then `sudo make install`. The build produces the client, server, and standalone `sgate-vpn` in `bin/`. To build a release archive, run `./package/package-release.sh ubuntu amd64` or `./package/package-release.sh macos arm64`. On Windows, run `package\build-windows-installer.bat` to build the installer. Use `sgate-client -version` to show the version or `sgate-server -verbose` to include the build timestamp.
 
+Packaging does not require sudo: run `./package-release.sh ubuntu amd64` from `package/`. The archive and SHA-256 checksum default to the repository’s `dist/` directory. The optional third argument selects another writable output directory. Set `GO=/absolute/path/to/go` to select a compiler. Extract the archive and run `./install.sh --help` for installation options, or `sudo ./install.sh` to install into `/opt/soft/sgate`.
+
 ## Try TCP forwarding locally
 
 The installation templates forward client port `127.0.0.1:9000` through the server at `127.0.0.1:8081` to an HTTP backend at `127.0.0.1:8080`. If any example port is in use, choose a free port and update both `.cf` files, the client’s `conf/sgate-proxies.json`, and the commands below.
