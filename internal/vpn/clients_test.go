@@ -50,7 +50,12 @@ func TestServerClientTrafficIsolatedAcrossTransports(t *testing.T) {
 			second.ClientIP = netip.MustParseAddr("10.77.0.3")
 			second.Stats = &Stats{}
 			other, _, _ := startClient(t, second)
-			await(t, "both clients", func() bool { return len(s.Clients()) == 2 })
+			// The server registers peers before writing their welcome responses.
+			// Wait for client-side activation too; otherwise the TUN reader may
+			// consume and discard the test packet while its handshake finishes.
+			await(t, "both clients ready", func() bool {
+				return len(s.Clients()) == 2 && c.Stats.Snapshot().Active == 1 && second.Stats.Snapshot().Active == 1
+			})
 			for i, dev := range []*memoryDevice{local, other} {
 				ip := []string{"10.77.0.2", "10.77.0.3"}[i]
 				out := ipPacket(ip, "8.8.8.8", 60+i*40)

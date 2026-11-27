@@ -169,6 +169,39 @@ vpn-server = tcp://i18n.webcool.cn:8444/vpn
 
 独立 `sgate-vpn` CLI 对应服务端 `tcp-listen`（可与 `listen` 同时配置）、客户端 `server` URL；其余参数相同。Linux 隔离测试脚本新增 `--transport quic|tcp|wss`，可分别使用 `--delay-ms 100 --loss-percent 2` 比较同条件弱网数据转发、完整性、启停和清理。此脚本需要 Linux/root/network namespace，macOS 本轮没有实测该特权路径。
 
+### TCP / WSS 数据路径优化
+
+可靠传输只合并已经进入公平队列的 IP 包，不等待凑批；单包立即发送。每批最多 16 个包且包括 record 头的总长度不超过 8192 字节。各包仍使用原有 `recordIP` 类型和三字节 record 头，接收按长度逐条解析，不依赖 WebSocket 消息边界；旧端的 8192 字节 WSS 消息限制保持不变，可逐端升级。批次内继续执行逐包服务端策略校验，控制、保活与关闭消息共用写锁，避免与数据或短写交错。
+
+发送端复用连接写缓冲；接收端预留内部前缀，直接读取到最终缓冲，去掉整包追加复制。发送队列使用可复用的 flow 环形存储，保留 DRR 字节公平性、每流顺序、64 包容量、最长流溢出丢弃和可选过期策略。空 flow 缓存最多 64 个，不保留出队/丢弃包的负载；白噪音和 QUIC/UDP 的业务报文格式及准入行为不变。
+
+可复测调度、record 分配及本地 TLS/WSS 双向写入：
+
+```sh
+go test -mod=mod -race ./internal/vpn
+go test -mod=mod ./internal/vpn -run '^$' -bench '^BenchmarkVPN' -benchmem -benchtime=500ms -count=3
+```
+
+`BenchmarkVPNQueue` 与 `BenchmarkVPNRecordWrite` 分别隔离队列和 record 封装成本；`BenchmarkVPNRecordReceive` 使用内存管道测量接收。`BenchmarkVPNWSSBatch` 在真实本地 TLS/WSS 套接字上传输，每次迭代发送六个 1280 字节包，分别比较逐包与合批写入；接收端复用测试缓冲，包含 WSS/TLS 开销，不包含系统 TUN、内层 TCP、磁盘或公网弱网。基准不应启用 `-race`，也不能把其吞吐或耗时变化直接换算成生产环境 CPU 降幅。
+
+2026-11-27，Go 1.25.7 / macOS arm64 / Apple M4，以修改前源码快照和修改后源码各运行三次；1280 字节包的稳定分配结果如下（队列、发送缓冲已预热）：
+
+| 测量项 | 修改前 | 修改后 |
+| --- | ---: | ---: |
+| 队列单包入队、出队 | 5 allocs / 1392 B | 1 alloc / 1280 B |
+| 队列 64 包入队、出队 | 128 allocs / 89920 B | 64 allocs / 81920 B |
+| 单包 record 发送封装 | 1 alloc / 1408 B | 0 allocs / 0 B |
+| 单包 record 接收（内存管道） | 4 allocs / 2694 B | 2 allocs / 1411 B |
+
+同一机器上顺序运行修改前快照（`e770b89` 的三个生产文件）与修改后实现，三次样本的本地 TLS/WSS 耗时中位数如下。每次迭代均发送六个 1280 字节包，修改前逐包写入，修改后合批写入：
+
+| 方向 | 修改前 | 修改后 | 耗时下降 |
+| --- | ---: | ---: | ---: |
+| 客户端发送 | 21.952 μs | 6.688 μs | 约 69.5% |
+| 服务端发送 | 16.739 μs | 5.583 μs | 约 66.6% |
+
+六个已排队的 1280 字节 IP 包在正常完整写入时，从六次底层 `Write` 合并为一次，线上的各 record 字节保持兼容。上述分配是相应基准中的整体结果，不等于生产环境完整 VPN 数据路径的分配次数。Linux amd64 已交叉编译；Linux TUN 和真实公网链路的吞吐、CPU 秒/GiB、负载下 ping 仍需在部署机器验收。
+
 ## 编译、安装
 
 ```sh

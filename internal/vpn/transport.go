@@ -72,39 +72,52 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error) er
 			}
 		}()
 
-		send := func(packet []byte) error {
-			if c.server {
-				src, _, valid := ipv4(packet, c.MTU)
-				policy := c.Live.Snapshot()
-				if valid && src != c.Network.Addr().Next() {
-					clientSource := c.Network.Contains(src)
-					if (clientSource && !policy.AllowClientToClient) || (!clientSource && !publicDestination(src) && !policy.AllowPrivate) {
-						c.Stats.drops.Add(1)
-						return nil
+		reliable, _ := p.conn.(*recordConnection)
+		var batchStorage [reliableBatchPackets][]byte
+		send := func(packets [][]byte) error {
+			accepted := packets[:0]
+			total := 0
+			for _, packet := range packets {
+				if c.server {
+					src, _, valid := ipv4(packet, c.MTU)
+					policy := c.Live.Snapshot()
+					if valid && src != c.Network.Addr().Next() {
+						clientSource := c.Network.Contains(src)
+						if (clientSource && !policy.AllowClientToClient) || (!clientSource && !publicDestination(src) && !policy.AllowPrivate) {
+							c.Stats.drops.Add(1)
+							continue
+						}
 					}
 				}
-			}
-			if _, reliable := p.conn.(*recordConnection); !reliable && clampTCPMSS(packet, c.MTU) {
-				c.Stats.mssClamped.Add(1)
-			}
-			id++
-			var err error
-			if reliable, ok := p.conn.(*recordConnection); ok {
-				err = reliable.sendIP(packet)
-			} else {
-				err = fragments(packet, id, p.sendDatagram)
-			}
-			if err != nil {
-				var tooLarge *quic.DatagramTooLargeError
-				if errors.As(err, &tooLarge) {
-					c.Stats.drops.Add(1)
-					return nil
+				if reliable != nil {
+					accepted = append(accepted, packet)
+					total += len(packet)
+					continue
 				}
-				return err
+				if clampTCPMSS(packet, c.MTU) {
+					c.Stats.mssClamped.Add(1)
+				}
+				id++
+				if err := fragments(packet, id, p.sendDatagram); err != nil {
+					var tooLarge *quic.DatagramTooLargeError
+					if errors.As(err, &tooLarge) {
+						c.Stats.drops.Add(1)
+						continue
+					}
+					return err
+				}
+				total += len(packet)
 			}
-			c.Stats.tx.Add(uint64(len(packet)))
-			p.trafficTX.Add(uint64(len(packet)))
-			p.businessActivity()
+			if reliable != nil {
+				if err := reliable.sendIPs(accepted); err != nil {
+					return err
+				}
+			}
+			if total > 0 {
+				c.Stats.tx.Add(uint64(total))
+				p.trafficTX.Add(uint64(total))
+				p.businessActivity()
+			}
 			return nil
 		}
 
@@ -138,13 +151,20 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error) er
 			}
 			// Leave packets in the scheduler while QUIC is congested, so a
 			// bulk flow cannot fill the library FIFO ahead of new short flows.
-			if p.queue.len() > 0 {
+			if p.flow != nil && p.queue.len() > 0 {
 				if err := p.waitForAdmission(ctx, c.Stats); err != nil {
 					done <- err
 					return
 				}
 			}
-			if packet := p.queue.pop(time.Now(), c.Stats); packet != nil {
+			var packets [][]byte
+			if reliable != nil {
+				packets = p.queue.popBatch(batchStorage[:0], time.Now(), c.Stats, reliableBatchBytes, 3)
+			} else if packet := p.queue.pop(time.Now(), c.Stats); packet != nil {
+				packets = append(batchStorage[:0], packet)
+			}
+			if len(packets) > 0 {
+				packet := packets[0]
 				// Space out bulk UDP writes without pacing short packets or
 				// adding acknowledgements to the business data path.
 				if udp && len(packet) >= 500 && live.UDPSendInterval > 0 {
@@ -161,10 +181,14 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error) er
 					lastBulk = time.Now()
 				}
 				began := time.Now()
-				if len(packet) >= bulkSize {
-					p.noteNoisePressure(began)
+				for _, packet := range packets {
+					if len(packet) >= bulkSize {
+						p.noteNoisePressure(began)
+						break
+					}
 				}
-				err := send(packet)
+				err := send(packets)
+				clear(batchStorage[:])
 				ended := time.Now()
 				waited := ended.Sub(began)
 				storeMax(&c.Stats.sendWaitMax, uint64(waited))
