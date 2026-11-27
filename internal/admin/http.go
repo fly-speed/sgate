@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"sgate/internal/buildinfo"
 	"sgate/internal/configfile"
 	"sgate/internal/proxyconfig"
 	"sgate/internal/tunnel"
@@ -248,6 +249,7 @@ func (h *Handler) getStatus(w http.ResponseWriter, r *http.Request) {
 	_, ae := loadAccount(h.cfg.UsersFile)
 	s, e := h.readSession(r)
 	v := map[string]any{
+		"version":                 buildinfo.Version,
 		"setup_required":          os.IsNotExist(ae),
 		"authenticated":           e == nil,
 		"role":                    h.view.Role,
