@@ -2403,6 +2403,7 @@ async function refreshAuth() {
   const status = await api("status");
   if (authEpoch !== epoch) return;
   state = status;
+  renderVersion(state.version);
   $("dashboard").hidden = !state.authenticated;
   $("auth").hidden = state.authenticated;
   localText($("auth-error"), () => "");
@@ -2550,7 +2551,16 @@ async function loadConfig() {
   localText($("pending-label"), () => data.requires_restart ? t("已保存 · 待应用") : t("配置文件已同步"));
   renderRuntime(data.runtime || {});
 }
+function renderVersion(version) {
+  if (!version) return;
+  for (const id of ["auth-version", "side-version"]) {
+    const badge = $(id);
+    badge.textContent = "v" + version;
+    badge.hidden = false;
+  }
+}
 function renderRuntime(rt) {
+  renderVersion(rt.version);
   const buildInfo = $("build-info");
   buildInfo.hidden = !rt.version;
   localText(buildInfo, () => t("版本") + " " + (rt.version || "") + " · " +

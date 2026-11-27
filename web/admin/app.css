@@ -87,6 +87,16 @@ small {
   font-weight: 750;
   letter-spacing: -1px;
 }
+.brand-version {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.intro .brand-version {
+  color: #bed1cb;
+}
 .mark {
   display: inline-flex;
   align-items: center;
