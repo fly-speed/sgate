@@ -54,7 +54,7 @@ func diagnosticNetwork(n NetworkOptions, addresses map[string]netip.Addr) (Netwo
 	seen := map[netip.Addr]bool{}
 	for _, host := range diagnosticHosts {
 		ip, ok := addresses[host]
-		if !ok || !ip.Is4() || !publicDestination(ip) || ip == n.Endpoint || n.Network.Contains(ip) {
+		if !ok || !ip.Is4() || !publicDestination(ip) || ip == n.Endpoint || n.Network.Contains(ip) || whitelisted(n.IPWhitelist, ip) {
 			return n, fmt.Errorf("invalid public diagnostic address for %s", host)
 		}
 		if !seen[ip] {

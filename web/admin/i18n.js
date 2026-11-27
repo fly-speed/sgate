@@ -3,6 +3,8 @@
 // UI translations only: editable values and protocol/configuration keys are never translated.
 const sgateI18n = (() => {
   const messages = {
+    "IP 直连白名单": "IP bypass whitelist",
+    "例如：192.0.2.10,198.51.100.0/24,203.0.113.10-203.0.113.20": "Example: 192.0.2.10,198.51.100.0/24,203.0.113.10-203.0.113.20",
     "控制台": "CONTROL",
     "网络状态，一目了然": "YOUR NETWORK, IN VIEW",
     "TCP · WebSocket / QUIC · 加密传输": "TCP · WebSocket / QUIC · Encrypted",
@@ -1084,6 +1086,7 @@ const sgateI18n = (() => {
     "vpn-server": ["VPN 服务端 udp://、quic://、tcp:// 或 wss://主机:端口/vpn；UDP 使用共享密钥加密，业务包不重传，其余方式使用 TLS。保存后自动重连，已停止的 VPN 不会自动启动。", "VPN server udp://, quic://, tcp://, or wss://host:port/vpn URL; UDP uses shared-key encryption without payload retransmission; other transports use TLS"],
     "vpn-tls-ca": ["附加信任 CA；留空复用 tls-ca。自签名证书需要显式信任。", "additional trusted CA PEM file; empty reuses tls-ca; required for self-signed certificates"],
     "vpn-tls-skip-verify": ["信任服务端证书（跳过校验）。仅用于 QUIC、TCP、WSS；开启后无法验证服务端身份。", "skip server certificate verification for QUIC, TCP, and WSS; disables server identity verification"],
+    "vpn-ip-whitelist": ["直连 IP 白名单：逗号分隔 IPv4、CIDR 网段或起止范围（如 192.0.2.1-192.0.2.20）；优先于 VPN 和 DNS 路由，禁止与 VPN 子网重叠；需要自动管理网络，应用后重建路由。", "comma-separated IPv4 hosts, CIDRs or inclusive start-end ranges that bypass VPN; requires network management; must not overlap the VPN subnet"],
     "vpn-routes": ["逗号分隔 IPv4 路由；服务端外层地址保留物理出口。", "comma-separated IPv4 VPN routes; the outer server connection retains its physical route"],
     "vpn-dns": ["VPN IPv4 DNS，逗号分隔；留空不改 DNS。", "comma-separated IPv4 VPN DNS servers; empty leaves DNS unchanged"],
     "vpn-dns-service": ["macOS 网络服务名称；Linux 使用 resolvectl。", "macOS network service name; Linux uses resolvectl"],

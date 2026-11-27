@@ -90,3 +90,52 @@ func TestWindowsNetworkRejectsRecursiveEndpointBeforeMutation(t *testing.T) {
 		t.Fatal("recursive endpoint accepted")
 	}
 }
+
+func TestWindowsWhitelistNetwork(t *testing.T) {
+	o := windowsNetworkFixture()
+	o.IPWhitelist = []netip.Prefix{netip.MustParsePrefix("1.1.1.1/32"), netip.MustParsePrefix("198.51.100.0/24")}
+	added, removed := 0, 0
+	run := func(name string, args ...string) (string, error) {
+		script := decodedPowerShell(t, args)
+		switch {
+		case strings.Contains(script, "Find-NetRoute"):
+			return `{"InterfaceIndex":4,"InterfaceAlias":"Ethernet","NextHop":"192.168.1.1"}`, nil
+		case strings.Contains(script, "if (Get-NetRoute"):
+			return "existing", nil
+		case strings.Contains(script, "Get-NetAdapter"):
+			return "19", nil
+		case strings.Contains(script, "Set-DnsClientServerAddress"):
+			t.Fatal("assigned whitelisted DNS to tunnel")
+		}
+		if strings.Contains(script, "-NetRoute -InterfaceIndex 19") {
+			if strings.Contains(script, "New-NetRoute") {
+				added++
+			} else if strings.Contains(script, "Remove-NetRoute") {
+				removed++
+			}
+			_, tail, ok := strings.Cut(script, "-DestinationPrefix '")
+			if !ok {
+				t.Fatal(script)
+			}
+			raw, _, _ := strings.Cut(tail, "'")
+			prefix, err := netip.ParsePrefix(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, excluded := range o.IPWhitelist {
+				if prefix.Overlaps(excluded) {
+					t.Fatal("installed whitelisted route", script)
+				}
+			}
+		}
+		return "", nil
+	}
+	undo, err := applyWindowsNetwork(o, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo()
+	if added == 0 || removed != added {
+		t.Fatal("split routes not restored", added, removed)
+	}
+}

@@ -10,19 +10,20 @@ import (
 )
 
 type NetworkOptions struct {
-	recovery   *clientRecovery
-	Server     bool
-	Interface  string
-	Network    netip.Prefix
-	ClientIP   netip.Addr
-	MTU        int
-	Endpoint   netip.Addr
-	Routes     []netip.Prefix
-	DNS        []netip.Addr
-	DNSService string
-	Egress     string
-	BlockIPv6  bool
-	Logf       func(string, ...any)
+	recovery    *clientRecovery
+	Server      bool
+	Interface   string
+	Network     netip.Prefix
+	ClientIP    netip.Addr
+	MTU         int
+	Endpoint    netip.Addr
+	Routes      []netip.Prefix
+	IPWhitelist []netip.Prefix
+	DNS         []netip.Addr
+	DNSService  string
+	Egress      string
+	BlockIPv6   bool
+	Logf        func(string, ...any)
 }
 type commandRunner func(string, ...string) (string, error)
 

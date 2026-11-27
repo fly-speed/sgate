@@ -210,6 +210,9 @@ vpn-mode = disabled
     vpn-tls-ca = ''
     # Comma-separated IPv4 routes; the outer server endpoint retains its physical egress route.
     vpn-routes = 0.0.0.0/1,128.0.0.0/1
+    # 直连白名单：IPv4、CIDR 或起止范围，逗号分隔；应用后生效。
+    # 示例：192.0.2.10,198.51.100.0/24,203.0.113.10-203.0.113.20
+    vpn-ip-whitelist = ''
     # Comma-separated IPv4 DNS servers; empty leaves DNS unchanged.
     vpn-dns = 1.1.1.1
     # macOS network service name; Linux uses resolvectl.

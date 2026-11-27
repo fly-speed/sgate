@@ -25,6 +25,10 @@ func powershellArgs(script string) []string {
 func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 func applyWindowsNetwork(o NetworkOptions, run commandRunner) (cleanup func(), err error) {
+	o, err = o.withIPWhitelist()
+	if err != nil {
+		return nil, err
+	}
 	if o.Server {
 		return nil, errors.New("Windows VPN server network management is not supported")
 	}

@@ -12,6 +12,10 @@ import (
 
 func ApplyNetwork(o NetworkOptions) (cleanup func(), err error) { return applyNetwork(o, runCommand) }
 func applyNetwork(o NetworkOptions, run commandRunner) (cleanup func(), err error) {
+	o, err = o.withIPWhitelist()
+	if err != nil {
+		return nil, err
+	}
 	if o.Server {
 		return applyMacServerNetwork(o, run)
 	}
