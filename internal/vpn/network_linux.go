@@ -13,6 +13,10 @@ import (
 
 func ApplyNetwork(o NetworkOptions) (cleanup func(), err error) { return applyNetwork(o, runCommand) }
 func applyNetwork(o NetworkOptions, run commandRunner) (cleanup func(), err error) {
+	o, err = o.withIPWhitelist()
+	if err != nil {
+		return nil, err
+	}
 	t := &networkTransaction{run: run, logf: o.Logf}
 	defer func() {
 		if err != nil {
@@ -148,6 +152,11 @@ func applyNetwork(o NetworkOptions, run commandRunner) (cleanup func(), err erro
 			}
 		}
 		for _, route := range o.Routes {
+			// ip addr add already owns this connected subnet route. Whitelist
+			// subtraction can produce it even from an original full tunnel.
+			if route == o.Network {
+				continue
+			}
 			args := []string{"route", "add", route.String(), "dev", o.Interface}
 			if err = t.step("ip", args, t.reverse("ip", "route", "del", route.String(), "dev", o.Interface)); err != nil {
 				return nil, err

@@ -27,6 +27,7 @@ import (
 )
 
 type options struct {
+	ipWhitelist                                                                                           string
 	accountsFile, credentialsFile                                                                         string
 	requireAccount                                                                                        bool
 	tcpListen                                                                                             string
@@ -64,6 +65,7 @@ func parse(args []string) (options, error) {
 	fs.BoolVar(&o.private, "allow-private", false, "allow clients to reach private server-side destinations")
 	fs.BoolVar(&o.clientToClient, "allow-client-to-client", false, "allow VPN clients to communicate using VPN IPs (server)")
 	fs.BoolVar(&o.block6, "block-ipv6", true, "client routes IPv6 into unsupported TUN and discards it instead of bypassing VPN")
+	fs.StringVar(&o.ipWhitelist, "ip-whitelist", "", "client direct IPv4 hosts, CIDRs or inclusive start-end ranges, comma separated; requires manage-network")
 	fs.StringVar(&o.routes, "routes", "0.0.0.0/1,128.0.0.0/1", "client IPv4 prefixes to route into VPN; 0.0.0.0/0 is split into two routes")
 	fs.StringVar(&o.dns, "dns", "1.1.1.1", "client IPv4 DNS servers, comma separated; empty leaves DNS unchanged")
 	fs.StringVar(&o.dnsService, "dns-service", "Wi-Fi", "macOS network service whose DNS is temporarily changed")
@@ -205,6 +207,16 @@ func run(args []string) error {
 				netOptions.DNS = append(netOptions.DNS, ip)
 			}
 		}
+	}
+	if o.ipWhitelist != "" {
+		if o.role != "client" || !o.manage {
+			return errors.New("ip-whitelist requires client role and manage-network")
+		}
+		config.IPWhitelist, err = vpn.ParseIPWhitelist(o.ipWhitelist)
+		if err != nil {
+			return err
+		}
+		netOptions.IPWhitelist = config.IPWhitelist
 	}
 	// All flags, credentials and certificates are validated before opening a device.
 	if err := vpn.ValidateConfig(config, o.role == "server"); err != nil {

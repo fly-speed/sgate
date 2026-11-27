@@ -71,7 +71,7 @@ func configurationRules() map[string]configRule {
 	add("vpn-tcp-notsent-lowat", configRule{Type: "bytes", Min: "0", Max: "1048576", Hint: "Linux VPN TCP/WSS 套接字未发送数据水位，支持 K/M，0 使用系统默认，最大 1M。"})
 	add("server", configRule{Type: "url", Hint: "端口映射中的 ws://、wss:// 或 quic:// 远程地址。"})
 	add("vpn-server", configRule{Type: "vpn-url", Hint: "udp://、quic://、tcp:// 或 wss://主机:端口/vpn；UDP 对应 vpn-udp-listen，TCP/WSS 对应 vpn-tcp-listen。"})
-	add("vpn-network vpn-client-ip vpn-routes vpn-dns vpn-tun-name vpn-dns-service vpn-egress-interface", configRule{Type: "text", Hint: "由 VPN 配置校验器检查；保存不创建网络设备，应用后生效。"})
+	add("vpn-network vpn-client-ip vpn-routes vpn-ip-whitelist vpn-dns vpn-tun-name vpn-dns-service vpn-egress-interface", configRule{Type: "text", Hint: "由 VPN 配置校验器检查；保存不创建网络设备，应用后生效。"})
 	add("vpn-accounts-file vpn-credentials-file", configRule{Type: "file", Hint: "VPN 专用账号 JSON 文件；相对路径按配置文件目录解析，配置路径后启用账号认证。"})
 	add("vpn-key-file vpn-tls-cert vpn-tls-key vpn-tls-ca", configRule{Type: "file", Hint: "VPN 文件路径；留空复用同用途的代理密钥或 TLS 配置。"})
 	add("quic-mode", configRule{Type: "enum", Choices: []string{"native", "legacy"}, Hint: "QUIC 原生多流或旧版单流协议；修改后重启代理。"})
@@ -249,7 +249,7 @@ func validateFormAddress(value string, listen bool) error {
 // 只发布参数类型，不包含命令行的真实取值或密码。
 func argumentOptions(role string) map[string]configRule {
 	options := map[string]configRule{}
-	clientOnly := " vpn-credentials-file vpn-server vpn-client-ip vpn-tls-ca vpn-tls-skip-verify vpn-routes vpn-dns vpn-dns-service vpn-block-ipv6 quic-mode username proxies proxies-file addr send-addr allow-reverse tls-ca reconnect-min reconnect-max offline-timeout "
+	clientOnly := " vpn-credentials-file vpn-server vpn-client-ip vpn-tls-ca vpn-tls-skip-verify vpn-routes vpn-ip-whitelist vpn-dns vpn-dns-service vpn-block-ipv6 quic-mode username proxies proxies-file addr send-addr allow-reverse tls-ca reconnect-min reconnect-max offline-timeout "
 	serverOnly := " vpn-accounts-file vpn-quic-listen vpn-udp-listen vpn-tcp-listen vpn-tls-cert vpn-tls-key vpn-max-clients vpn-egress-interface vpn-allow-private vpn-allow-client-to-client quic-listen accounts-file target allowed-targets path tls-cert tls-key session-ttl max-sessions "
 	for key, rule := range configRules {
 		if (strings.Contains(key, "_") && key != "master_service") || key == "master_args" || strings.HasPrefix(key, "app_") {

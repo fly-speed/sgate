@@ -61,6 +61,7 @@ func Settings(role string) []Setting {
 		Setting{"vpn-tls-ca", "", "附加信任 CA；留空复用 tls-ca。自签名证书需要显式信任。", "additional trusted CA PEM file; empty reuses tls-ca; required for self-signed certificates"},
 		Setting{"vpn-tls-skip-verify", "false", "信任服务端证书（跳过校验）。仅用于 QUIC、TCP、WSS；开启后无法验证服务端身份。", "skip server certificate verification for QUIC, TCP, and WSS; disables server identity verification"},
 		Setting{"vpn-routes", "0.0.0.0/1,128.0.0.0/1", "逗号分隔 IPv4 路由；服务端外层地址保留物理出口。", "comma-separated IPv4 VPN routes; the outer server connection retains its physical route"},
+		Setting{"vpn-ip-whitelist", "", "直连 IP 白名单：逗号分隔 IPv4、CIDR 网段或起止范围（如 192.0.2.1-192.0.2.20）；优先于 VPN 和 DNS 路由，禁止与 VPN 子网重叠；需要自动管理网络，应用后重建路由。", "comma-separated IPv4 hosts, CIDRs or inclusive start-end ranges that bypass VPN; requires network management; must not overlap the VPN subnet"},
 		Setting{"vpn-dns", "1.1.1.1", "VPN IPv4 DNS，逗号分隔；留空不改 DNS。", "comma-separated IPv4 VPN DNS servers; empty leaves DNS unchanged"},
 		Setting{"vpn-dns-service", "Wi-Fi", "macOS 网络服务名称；Linux 使用 resolvectl。", "macOS network service name; Linux uses resolvectl"},
 		Setting{"vpn-block-ipv6", "true", "首版不转发 IPv6；将公网 IPv6 导入 TUN 后丢弃，避免绕过 VPN。", "route public IPv6 traffic to the TUN device and drop it to prevent bypass; IPv6 forwarding is not supported"})
@@ -295,6 +296,17 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 				}
 			}
 		}
+		p.Network.IPWhitelist, noiseErr = ParseIPWhitelist(get("vpn-ip-whitelist"))
+		if noiseErr == nil {
+			noiseErr = validateIPWhitelist(p.Network.IPWhitelist, network)
+		}
+		if noiseErr != nil {
+			return nil, invalidFields(noiseErr.Error(), "vpn-ip-whitelist")
+		}
+		if len(p.Network.IPWhitelist) > 0 && !p.Manage {
+			return nil, invalidFields("IP 白名单需要启用自动管理网络", "vpn-ip-whitelist", "vpn-manage-network")
+		}
+		p.Config.IPWhitelist = p.Network.IPWhitelist
 		if raw := get("vpn-dns"); raw != "" {
 			for _, r := range strings.Split(raw, ",") {
 				ip, e := netip.ParseAddr(strings.TrimSpace(r))

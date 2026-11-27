@@ -117,6 +117,12 @@ function renderConfigFields(fields, runtime, role) {
       const modeIndex = fields.findIndex(field => field.key === "vpn-mode");
       fields.splice(modeIndex + 1, 0, server);
     }
+    const whitelistIndex = fields.findIndex(field => field.key === "vpn-ip-whitelist");
+    if (whitelistIndex >= 0) {
+      const [whitelist] = fields.splice(whitelistIndex, 1);
+      const anchor = fields.findIndex(field => field.key === "vpn-server");
+      fields.splice(anchor >= 0 ? anchor + 1 : 0, 0, whitelist);
+    }
   }
   const container = $("config-fields");
   container.replaceChildren();
@@ -153,7 +159,9 @@ function renderConfigFields(fields, runtime, role) {
     label.htmlFor = id;
     const name = document.createElement("span");
     name.className = "config-key";
-    localText(name, () => configRole === "client" && field.key === "username"
+    localText(name, () => field.key === "vpn-ip-whitelist"
+      ? t("IP 直连白名单")
+      : configRole === "client" && field.key === "username"
       ? t("服务端账号") + " (username)"
       : configRole === "client" && field.key === "password"
         ? t("服务端密码") + " (password)" : field.key);
@@ -222,6 +230,9 @@ function renderConfigFields(fields, runtime, role) {
     }
     input.id = id;
     input.name = field.key;
+    if (field.key === "vpn-ip-whitelist") {
+      localAttr(input, "placeholder", () => t("例如：192.0.2.10,198.51.100.0/24,203.0.113.10-203.0.113.20"));
+    }
     input.setAttribute("aria-describedby", description.id);
     input.value = field.secret ? "" : field.value;
     if (field.secret) localAttr(input, "placeholder", () => t("已隐藏 · 不修改则保留原值"));
@@ -1600,6 +1611,7 @@ $("vpn-account-form").addEventListener("submit", (event) => {
 const vpnWizardLabels = {
   "vpn-mode": "运行模式",
   "vpn-server": "VPN 服务端地址",
+  "vpn-ip-whitelist": "IP 直连白名单",
   "vpn-tls-skip-verify": "信任服务端证书（跳过校验）",
   "vpn-key-file": "共享密钥文件",
   "vpn-tls-ca": "自定义 CA 证书文件",
@@ -1892,6 +1904,9 @@ function openVPNWizard() {
       input.spellcheck = false;
     }
     input.value = key === "vpn-mode" && entry.overridden ? appliedVPNMode : entry.original;
+    if (key === "vpn-ip-whitelist") {
+      localAttr(input, "placeholder", () => t("例如：192.0.2.10,198.51.100.0/24,203.0.113.10-203.0.113.20"));
+    }
     if (server && !entry.overridden && !input.value && vpnServerWizardDefaults[key]) {
       input.value = vpnServerWizardDefaults[key];
     }

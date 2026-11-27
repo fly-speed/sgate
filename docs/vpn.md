@@ -439,3 +439,20 @@ go -C tools/vpn-diagnose build -mod=mod -o /tmp/sgate-userspace-diagnose .
 隔离诊断工具可用 `-server tcp://域名:8444/vpn` 或 `-server wss://域名:8444/vpn` 临时覆盖现有客户端的 VPN 地址，不保存配置，便于在服务端升级后对照 Gmail 的真实资源；其余密钥、CA、子网和 MTU 继续取自原配置。
 
 新增传输的本机验证已通过：主项目竞态回归、TCP/WSS/QUIC 混合接入、认证与证书拒绝、重连、白噪音、异常帧和停机清理；另以两端用户态 TCP/IP 栈通过三种传输完整下载约 2 MiB HTTP 资源并完成 64 KiB 上传回显。可运行 `go -C tools/vpn-diagnose test -mod=mod -race ./...` 复测，该测试不创建系统 TUN 或修改路由。已生成 macOS arm64 与 Linux amd64 二进制；尚未部署美国服务器，也未用新 TCP/WSS 模式验收真实 Gmail。
+
+### IP 地址直连白名单
+
+客户端进入 Web 管理的「VPN 参数」，在 VPN 服务端地址下方的「IP 直连白名单」中填写；「VPN 配置向导 → 连接参数」也可设置。支持直接编辑、清空后保存，并通过「保存并应用」使路由生效。对应配置项为 `vpn-ip-whitelist`，也可在配置文件中加入：
+
+```ini
+vpn-manage-network = true
+vpn-ip-whitelist = 192.0.2.10,198.51.100.0/24,203.0.113.10-203.0.113.20
+```
+
+支持逗号分隔的单个 IPv4 地址、CIDR 网段、起止 IP 范围（包含两端）。留空关闭。保存并应用，或保存后重启 VPN，使路由生效。Linux、macOS、Windows 客户端均支持。
+
+白名单优先于 `vpn-routes` 和 VPN DNS 的隧道路由：匹配的目的地址从所有本客户端 VPN 路由中排除，沿系统原有路由直连；其余地址继续按原配置走 VPN。白名单中的 DNS 地址不会被设为隧道 DNS；若配置的 VPN DNS 全部命中白名单，则保留原系统 DNS。应用直接访问这些 DNS 地址时也走原系统路由。即使其他规则将白名单流量送入本客户端 TUN，发送前也会拦截，禁止通过 VPN 转发。若原有网络无法到达目标，则连接失败，不回退到 VPN。
+
+白名单仅支持 IPv4，且不得与 `vpn-network` 虚拟子网重叠；格式错误、逆序范围或关闭自动管理网络时，配置校验会拒绝启用白名单。IPv6 仍由 `vpn-block-ipv6` 控制。内置 VPN 诊断若解析到白名单地址会报错，避免诊断覆盖直连规则。
+
+独立 `sgate-vpn` 使用 `ip-whitelist` / `-ip-whitelist`，并保持 `manage-network = true`。

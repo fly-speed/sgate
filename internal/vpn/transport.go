@@ -722,9 +722,9 @@ func RunClient(parent context.Context, config Config, dev Device) error {
 				}
 				return
 			}
-			src, _, ok := ipv4(buffer[:n], c.MTU)
+			src, dst, ok := ipv4(buffer[:n], c.MTU)
 			p := active.Load()
-			if !ok || p == nil || src != p.ip {
+			if !ok || p == nil || src != p.ip || whitelisted(c.IPWhitelist, dst) {
 				c.Stats.drops.Add(1)
 				continue
 			}

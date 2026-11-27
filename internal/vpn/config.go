@@ -43,6 +43,7 @@ type Config struct {
 	accountPath                string
 	Network                    netip.Prefix
 	ClientIP                   netip.Addr
+	IPWhitelist                []netip.Prefix
 	MTU                        int
 	MaxClients                 int
 	AllowPrivate               bool
@@ -133,6 +134,11 @@ func (c Config) normalized(server bool) (Config, error) {
 	}
 	if !c.Network.Addr().Is4() || c.Network.Bits() < 16 || c.Network.Bits() > 30 || c.Network != c.Network.Masked() {
 		return c, errors.New("VPN network must be a canonical IPv4 /16../30 prefix")
+	}
+	if !server {
+		if err := validateIPWhitelist(c.IPWhitelist, c.Network); err != nil {
+			return c, err
+		}
 	}
 	if c.MTU == 0 {
 		c.MTU = 1280

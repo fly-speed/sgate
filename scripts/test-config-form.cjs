@@ -3291,3 +3291,38 @@ test("client/server parameter descriptions and VPN wizard help switch languages 
     }
   }
 });
+
+test("client whitelist is prominent, editable and saved through VPN settings", async () => {
+  const {context,elements} = await page();
+  elements.get("traffic-chart").clientWidth = 0;
+  context.whitelistFields = [
+    {key:"vpn-ip-whitelist",value:"192.0.2.10",group:"独立 VPN",validation:{type:"text"}},
+    {key:"vpn-mode",value:"only",group:"独立 VPN",validation:{type:"enum",choices:["disabled","both","only"]}},
+    {key:"vpn-server",value:"quic://vpn.example.com:8444/vpn",group:"独立 VPN",validation:{type:"vpn-url"}},
+  ];
+  vm.runInContext('state={role:"client"}; renderConfigFields(whitelistFields,{},"client"); revision="r1"',context);
+  const order = JSON.parse(vm.runInContext('JSON.stringify(configInputs.map(entry=>entry.key))',context));
+  assert.equal(order.indexOf("vpn-ip-whitelist"),order.indexOf("vpn-server")+1);
+  const entry = vm.runInContext('configInputs.find(entry=>entry.key==="vpn-ip-whitelist")',context);
+  const group = elements.get("config-fields").children.find(item=>item.configSection==="vpn");
+  const label = group.children.find(row=>row.children?.[1]?.children?.includes(entry.input)).children[0].children[0];
+  assert.equal(label.textContent,"IP 直连白名单");
+  assert.match(entry.input.placeholder,/192\.0\.2\.10.*198\.51\.100\.0\/24.*203\.0\.113\.10-203\.0\.113\.20/);
+  vm.runInContext('sgateI18n.setLanguage("en")',context);
+  assert.equal(label.textContent,"IP bypass whitelist");
+  assert.equal(entry.input.value,"192.0.2.10");
+  const requests=[];
+  context.api=async (_,options)=>{requests.push(JSON.parse(options.body));return {revision:"r"+(requests.length+1)}};
+  entry.input.value="192.0.2.10,198.51.100.0/24,203.0.113.10-203.0.113.20";
+  entry.input.listeners.input();
+  await vm.runInContext('saveConfigField(configInputs.find(entry=>entry.key==="vpn-ip-whitelist"))',context);
+  assert.deepEqual(requests[0].fields,{"vpn-ip-whitelist":entry.input.value});
+  assert.equal(entry.dirty,false);
+  vm.runInContext('openVPNWizard()',context);
+  assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-ip-whitelist").input.value',context),entry.input.value);
+  assert.match(vm.runInContext('vpnWizard.fields.get("vpn-ip-whitelist").input.placeholder',context),/^Example:/);
+  entry.input.value="";
+  entry.input.listeners.input();
+  await vm.runInContext('saveConfigField(configInputs.find(entry=>entry.key==="vpn-ip-whitelist"))',context);
+  assert.deepEqual(requests[1].fields,{"vpn-ip-whitelist":""});
+});
