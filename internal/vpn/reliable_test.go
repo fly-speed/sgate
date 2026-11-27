@@ -197,3 +197,35 @@ func TestStableClientIdentityReplacesStaleSessionAcrossTransports(t *testing.T) 
 	local.out <- packet
 	receivePacket(t, remote, packet)
 }
+
+func TestReliableVPNBatchedDuplexPreservesFlowOrder(t *testing.T) {
+	for _, wire := range []string{"tcp", "wss"} {
+		t.Run(wire, func(t *testing.T) {
+			server, cfg, remote := fixtureWire(t, 4, NoiseConfig{}, wire, func(c *Config) { c.MTU = 1500 })
+			local, _, _ := startClient(t, cfg)
+			await(t, "authenticated reliable VPN", func() bool { return cfg.Stats.Snapshot().Active == 1 })
+			for round := 0; round < 8; round++ {
+				var out, in [32][]byte
+				for n := range out {
+					out[n] = queuePacket(1000, 1500)
+					out[n][24], out[n][25] = byte(round), byte(n)
+					in[n] = append([]byte(nil), out[n]...)
+					copy(in[n][12:20], []byte{8, 8, 8, 8, 10, 77, 0, 2})
+					local.out <- out[n]
+					remote.out <- in[n]
+				}
+				for n := range out {
+					receivePacket(t, remote, out[n])
+					receivePacket(t, local, in[n])
+				}
+			}
+			await(t, "reliable bulk accounting", func() bool {
+				a, b := cfg.Stats.Snapshot(), server.cfg.Stats.Snapshot()
+				return a.TX == 8*32*1500 && a.RX == a.TX && b.RX == a.TX && b.TX == a.TX
+			})
+			if cfg.Stats.Snapshot().Drops != 0 || server.cfg.Stats.Snapshot().Drops != 0 {
+				t.Fatal("reliable batch dropped packets")
+			}
+		})
+	}
+}

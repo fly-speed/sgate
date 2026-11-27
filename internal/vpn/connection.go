@@ -190,6 +190,11 @@ func (c *websocketConn) SetWriteDeadline(t time.Time) error {
 func (c *websocketConn) LocalAddr() net.Addr  { return c.UnderlyingConn().LocalAddr() }
 func (c *websocketConn) RemoteAddr() net.Addr { return c.UnderlyingConn().RemoteAddr() }
 
+// Old WSS peers limit each binary message to 8192 bytes. Batches contain
+// ordinary v1 records and never require a new record type or negotiation.
+const reliableBatchBytes = 8192
+const reliableBatchPackets = 16
+
 const recordControl = 1
 const recordPacket = 2
 const recordFIN = 3
@@ -205,6 +210,7 @@ type recordConnection struct {
 	control        *recordControlChannel
 	packets        chan []byte
 	writeMu        sync.Mutex
+	writeBuffer    []byte // protected by writeMu; contains only synchronous writes
 	once           sync.Once
 	errMu          sync.Mutex
 	err            error
@@ -264,10 +270,17 @@ func (c *recordConnection) write(kind byte, p []byte) error {
 	if c.ctx.Err() != nil {
 		return c.failure()
 	}
-	data := make([]byte, 3+len(p))
-	data[0] = kind
-	binary.BigEndian.PutUint16(data[1:3], uint16(len(p)))
-	copy(data[3:], p)
+	c.writeBuffer = appendRecord(c.writeBuffer[:0], kind, p)
+	return c.writeLocked(c.writeBuffer)
+}
+func appendRecord(dst []byte, kind byte, p []byte) []byte {
+	dst = append(dst, kind, byte(len(p)>>8), byte(len(p)))
+	return append(dst, p...)
+}
+
+// The caller holds writeMu through the complete synchronous write, so control,
+// keepalive and close records cannot interleave with a partial data batch.
+func (c *recordConnection) writeLocked(data []byte) error {
 	for len(data) > 0 {
 		n, err := c.raw.Write(data)
 		if err != nil {
@@ -282,6 +295,36 @@ func (c *recordConnection) write(kind byte, p []byte) error {
 	}
 	return nil
 }
+func (c *recordConnection) sendIPs(packets [][]byte) error {
+	total := 0
+	for _, p := range packets {
+		if len(p) < 20 || len(p) > 1500 {
+			return errors.New("invalid VPN IP record length")
+		}
+		total += 3 + len(p)
+	}
+	if total > reliableBatchBytes {
+		return errors.New("VPN IP batch too large")
+	}
+	if total == 0 {
+		return nil
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.ctx.Err() != nil {
+		return c.failure()
+	}
+	if cap(c.writeBuffer) < total {
+		c.writeBuffer = make([]byte, 0, total)
+	}
+	data := c.writeBuffer[:0]
+	for _, p := range packets {
+		data = appendRecord(data, recordIP, p)
+	}
+	c.writeBuffer = data
+	return c.writeLocked(data)
+}
+
 func (c *recordConnection) SendDatagram(p []byte) error { return c.write(recordPacket, p) }
 
 // Reliable transports carry one whole IP packet, avoiding UDP fragment expiry
@@ -329,8 +372,17 @@ func (c *recordConnection) readRecords() {
 			c.finish(errors.New("invalid VPN record length"))
 			return
 		}
-		p := make([]byte, n)
-		if _, err := io.ReadFull(c.raw, p); err != nil {
+		// Reserve the internal prefix up front; read IP bytes directly into
+		// their final buffer instead of copying the complete packet again.
+		prefix := 0
+		if h[0] == recordIP {
+			prefix = 2
+		}
+		p := make([]byte, prefix+n)
+		if prefix != 0 {
+			p[0], p[1] = 2, 0
+		}
+		if _, err := io.ReadFull(c.raw, p[prefix:]); err != nil {
 			c.finish(err)
 			return
 		}
@@ -341,7 +393,7 @@ func (c *recordConnection) readRecords() {
 			}
 		case recordIP:
 			select {
-			case c.packets <- append([]byte{2, 0}, p...):
+			case c.packets <- p:
 			case <-c.ctx.Done():
 				return
 			}

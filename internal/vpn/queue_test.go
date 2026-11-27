@@ -1,6 +1,7 @@
 package vpn
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"sync"
@@ -222,5 +223,124 @@ func TestVPNQueueDefaultDoesNotExpireDuringCongestion(t *testing.T) {
 	}
 	if q.len() != queueSize || s.Snapshot().QueuePeak > queueSize || s.Snapshot().QueueOverflow == 0 {
 		t.Fatal("disabling expiry removed the capacity bound", s.Snapshot())
+	}
+}
+
+func TestVPNQueueBatchMatchesDRROrderAndWireBudget(t *testing.T) {
+	q, reference, s := newPacketQueue(0), newPacketQueue(0), &Stats{}
+	now := time.Now()
+	for i := 0; i < queueSize; i++ {
+		size := []int{1500, 300, 60}[i%3]
+		packet := queuePacket(uint16(1000+i%3), size)
+		packet[24] = byte(i)
+		q.push(packet, now, s)
+		reference.push(packet, now, &Stats{})
+	}
+	var storage [reliableBatchPackets][]byte
+	for q.len() > 0 {
+		batch := q.popBatch(storage[:0], now, s, reliableBatchBytes, 3)
+		if len(batch) == 0 {
+			t.Fatal("batch made no progress")
+		}
+		size := 0
+		for _, p := range batch {
+			size += len(p) + 3
+			if want := reference.pop(now, &Stats{}); !bytes.Equal(p, want) {
+				t.Fatal("batch changed DRR order")
+			}
+		}
+		if size > reliableBatchBytes {
+			t.Fatal("batch exceeds old WSS limit", size)
+		}
+	}
+	if reference.len() != 0 {
+		t.Fatal("batch lost packets")
+	}
+}
+
+func TestVPNQueueRingWrapExpiryAndBoundedReuse(t *testing.T) {
+	q, s := newPacketQueue(time.Second), &Stats{}
+	now := time.Now()
+	for round := 0; round < 10; round++ {
+		for i := 0; i < queueSize; i++ {
+			p := queuePacket(1000, 60)
+			p[24] = byte(i)
+			q.push(p, now, s)
+		}
+		for i := 0; i < 32; i++ {
+			if p := q.pop(now, s); p[24] != byte(i) {
+				t.Fatal("ring reordered")
+			}
+		}
+		for i := 64; i < 96; i++ {
+			p := queuePacket(1000, 60)
+			p[24] = byte(i)
+			q.push(p, now.Add(time.Second/2), s)
+		}
+		// Expire only the old half of a wrapped ring.
+		for i := 64; i < 96; i++ {
+			if p := q.pop(now.Add(time.Second+1), s); p == nil || p[24] != byte(i) {
+				t.Fatal("wrapped expiry lost fresh packet")
+			}
+		}
+		if q.len() != 0 || len(q.free) != 1 || len(q.flows) != 0 {
+			t.Fatal("flow storage was not reused")
+		}
+		for _, slot := range q.free[0].packets {
+			if slot.data != nil {
+				t.Fatal("ring retained packet payload")
+			}
+		}
+	}
+	if s.Snapshot().QueueExpired != 320 {
+		t.Fatal("wrong expiry accounting", s.Snapshot())
+	}
+	// Distinct one-packet flows exercise bounded recycling and deficit reset.
+	for i := 0; i < 1000; i++ {
+		q.push(queuePacket(uint16(i), 60), now, s)
+		if q.pop(now, s) == nil {
+			t.Fatal("recycled flow stalled")
+		}
+	}
+	if len(q.free) != 1 || q.free[0].deficit != 0 {
+		t.Fatal("idle flow cache grew or kept credit")
+	}
+}
+
+func TestVPNQueueBatchDoesNotRemovePacketThatCannotFit(t *testing.T) {
+	q, s := newPacketQueue(0), &Stats{}
+	now := time.Now()
+	q.push(queuePacket(1000, 1500), now, s)
+	q.push(queuePacket(1000, 1500), now, s)
+	var storage [16][]byte
+	if batch := q.popBatch(storage[:0], now, s, 1503, 3); len(batch) != 1 || q.len() != 1 {
+		t.Fatal("wire budget lost a packet")
+	}
+	if batch := q.popBatch(storage[:0], now, s, 1502, 3); len(batch) != 0 || q.len() != 1 {
+		t.Fatal("oversized head was dequeued")
+	}
+	if batch := q.popBatch(storage[:0], now, s, 1503, 3); len(batch) != 1 || q.len() != 0 {
+		t.Fatal("budget blocked subsequent batch")
+	}
+}
+
+func TestVPNQueueOverflowRecyclesEmptyFlowsWithinBound(t *testing.T) {
+	q, stats, now := newPacketQueue(0), &Stats{}, time.Now()
+	for i := 0; i < queueSize*10; i++ {
+		q.push(queuePacket(uint16(i), 60), now, stats)
+		if len(q.flows)+len(q.free) > queueSize || q.len() > queueSize {
+			t.Fatal("flow cache exceeded packet bound")
+		}
+	}
+	if stats.Snapshot().QueueOverflow != queueSize*9 {
+		t.Fatal("wrong overflow count")
+	}
+	for i := 0; i < queueSize; i++ {
+		if q.pop(now, stats) == nil {
+			t.Fatal("overflow stranded a flow")
+		}
+	}
+	if len(q.flows) != 0 || len(q.free) != queueSize || q.len() != 0 {
+		t.Fatal("empty flows not recycled")
 	}
 }

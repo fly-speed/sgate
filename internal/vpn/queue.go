@@ -20,11 +20,14 @@ type queuedPacket struct {
 type packetFlow struct {
 	key     flowKey
 	packets []queuedPacket
+	head    int
+	count   int
 	deficit int
 }
 type packetQueue struct {
 	mu     sync.Mutex
 	flows  []*packetFlow
+	free   []*packetFlow
 	count  int
 	ready  chan struct{}
 	maxAge time.Duration
@@ -32,7 +35,11 @@ type packetQueue struct {
 }
 
 func newPacketQueue(maxAge time.Duration, live ...*LiveSettings) *packetQueue {
-	q := &packetQueue{ready: make(chan struct{}, 1), maxAge: maxAge}
+	q := &packetQueue{
+		flows: make([]*packetFlow, 0, queueSize),
+		free:  make([]*packetFlow, 0, queueSize),
+		ready: make(chan struct{}, 1), maxAge: maxAge,
+	}
 	if len(live) > 0 {
 		q.live = live[0]
 	}
@@ -70,9 +77,34 @@ func storeMax(v *atomic.Uint64, n uint64) {
 		}
 	}
 }
+
+// Each flow owns a reusable ring. Empty flows are recycled in a bounded cache;
+// packet payload ownership still transfers to the caller of pop.
+func (f *packetFlow) front() queuedPacket { return f.packets[f.head] }
+func (f *packetFlow) take() queuedPacket {
+	p := f.front()
+	f.packets[f.head] = queuedPacket{}
+	f.head = (f.head + 1) % len(f.packets)
+	f.count--
+	return p
+}
+func (f *packetFlow) put(p queuedPacket) {
+	if f.count == len(f.packets) {
+		ring := make([]queuedPacket, max(4, min(queueSize, 2*len(f.packets))))
+		for i := 0; i < f.count; i++ {
+			ring[i] = f.packets[(f.head+i)%len(f.packets)]
+		}
+		f.packets, f.head = ring, 0
+	}
+	f.packets[(f.head+f.count)%len(f.packets)] = p
+	f.count++
+}
+func (q *packetQueue) recycle(f *packetFlow) {
+	f.key, f.head, f.deficit = flowKey{}, 0, 0
+	q.free = append(q.free, f)
+}
 func (q *packetQueue) dropHead(f *packetFlow, stats *Stats, expired bool) {
-	f.packets[0] = queuedPacket{}
-	f.packets = f.packets[1:]
+	f.take()
 	q.count--
 	stats.drops.Add(1)
 	if expired {
@@ -86,13 +118,20 @@ func (q *packetQueue) prune(now time.Time, stats *Stats) {
 	if q.live != nil {
 		maxAge = q.live.Snapshot().QueueMaxAge
 	}
+	// Pop and overflow remove empty flows immediately. With expiry disabled
+	// (the default), there is no need to scan all active flows on every packet.
+	if maxAge <= 0 {
+		return
+	}
 	active := q.flows[:0]
 	for _, f := range q.flows {
-		for maxAge > 0 && len(f.packets) > 0 && now.Sub(f.packets[0].at) > maxAge {
+		for maxAge > 0 && f.count > 0 && now.Sub(f.front().at) > maxAge {
 			q.dropHead(f, stats, true)
 		}
-		if len(f.packets) > 0 {
+		if f.count > 0 {
 			active = append(active, f)
+		} else {
+			q.recycle(f)
 		}
 	}
 	clear(q.flows[len(active):])
@@ -105,14 +144,17 @@ func (q *packetQueue) push(packet []byte, now time.Time, stats *Stats) {
 	key := packetFlowKey(packet)
 	// Drop from the longest flow, allowing a new short flow to enter a full queue.
 	if q.count >= queueSize {
-		largest := q.flows[0]
-		for _, f := range q.flows {
-			if len(f.packets) > len(largest.packets) {
-				largest = f
+		largestIndex := 0
+		for i, f := range q.flows {
+			if f.count > q.flows[largestIndex].count {
+				largestIndex = i
 			}
 		}
+		largest := q.flows[largestIndex]
 		q.dropHead(largest, stats, false)
-		q.prune(now, stats)
+		if largest.count == 0 {
+			q.removeFlow(largestIndex)
+		}
 	}
 	var flow *packetFlow
 	for _, f := range q.flows {
@@ -122,15 +164,25 @@ func (q *packetQueue) push(packet []byte, now time.Time, stats *Stats) {
 		}
 	}
 	if flow == nil {
-		flow = &packetFlow{key: key}
+		if n := len(q.free); n > 0 {
+			flow = q.free[n-1]
+			q.free[n-1] = nil
+			q.free = q.free[:n-1]
+		} else {
+			flow = &packetFlow{}
+		}
+		flow.key = key
 		q.flows = append(q.flows, flow)
 	}
-	flow.packets = append(flow.packets, queuedPacket{append([]byte(nil), packet...), now})
+	wasEmpty := q.count == 0
+	flow.put(queuedPacket{append([]byte(nil), packet...), now})
 	q.count++
 	storeMax(&stats.queuePeak, uint64(q.count))
-	select {
-	case q.ready <- struct{}{}:
-	default:
+	if wasEmpty {
+		select {
+		case q.ready <- struct{}{}:
+		default:
+		}
 	}
 }
 func (q *packetQueue) len() int { q.mu.Lock(); defer q.mu.Unlock(); return q.count }
@@ -138,27 +190,56 @@ func (q *packetQueue) pop(now time.Time, stats *Stats) []byte {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.prune(now, stats)
+	return q.popLocked(now, stats, 0, 0)
+}
+
+// popBatch takes only already queued packets, in exactly the same DRR order as
+// pop. A wire-byte budget bounds both head-of-line blocking and WSS message size.
+// A packet that does not fit stays at the scheduler head, without re-enqueuing.
+func (q *packetQueue) popBatch(dst [][]byte, now time.Time, stats *Stats, maxBytes, overhead int) [][]byte {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.prune(now, stats)
+	for len(dst) < cap(dst) && maxBytes > overhead {
+		p := q.popLocked(now, stats, maxBytes, overhead)
+		if p == nil {
+			break
+		}
+		dst = append(dst, p)
+		maxBytes -= len(p) + overhead
+	}
+	return dst
+}
+func (q *packetQueue) popLocked(now time.Time, stats *Stats, maxBytes, overhead int) []byte {
 	for len(q.flows) > 0 {
 		f := q.flows[0]
-		if f.deficit < len(f.packets[0].data) {
+		if f.deficit < len(f.front().data) {
 			f.deficit += flowQuantum
-			q.flows = append(q.flows[1:], f)
+			copy(q.flows, q.flows[1:])
+			q.flows[len(q.flows)-1] = f
 			continue
 		}
-		packet := f.packets[0]
-		f.packets[0] = queuedPacket{}
-		f.packets = f.packets[1:]
+		if maxBytes > 0 && len(f.front().data)+overhead > maxBytes {
+			return nil
+		}
+		packet := f.take()
 		f.deficit -= len(packet.data)
 		q.count--
-		if len(f.packets) == 0 {
-			q.flows[0] = nil
-			q.flows = q.flows[1:]
+		if f.count == 0 {
+			q.removeFlow(0)
 		}
-		wait := now.Sub(packet.at)
-		if wait > 0 {
+		if wait := now.Sub(packet.at); wait > 0 {
 			storeMax(&stats.queueWaitMax, uint64(wait))
 		}
 		return packet.data
 	}
 	return nil
+}
+
+func (q *packetQueue) removeFlow(index int) {
+	f := q.flows[index]
+	copy(q.flows[index:], q.flows[index+1:])
+	q.flows[len(q.flows)-1] = nil
+	q.flows = q.flows[:len(q.flows)-1]
+	q.recycle(f)
 }
