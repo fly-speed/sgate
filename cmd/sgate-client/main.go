@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"runtime"
 	"sgate/internal/cli"
 	"sgate/internal/clientcontrol"
 	"sgate/internal/vpn"
@@ -68,6 +69,9 @@ func run() error {
 		return err
 	}
 	defer service.Close()
+	// The framework loads app_threads during Init, after app.NewClient has
+	// applied CPU affinity. Log here to report the final Go scheduler count.
+	log.Printf("go-service CPU layout: GOMAXPROCS=%d", runtime.GOMAXPROCS(0))
 	cli.LogClientConfigWarnings(flag.CommandLine)
 	service.AcceptHandler = proxy.Accept
 	service.CloseHandler = proxy.Closed

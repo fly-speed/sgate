@@ -61,7 +61,10 @@ func bindProcessCPU(cpu int) error {
 			changed = true
 		}
 		if !changed {
-			log.Printf("process CPU affinity: logical CPU %d", cpu)
+			// Binding OS threads does not change GOMAXPROCS. In particular,
+			// compatibility defaults can disable Go's automatic CPU-limit updates.
+			// Report both so a single-CPU deployment can verify app_threads too.
+			log.Printf("process CPU affinity: logical CPU %d; GOMAXPROCS at bind=%d", cpu, runtime.GOMAXPROCS(0))
 			return nil
 		}
 		runtime.Gosched()
