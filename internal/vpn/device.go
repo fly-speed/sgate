@@ -6,11 +6,13 @@ import (
 	"io"
 	"os"
 	"sync"
+	"syscall"
 )
 
 type TUN struct {
 	backend         io.ReadWriteCloser
 	file            *os.File
+	raw             syscall.RawConn // Linux nonblocking batch reader; nil on other backends
 	name            string
 	framed          bool
 	readMu, writeMu sync.Mutex

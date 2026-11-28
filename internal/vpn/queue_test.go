@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -227,34 +228,39 @@ func TestVPNQueueDefaultDoesNotExpireDuringCongestion(t *testing.T) {
 }
 
 func TestVPNQueueBatchMatchesDRROrderAndWireBudget(t *testing.T) {
-	q, reference, s := newPacketQueue(0), newPacketQueue(0), &Stats{}
-	now := time.Now()
-	for i := 0; i < queueSize; i++ {
-		size := []int{1500, 300, 60}[i%3]
-		packet := queuePacket(uint16(1000+i%3), size)
-		packet[24] = byte(i)
-		q.push(packet, now, s)
-		reference.push(packet, now, &Stats{})
-	}
-	var storage [reliableBatchPackets][]byte
-	for q.len() > 0 {
-		batch := q.popBatch(storage[:0], now, s, reliableBatchBytes, 3)
-		if len(batch) == 0 {
-			t.Fatal("batch made no progress")
-		}
-		size := 0
-		for _, p := range batch {
-			size += len(p) + 3
-			if want := reference.pop(now, &Stats{}); !bytes.Equal(p, want) {
-				t.Fatal("batch changed DRR order")
+	for _, limit := range []int{reliableBatchBytes, reliableTLSBatchBytes} {
+		t.Run(fmt.Sprint(limit), func(t *testing.T) {
+			q, reference, s := newPacketQueue(0), newPacketQueue(0), &Stats{}
+			now := time.Now()
+			for i := 0; i < queueSize; i++ {
+				size := []int{1500, 300, 60}[i%3]
+				packet := queuePacket(uint16(1000+i%3), size)
+				packet[24] = byte(i)
+				q.push(packet, now, s)
+				reference.push(packet, now, &Stats{})
 			}
-		}
-		if size > reliableBatchBytes {
-			t.Fatal("batch exceeds old WSS limit", size)
-		}
-	}
-	if reference.len() != 0 {
-		t.Fatal("batch lost packets")
+			var storage [reliableBatchPackets][]byte
+			for q.len() > 0 {
+				batch := q.popBatch(storage[:0], now, s, limit, 3)
+				if len(batch) == 0 {
+					t.Fatal("batch made no progress")
+				}
+				size := 0
+				for _, p := range batch {
+					size += len(p) + 3
+					if want := reference.pop(now, &Stats{}); !bytes.Equal(p, want) {
+						t.Fatal("batch changed DRR order")
+					}
+				}
+				if size > limit {
+					t.Fatal("batch exceeds scheduler write budget", size)
+				}
+			}
+			if reference.len() != 0 {
+				t.Fatal("batch lost packets")
+			}
+
+		})
 	}
 }
 

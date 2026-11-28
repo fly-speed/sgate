@@ -23,7 +23,9 @@ func TestVPNClientToClientPolicy(t *testing.T) {
 				second.Address = server.TCPAddr().String()
 			}
 			other, _, _ := startClient(t, second)
-			await(t, "both clients connected", func() bool { return len(server.Clients()) == 2 })
+			await(t, "both clients connected", func() bool {
+				return len(server.Clients()) == 2 && cfg.Stats.Snapshot().Active == 1 && second.Stats.Snapshot().Active == 1
+			})
 			out := ipPacket(cfg.ClientIP.String(), second.ClientIP.String(), 100)
 			in := ipPacket(second.ClientIP.String(), cfg.ClientIP.String(), 120)
 			policy := server.cfg.Live.Snapshot()

@@ -22,7 +22,7 @@ func (s *Server) listenReliable() error {
 	}
 	config := s.cfg.TLS.Clone()
 	config.NextProtos = []string{"http/1.1"}
-	s.tcp = tls.NewListener(raw, config)
+	s.tcp = tls.NewListener(newTLSReceiveListener(raw), config)
 	var admitted atomic.Int64
 	s.http = &http.Server{ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 8192, IdleTimeout: 30 * time.Second, ErrorLog: log.New(io.Discard, "", 0), Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.handlerMu.Lock()
@@ -57,14 +57,15 @@ func (s *Server) listenReliable() error {
 				http.Error(w, "VPN subprotocol required", 400)
 				return
 			}
-			upgrader := websocket.Upgrader{Subprotocols: []string{Protocol}, HandshakeTimeout: 10 * time.Second, ReadBufferSize: 4096, WriteBufferSize: 4096}
-			ws, err := upgrader.Upgrade(w, r, nil)
+			hijacker := &wssBatchHijacker{ResponseWriter: w}
+			upgrader := websocket.Upgrader{Subprotocols: []string{Protocol}, HandshakeTimeout: 10 * time.Second, ReadBufferSize: reliableTLSBatchBytes + 14, WriteBufferSize: reliableBatchBytes}
+			ws, err := upgrader.Upgrade(hijacker, r, nil)
 			if err != nil {
 				return
 			}
 			ws.SetReadLimit(8192)
 			socket = ws.UnderlyingConn()
-			raw = &websocketConn{Conn: ws}
+			raw = &websocketConn{Conn: ws, batch: hijacker.batch}
 		} else {
 			if !strings.EqualFold(r.Header.Get("Upgrade"), Protocol) || !headerToken(r.Header.Get("Connection"), "upgrade") || r.ContentLength > 0 || len(r.TransferEncoding) > 0 || r.Header.Get("Origin") != "" {
 				http.Error(w, "VPN upgrade required", 400)
@@ -86,12 +87,14 @@ func (s *Server) listenReliable() error {
 			socket = conn
 			raw = &bufferedConnection{Conn: conn, reader: buffer.Reader}
 		}
+		setTLSReceiveMode(socket, true)
 		if s.cfg.TCPNotSentLowat > 0 {
 			if err := setTCPNotSentLowat(socket, s.cfg.TCPNotSentLowat); err != nil && s.cfg.Logf != nil {
 				s.cfg.Logf("VPN TCP unsent low-water mark unavailable: %v", err)
 			}
 		}
-		conn := newRecordConnection(raw)
+		conn := newServerRecordConnection(raw)
+		conn.writeBatchBytes = reliableTLSBatchBytes
 		s.reliableConns.Store(conn, true)
 		defer s.reliableConns.Delete(conn)
 		defer conn.CloseWithError(0, "VPN session ended")

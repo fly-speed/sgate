@@ -35,6 +35,17 @@ func (f *datagramFlow) signal() {
 	}
 }
 
+// Keep a small scheduling FIFO when the congestion window is exhausted. When
+// QUIC has spare window, admit a bounded burst to amortize sender wakeups; never
+// queue more than 16 datagrams ahead of DRR (plus one at-most-two-fragment IP).
+func (f *datagramFlow) admissionLimit() int64 {
+	window := f.cwnd.Load()
+	if window <= 0 {
+		return 4
+	}
+	return max(4, min(16, (window-f.inflight.Load())/(fragmentPayload+64)))
+}
+
 func (f *datagramFlow) allowNoise() bool {
 	if f == nil || f.queued.Load()-f.sent.Load() >= 4 {
 		return false
@@ -140,13 +151,13 @@ func (p *peer) sendNoise(now time.Time, c Config, pacer *noisePacer) error {
 	return nil
 }
 
-// Sending at most one IP packet beyond this threshold bounds the QUIC FIFO
-// to five DATAGRAMs with the current two-fragment wire format.
+// Keep IP packets in DRR while QUIC is congested. The admission budget only
+// grows when there is congestion-window headroom and remains strictly bounded.
 func (p *peer) waitForAdmission(ctx context.Context, stats *Stats) error {
 	if p.flow == nil {
 		return nil
 	}
-	for p.flow.pending() >= 4 {
+	for p.flow.pending() >= p.flow.admissionLimit() {
 		began := time.Now()
 		stats.admissionBlocked.Add(1)
 		select {

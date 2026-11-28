@@ -8,8 +8,20 @@ import (
 )
 
 func setTCPNotSentLowat(conn net.Conn, bytes int) error {
-	if tlsConn, ok := conn.(*tls.Conn); ok {
-		conn = tlsConn.NetConn()
+	for {
+		if batched, ok := conn.(*tlsWriteBatchConn); ok {
+			conn = batched.Conn
+			continue
+		}
+		if tlsConn, ok := conn.(*tls.Conn); ok {
+			conn = tlsConn.NetConn()
+			continue
+		}
+		if received, ok := conn.(*tlsReceiveConn); ok {
+			conn = received.Conn
+			continue
+		}
+		break
 	}
 	tcp, ok := conn.(*net.TCPConn)
 	if !ok {

@@ -8,10 +8,12 @@ import (
 	"errors"
 	"io"
 	"net"
+	"runtime"
 	"sync"
 	"time"
 
 	"github.com/pion/dtls/v3"
+	"github.com/pion/transport/v5/netctx"
 	"github.com/quic-go/quic-go"
 )
 
@@ -86,23 +88,32 @@ func validUDPFrame(kind byte, length int) bool {
 }
 
 type udpConnection struct {
-	raw            net.Conn
-	ctx            context.Context
-	cancel         context.CancelFunc
-	reader, writer net.Conn
-	control        *udpControlChannel
-	reliable       *udpReliableControl
-	packets        chan []byte
-	stats          *Stats
-	writeMu        sync.Mutex
-	writeDeadline  time.Time
-	once           sync.Once
+	raw              net.Conn
+	ctx              context.Context
+	cancel           context.CancelFunc
+	reader, writer   net.Conn
+	control          *udpControlChannel
+	reliable         *udpReliableControl
+	packetHandler    chan func([][]byte) error
+	handlerOnce      sync.Once
+	handlerErr       error
+	packets          chan []byte
+	stats            *Stats
+	writeMu          sync.Mutex
+	writeDeadline    time.Time
+	writeBuffer      [udpFrameMax]byte
+	writeBatchBuffer [reliableBatchPackets][udpFrameMax]byte
+	writeBatchSlices [reliableBatchPackets][]byte
+	once             sync.Once
 }
 
-func newUDPConnection(raw *dtls.Conn, stats *Stats) *udpConnection {
+func newUDPConnection(raw *dtls.Conn, stats *Stats, direct ...bool) *udpConnection {
 	ctx, cancel := context.WithCancel(context.Background())
 	r, w := net.Pipe()
 	c := &udpConnection{raw: raw, ctx: ctx, cancel: cancel, reader: r, writer: w, packets: make(chan []byte, queueSize), stats: stats}
+	if len(direct) > 0 && direct[0] {
+		c.packetHandler = make(chan func([][]byte) error, 1)
+	}
 	c.control = &udpControlChannel{c: c}
 	if state, ok := raw.ConnectionState(); ok && state.NegotiatedProtocol == udpReliableControlProtocol {
 		c.reliable = &udpReliableControl{incoming: make(chan []byte, 2), acks: make(chan uint32, 4)}
@@ -128,12 +139,19 @@ func (c *udpConnection) finish() {
 	c.once.Do(func() { c.cancel(); c.reader.Close(); c.writer.Close(); c.raw.Close() })
 }
 func (c *udpConnection) write(kind byte, p []byte) error {
-	b, err := encodeUDPFrame(kind, p)
-	if err != nil {
-		return err
+	if !validUDPFrame(kind, len(p)) {
+		return errors.New("invalid UDP VPN frame")
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	// DTLS Write encrypts and writes synchronously before returning. Keep the
+	// shared frame under the same lock as control writes; never retain IP data.
+	b := c.writeBuffer[:udpHeaderSize+len(p)]
+	copy(b[:4], "SGU\x01")
+	b[4], b[5] = kind, 0
+	binary.BigEndian.PutUint16(b[6:8], uint16(len(p)))
+	copy(b[8:], p)
+	var err error
 	if c.ctx.Err() != nil {
 		return io.EOF
 	}
@@ -153,8 +171,91 @@ func (c *udpConnection) write(kind byte, p []byte) error {
 	}
 	return err
 }
+
+// SendDatagrams preserves one legacy SGU frame per authenticated application
+// record. It consumes all borrowed inputs synchronously and never retries IPs.
+func (c *udpConnection) SendDatagrams(packets [][]byte) error {
+	if len(packets) == 0 {
+		return nil
+	}
+	if len(packets) > reliableBatchPackets {
+		return io.ErrShortBuffer
+	}
+	for _, p := range packets {
+		if !validUDPFrame(udpPacket, len(p)) {
+			return errors.New("invalid UDP VPN frame")
+		}
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.ctx.Err() != nil {
+		return io.EOF
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	if !c.writeDeadline.IsZero() && c.writeDeadline.Before(deadline) {
+		deadline = c.writeDeadline
+	}
+	if err := c.raw.SetWriteDeadline(deadline); err != nil {
+		return err
+	}
+	frames := c.writeBatchSlices[:len(packets)]
+	defer clear(frames)
+	for i, p := range packets {
+		b := c.writeBatchBuffer[i][:udpHeaderSize+len(p)]
+		copy(b[:4], "SGU\x01")
+		b[4], b[5] = udpPacket, 0
+		binary.BigEndian.PutUint16(b[6:8], uint16(len(p)))
+		copy(b[8:], p)
+		frames[i] = b
+	}
+	if writer, ok := c.raw.(interface{ WriteDatagrams([][]byte) error }); ok {
+		if err := writer.WriteDatagrams(frames); err != nil {
+			return err
+		}
+	} else {
+		for _, b := range frames {
+			n, err := c.raw.Write(b)
+			if err != nil {
+				return err
+			}
+			if n != len(b) {
+				return io.ErrShortWrite
+			}
+		}
+	}
+	c.stats.udpTX.Add(uint64(len(packets)))
+	return nil
+}
+
 func (c *udpConnection) SendDatagram(p []byte) error { return c.write(udpPacket, p) }
+func (c *udpConnection) setPacketHandler(ctx context.Context, handler func([][]byte) error) error {
+	c.handlerOnce.Do(func() {
+		select {
+		case c.packetHandler <- handler:
+		case <-ctx.Done():
+			c.handlerErr = ctx.Err()
+		case <-c.ctx.Done():
+			c.handlerErr = io.EOF
+		}
+	})
+	return c.handlerErr
+}
 func (c *udpConnection) ReceiveDatagram(ctx context.Context) ([]byte, error) {
+	if c.packetHandler != nil {
+		if err := c.setPacketHandler(ctx, func(batch [][]byte) error {
+			for _, p := range batch {
+				select {
+				case c.packets <- p:
+				case <-c.ctx.Done():
+					return io.EOF
+				}
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+
 	select {
 	case p := <-c.packets:
 		return p, nil
@@ -164,6 +265,39 @@ func (c *udpConnection) ReceiveDatagram(ctx context.Context) ([]byte, error) {
 		return nil, io.EOF
 	}
 }
+
+// receiveDatagrams consumes only records already queued after the first one.
+// Bounded draining enables TUN GRO without timers or waiting for another flow.
+func (c *udpConnection) receiveDatagrams(ctx context.Context, dst [][]byte) ([][]byte, error) {
+	if cap(dst) == 0 {
+		return nil, io.ErrShortBuffer
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	packet, err := c.ReceiveDatagram(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if runtime.GOMAXPROCS(0) == 1 {
+		runtime.Gosched()
+	}
+	dst = append(dst[:0], packet)
+	limit := min(cap(dst), reliableBatchPackets)
+	for len(dst) < limit {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		select {
+		case packet := <-c.packets:
+			dst = append(dst, packet)
+		default:
+			return dst, nil
+		}
+	}
+	return dst, nil
+}
+
 func (c *udpConnection) CloseWithError(quic.ApplicationErrorCode, string) error {
 	if c.ctx.Err() == nil {
 		c.write(udpClose, nil)
@@ -173,54 +307,95 @@ func (c *udpConnection) CloseWithError(quic.ApplicationErrorCode, string) error 
 }
 func (c *udpConnection) readFrames() {
 	defer c.finish()
-	b := make([]byte, 65535)
+	reader := udpIdleReader{conn: c.raw, idle: 60 * time.Second}
+	singleP, delivered := runtime.GOMAXPROCS(0) == 1, 0
+	var storage, pending [reliableBatchPackets][]byte
+	count := 0
+	var handler func([][]byte) error
+	flush := func() bool {
+		if count == 0 {
+			return true
+		}
+		if handler == nil {
+			select {
+			case handler = <-c.packetHandler:
+			case <-c.ctx.Done():
+				return false
+			}
+		}
+		err := handler(pending[:count])
+		clear(pending[:count])
+		count = 0
+		return err == nil
+	}
 	for {
-		c.raw.SetReadDeadline(time.Now().Add(60 * time.Second))
-		n, err := c.raw.Read(b)
-		if err != nil {
-			return
-		}
-		kind, p, err := decodeUDPFrame(b[:n])
-		if err != nil {
-			c.stats.drops.Add(1)
-			continue
-		}
-		switch kind {
-		case udpControl:
-			if c.reliable != nil {
-				c.receiveUDPControl(p)
+		batch, readErr := reader.ReadDatagrams(storage[:0])
+		for _, data := range batch {
+			kind, p, err := decodeUDPFrame(data)
+			if err != nil {
+				c.stats.drops.Add(1)
 				continue
 			}
-			if _, err = c.writer.Write(p); err != nil {
+			if kind != udpPacket && !flush() {
 				return
 			}
-		case udpControlACK:
-			if c.reliable != nil {
-				select {
-				case c.reliable.acks <- binary.BigEndian.Uint32(p):
-				default:
+			switch kind {
+			case udpControl:
+				if c.reliable != nil {
+					c.receiveUDPControl(p)
+					continue
 				}
-			}
-		case udpControlFIN:
-			if c.reliable == nil {
-				c.writer.Close()
-			} else {
-				// Deliver any acknowledged control data before EOF.
-				select {
-				case c.reliable.incoming <- nil:
-				default:
+				if _, err = c.writer.Write(p); err != nil {
+					return
 				}
+			case udpControlACK:
+				if c.reliable != nil {
+					select {
+					case c.reliable.acks <- binary.BigEndian.Uint32(p):
+					default:
+					}
+				}
+			case udpControlFIN:
+				if c.reliable == nil {
+					c.writer.Close()
+				} else {
+					// Deliver any acknowledged control data before EOF.
+					select {
+					case c.reliable.incoming <- nil:
+					default:
+					}
+				}
+			case udpPacket:
+				c.stats.udpRX.Add(1)
+				if c.packetHandler != nil {
+					pending[count] = p
+					count++
+					continue
+				}
+				select {
+				case c.packets <- p:
+				default:
+					c.stats.drops.Add(1)
+					c.stats.udpQueueDrops.Add(1)
+				}
+				// Let the ready receiver drain a bounded burst for TUN/GRO. This
+				// never waits for another packet and quiet single packets retain
+				// the ordinary receive path.
+				delivered++
+				if singleP && delivered == reliableBatchPackets {
+					delivered = 0
+					runtime.Gosched()
+				}
+			case udpKeepalive: // One-way NAT keepalive, no ACK or replay.
+			case udpClose:
+				return
 			}
-		case udpPacket:
-			c.stats.udpRX.Add(1)
-			select {
-			case c.packets <- append([]byte(nil), p...):
-			default:
-				c.stats.drops.Add(1)
-				c.stats.udpQueueDrops.Add(1)
-			}
-		case udpKeepalive: // One-way NAT keepalive, no ACK or replay.
-		case udpClose:
+		}
+		if !flush() {
+			return
+		}
+		clear(storage[:])
+		if readErr != nil {
 			return
 		}
 	}
@@ -263,7 +438,7 @@ func (c *udpControlChannel) SetDeadline(t time.Time) error {
 func (c *udpControlChannel) SetReadDeadline(t time.Time) error { return c.c.reader.SetReadDeadline(t) }
 func (c *udpControlChannel) CancelRead(quic.StreamErrorCode)   { c.c.reader.Close() }
 
-func dialUDP(ctx context.Context, c Config) (connection, error) {
+func dialUDP(ctx context.Context, c Config, direct ...bool) (connection, error) {
 	address, err := net.ResolveUDPAddr("udp", c.Address)
 	if err != nil {
 		return nil, err
@@ -279,7 +454,7 @@ func dialUDP(ctx context.Context, c Config) (connection, error) {
 	for i, option := range security {
 		options[i] = option
 	}
-	raw, err := dtls.ClientWithOptions(socket, address, options...)
+	raw, err := dtls.ClientWithOptions(netctx.NewPacketReadBatch(socket, reliableBatchPackets, 8192), address, options...)
 	if err != nil {
 		socket.Close()
 		return nil, err
@@ -290,5 +465,5 @@ func dialUDP(ctx context.Context, c Config) (connection, error) {
 		raw.Close()
 		return nil, err
 	}
-	return newUDPConnection(raw, c.Stats), nil
+	return newUDPConnection(raw, c.Stats, direct...), nil
 }

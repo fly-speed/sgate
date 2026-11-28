@@ -8,15 +8,14 @@ require (
 	github.com/gin-gonic/gin v1.11.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/pion/dtls/v3 v3.1.15
+	github.com/pion/transport/v5 v5.0.0
 	golang.org/x/crypto v0.48.0
 	golang.org/x/sys v0.41.0
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2
+	golang.zx2c4.com/wireguard v0.0.0-20250521234502-f333402bd9cb
 )
 
-require (
-	github.com/pion/logging v0.2.4 // indirect
-	github.com/pion/transport/v5 v5.0.0 // indirect
-)
+require github.com/pion/logging v0.2.4 // indirect
 
 require (
 	github.com/bytedance/sonic v1.14.0 // indirect
@@ -55,3 +54,12 @@ replace github.com/acl-dev/gin-service => ./third_party/gin-service
 
 // Local cancellable TCP lifecycle based on go-service v1.1.2.
 replace github.com/acl-dev/go-service => ./third_party/go-service
+
+// Cancellable datagram I/O without a goroutine per packet; pinned transport v5.0.0.
+replace github.com/pion/transport/v5 => ./third_party/pion-transport
+
+// Preserve DTLS v3.1.15 wire/security logic; reuse write cancellation state.
+replace github.com/pion/dtls/v3 => ./third_party/pion-dtls
+
+// Inspect complete buffered WSS binary frames without speculative reads.
+replace github.com/gorilla/websocket => ./third_party/gorilla-websocket

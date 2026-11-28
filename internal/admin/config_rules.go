@@ -50,6 +50,7 @@ func configurationRules() map[string]configRule {
 	add("master_maxproc master_prefork", configRule{Type: "integer", Min: "1", Max: "1", Hint: "单位为进程数；sgate 托管模式仅支持 1。"})
 	add("master_wakeup", configRule{Type: "seconds", Min: "0", Max: "2147483647", Hint: "单位为秒，只填整数；sock 服务可填 - 表示关闭。"})
 	add("app_use_limit", configRule{Type: "integer", Min: "0", Max: "2147483647", Hint: "填写非负整数；app_use_limit 单位为次，app_threads 单位为线程数；0 保留框架默认行为。"})
+	add("app_cpu_affinity", configRule{Type: "integer", Min: "-1", Max: "1023", Hint: "Linux 进程固定到指定逻辑 CPU；-1 不固定。需重启整个进程；与 app_threads 独立，按实测选择。"})
 	add("app_threads", configRule{Type: "integer", Min: "-1", Max: "2147483647", Hint: "单位为线程数；-1 或 0 保持当前运行设置。"})
 	add("app_idle_limit app_wait_limit", configRule{Type: "integer", Min: "0", Max: "2147483647", Hint: "单位为秒，只填非负整数，不带 s 后缀。"})
 	add("vpn-require-account vpn-noise-traffic vpn-noise-idle vpn-manage-network vpn-tls-skip-verify vpn-block-ipv6 vpn-allow-private vpn-allow-client-to-client admin_enabled admin-enabled send-addr allow-reverse noise-traffic noise-idle noise-empty", configRule{Type: "boolean", Choices: []string{"true", "false", "1", "0", "t", "f", "T", "F", "TRUE", "FALSE", "True", "False"}, Hint: "布尔值：true 开启，false 关闭。"})

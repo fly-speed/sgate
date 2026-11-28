@@ -1,0 +1,168 @@
+//go:build linux
+
+package vpn
+
+import (
+	"io"
+	"os"
+	"sync"
+)
+
+// Reuse WireGuard's maintained GSO splitter/checksum implementation without
+// adopting its protocol, keys, routing or userspace TCP stack.
+type linuxGSODevice interface {
+	Read([][]byte, []int, int) (int, error)
+	Write([][]byte, int) (int, error)
+	File() *os.File
+	Close() error
+	BatchSize() int
+}
+type linuxGSOTUN struct {
+	native          linuxGSODevice
+	readMu, writeMu sync.Mutex
+	buffers         [][]byte
+	sizes           []int
+	next, count     int
+	pending         error
+	writeBuffer     []byte
+	groBuffers      [][]byte
+}
+
+func newLinuxGSOTUN(native linuxGSODevice) *linuxGSOTUN {
+	count := native.BatchSize()
+	buffers := make([][]byte, count)
+	// A single GSO read can split into more packets than the application queue
+	// can hold. Retain the tail and deliver bounded bursts without losing it.
+	arena := make([]byte, count*65535)
+	for i := range buffers {
+		buffers[i] = arena[i*65535 : (i+1)*65535 : (i+1)*65535]
+	}
+	return &linuxGSOTUN{native: native, buffers: buffers, sizes: make([]int, count)}
+}
+func (d *linuxGSOTUN) Close() error { return d.native.Close() }
+func (d *linuxGSOTUN) ReadPackets(packets [][]byte) (int, error) {
+	d.readMu.Lock()
+	defer d.readMu.Unlock()
+	return d.readLocked(packets)
+}
+func (d *linuxGSOTUN) readLocked(packets [][]byte) (int, error) {
+	if len(packets) == 0 {
+		return 0, io.ErrShortBuffer
+	}
+	if d.next == d.count {
+		if d.pending != nil {
+			return 0, d.pending
+		}
+		n, err := d.native.Read(d.buffers, d.sizes, 0)
+		if n < 0 || n > len(d.buffers) {
+			return 0, io.ErrShortBuffer
+		}
+		d.next, d.count, d.pending = 0, n, err
+		if n == 0 {
+			if err == nil {
+				err = io.ErrNoProgress
+			}
+			return 0, err
+		}
+	}
+	n := min(len(packets), d.count-d.next)
+	for i := 0; i < n; i++ {
+		at := d.next + i
+		if d.sizes[at] <= 0 || d.sizes[at] > len(d.buffers[at]) {
+			return 0, io.ErrShortBuffer
+		}
+		packets[i] = d.buffers[at][:d.sizes[at]]
+	}
+	d.next += n
+	return n, nil
+}
+func (d *linuxGSOTUN) Read(p []byte) (int, error) {
+	d.readMu.Lock()
+	defer d.readMu.Unlock()
+	packets := [1][]byte{p}
+	n, err := d.readLocked(packets[:])
+	if n == 0 {
+		return 0, err
+	}
+	if len(packets[0]) > len(p) {
+		return 0, io.ErrShortBuffer
+	}
+	return copy(p, packets[0]), nil
+}
+func (d *linuxGSOTUN) Write(p []byte) (int, error) {
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
+	// Incoming VPN records already have complete checksums. A zeroed 10-byte
+	// virtio header requests ordinary delivery, without checksum/segment offload.
+	const header = 10
+	if cap(d.writeBuffer) < header+len(p) {
+		d.writeBuffer = make([]byte, header+len(p))
+	}
+	data := d.writeBuffer[:header+len(p)]
+	copy(data[header:], p)
+	n, err := d.native.File().Write(data)
+	if n < header {
+		return 0, err
+	}
+	return n - header, err
+}
+
+func (d *linuxGSOTUN) WritePackets(packets [][]byte) (int, error) {
+	if len(packets) == 0 {
+		return 0, nil
+	}
+	if len(packets) == 1 {
+		n, err := d.Write(packets[0])
+		if err == nil && n != len(packets[0]) {
+			err = io.ErrShortWrite
+		}
+		if err != nil {
+			return 0, err
+		}
+		return 1, nil
+	}
+	if len(packets) > reliableBatchPackets {
+		return 0, io.ErrShortBuffer
+	}
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
+	const header = 10
+	if d.groBuffers == nil {
+		d.groBuffers = make([][]byte, reliableBatchPackets)
+		arena := make([]byte, reliableBatchPackets*(65535+header))
+		for i := range d.groBuffers {
+			d.groBuffers[i] = arena[i*(65535+header) : (i+1)*(65535+header) : (i+1)*(65535+header)]
+		}
+	}
+	if groups, ok := prepareTCPGRO(packets, d.groBuffers); ok {
+		for _, group := range d.groBuffers[:groups] {
+			n, err := d.native.File().Write(group)
+			if err == nil && n != len(group) {
+				err = io.ErrShortWrite
+			}
+			if err != nil {
+				return 0, err
+			}
+		}
+		return len(packets), nil
+	}
+	buffers := d.groBuffers[:len(packets)]
+	for i, packet := range packets {
+		if len(packet) == 0 || len(packet) > 65535 {
+			return 0, io.ErrShortBuffer
+		}
+		buffers[i] = buffers[i][:header+len(packet)]
+		clear(buffers[i][:header])
+		copy(buffers[i][header:], packet)
+	}
+	// The maintained TUN implementation validates checksums and combines only
+	// compatible flow segments. Caller buffers and policy decisions stay intact.
+	n, err := d.native.Write(buffers, header)
+	if err != nil {
+		return 0, err
+	} // Partial GRO delivery cannot be mapped to IP counts.
+	if n == 0 {
+		return 0, io.ErrNoProgress
+	}
+	return len(packets), nil
+}

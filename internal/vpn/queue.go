@@ -1,6 +1,7 @@
 package vpn
 
 import (
+	"context"
 	"encoding/binary"
 	"sync"
 	"sync/atomic"
@@ -11,6 +12,10 @@ import (
 // Optional age expiry is disabled by default; short fixed deadlines can
 // repeatedly discard TCP retransmissions on congested high-RTT paths.
 const flowQuantum = 1500
+
+// A reliable writer can own one popped batch while the queue is full again.
+// Cache that complete bounded working set; the scheduling limit stays 64.
+const queueSpareLimit = queueSize + reliableBatchPackets
 
 type flowKey [13]byte
 type queuedPacket struct {
@@ -30,8 +35,11 @@ type packetQueue struct {
 	free   []*packetFlow
 	count  int
 	ready  chan struct{}
+	space  chan struct{} // lazily enabled by reliable client ingress, protected by mu
 	maxAge time.Duration
 	live   *LiveSettings
+	spare  [][]byte // bounded; only explicitly released or dropped packets return here
+	pooled bool     // synchronous writers explicitly opt into packet recycling
 }
 
 func newPacketQueue(maxAge time.Duration, live ...*LiveSettings) *packetQueue {
@@ -104,8 +112,9 @@ func (q *packetQueue) recycle(f *packetFlow) {
 	q.free = append(q.free, f)
 }
 func (q *packetQueue) dropHead(f *packetFlow, stats *Stats, expired bool) {
-	f.take()
+	q.releasePacketLocked(f.take().data)
 	q.count--
+	q.signalSpace()
 	stats.drops.Add(1)
 	if expired {
 		stats.queueExpired.Add(1)
@@ -140,7 +149,24 @@ func (q *packetQueue) prune(now time.Time, stats *Stats) {
 func (q *packetQueue) push(packet []byte, now time.Time, stats *Stats) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.pushLocked(packet, now, stats)
+}
+
+// Publish an already-read TUN burst under one lock, so the sender sees the
+// entire burst instead of racing the reader for its first packet.
+func (q *packetQueue) pushBatch(packets [][]byte, now time.Time, stats *Stats) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	q.prune(now, stats)
+	for _, packet := range packets {
+		q.pushUnprunedLocked(packet, now, stats)
+	}
+}
+func (q *packetQueue) pushLocked(packet []byte, now time.Time, stats *Stats) {
+	q.prune(now, stats)
+	q.pushUnprunedLocked(packet, now, stats)
+}
+func (q *packetQueue) pushUnprunedLocked(packet []byte, now time.Time, stats *Stats) {
 	key := packetFlowKey(packet)
 	// Drop from the longest flow, allowing a new short flow to enter a full queue.
 	if q.count >= queueSize {
@@ -175,7 +201,21 @@ func (q *packetQueue) push(packet []byte, now time.Time, stats *Stats) {
 		q.flows = append(q.flows, flow)
 	}
 	wasEmpty := q.count == 0
-	flow.put(queuedPacket{append([]byte(nil), packet...), now})
+	var owned []byte
+	if q.pooled && len(packet) > 0 && len(packet) <= 1500 {
+		if n := len(q.spare); n > 0 {
+			owned = q.spare[n-1]
+			q.spare[n-1] = nil
+			q.spare = q.spare[:n-1]
+		} else {
+			owned = make([]byte, 1500)
+		}
+		owned = owned[:len(packet)]
+		copy(owned, packet)
+	} else {
+		owned = append([]byte(nil), packet...)
+	}
+	flow.put(queuedPacket{owned, now})
 	q.count++
 	storeMax(&stats.queuePeak, uint64(q.count))
 	if wasEmpty {
@@ -190,7 +230,7 @@ func (q *packetQueue) pop(now time.Time, stats *Stats) []byte {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.prune(now, stats)
-	return q.popLocked(now, stats, 0, 0)
+	return q.popLocked(now, stats, 0, 0, true)
 }
 
 // popBatch takes only already queued packets, in exactly the same DRR order as
@@ -200,17 +240,21 @@ func (q *packetQueue) popBatch(dst [][]byte, now time.Time, stats *Stats, maxByt
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.prune(now, stats)
+	start := len(dst)
 	for len(dst) < cap(dst) && maxBytes > overhead {
-		p := q.popLocked(now, stats, maxBytes, overhead)
+		p := q.popLocked(now, stats, maxBytes, overhead, false)
 		if p == nil {
 			break
 		}
 		dst = append(dst, p)
 		maxBytes -= len(p) + overhead
 	}
+	if len(dst) > start {
+		q.signalSpace()
+	}
 	return dst
 }
-func (q *packetQueue) popLocked(now time.Time, stats *Stats, maxBytes, overhead int) []byte {
+func (q *packetQueue) popLocked(now time.Time, stats *Stats, maxBytes, overhead int, notify bool) []byte {
 	for len(q.flows) > 0 {
 		f := q.flows[0]
 		if f.deficit < len(f.front().data) {
@@ -225,6 +269,9 @@ func (q *packetQueue) popLocked(now time.Time, stats *Stats, maxBytes, overhead 
 		packet := f.take()
 		f.deficit -= len(packet.data)
 		q.count--
+		if notify {
+			q.signalSpace()
+		}
 		if f.count == 0 {
 			q.removeFlow(0)
 		}
@@ -242,4 +289,79 @@ func (q *packetQueue) removeFlow(index int) {
 	q.flows[len(q.flows)-1] = nil
 	q.flows = q.flows[:len(q.flows)-1]
 	q.recycle(f)
+}
+
+// Bounded ingress applies backpressure to the TUN reader instead of dropping
+// the tail of a GSO burst merely because userspace segmentation is faster than
+// the synchronous sender. Admission may be partial; DRR still chooses the send order. A
+// session ending must also wake the reader while RunClient is reconnecting.
+func (q *packetQueue) pushReliableBatch(ctx, session context.Context, packets [][]byte, stats *Stats) error {
+	for len(packets) > 0 {
+		err := ctx.Err()
+		if err == nil {
+			err = session.Err()
+		}
+		if err != nil {
+			stats.drops.Add(uint64(len(packets)))
+			return err
+		}
+		q.mu.Lock()
+		q.pooled = true
+		if q.space == nil {
+			q.space = make(chan struct{}, 1)
+		}
+		now := time.Now()
+		q.prune(now, stats)
+		n := min(len(packets), queueSize-q.count)
+		for _, packet := range packets[:n] {
+			q.pushUnprunedLocked(packet, now, stats)
+		}
+		space := q.space
+		q.mu.Unlock()
+		packets = packets[n:]
+		if len(packets) == 0 {
+			return nil
+		}
+		select {
+		case <-space:
+		case <-ctx.Done():
+		case <-session.Done():
+		}
+	}
+	return nil
+}
+
+// Only senders that synchronously consume or copy the payload may recycle
+// popped packets here. DTLS completes its write and quic-go owns a copy before
+// returning. Generic pop consumers keep independent ownership indefinitely.
+func (q *packetQueue) releaseSentPackets(packets [][]byte) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.pooled = true
+	for _, packet := range packets {
+		q.releasePacketLocked(packet)
+	}
+}
+func (q *packetQueue) releasePacketLocked(packet []byte) {
+	if !q.pooled || cap(packet) != 1500 || len(q.spare) == queueSpareLimit {
+		return
+	}
+	if q.spare == nil {
+		q.spare = make([][]byte, 0, queueSpareLimit)
+	}
+	q.spare = append(q.spare, packet[:1500])
+}
+
+func (q *packetQueue) enableReliablePool() {
+	q.mu.Lock()
+	q.pooled = true
+	q.mu.Unlock()
+}
+func (q *packetQueue) signalSpace() {
+	if q.space != nil {
+		select {
+		case q.space <- struct{}{}:
+		default:
+		}
+	}
 }
