@@ -290,6 +290,9 @@ func processSettings(path string) (map[string]string, error) {
 	if e != nil || !merged {
 		return nil, e
 	}
+	if err := aclservice.ValidateCPUAffinity(values["app_cpu_affinity"]); err != nil {
+		return nil, err
+	}
 	controls := make(map[string]string)
 	for key, value := range values {
 		if serviceconfig.FrameworkKey(key) || strings.HasPrefix(key, "admin_") {

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -47,9 +48,9 @@ func (c quicConnection) AcceptStream(ctx context.Context) (controlChannel, error
 	return c.Conn.AcceptStream(ctx)
 }
 
-func dialConnection(ctx context.Context, c Config) (connection, error) {
+func dialConnection(ctx context.Context, c Config, direct ...bool) (connection, error) {
 	if c.Transport == "udp" {
-		return dialUDP(ctx, c)
+		return dialUDP(ctx, c, direct...)
 	}
 	if c.Transport == "" || c.Transport == "quic" {
 		q, err := quic.DialAddr(ctx, c.Address, c.TLS, quicConfig(c.Stats))
@@ -61,13 +62,24 @@ func dialConnection(ctx context.Context, c Config) (connection, error) {
 	tlsConfig := c.TLS.Clone()
 	tlsConfig.NextProtos = []string{"http/1.1"}
 	if c.Transport == "wss" {
-		d := websocket.Dialer{TLSClientConfig: tlsConfig, Subprotocols: []string{Protocol}, HandshakeTimeout: 10 * time.Second, Proxy: nil, NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "tcp", c.Address)
-		}}
 		host := c.Host
 		if host == "" {
 			host = c.Address
 		}
+		// Match the original WebSocket dialer's SNI selection while dialing
+		// the configured endpoint rather than the HTTP Host override.
+		if tlsConfig.ServerName == "" {
+			tlsConfig.ServerName = (&url.URL{Host: host}).Hostname()
+		}
+		var batch *tlsWriteBatchConn
+		d := websocket.Dialer{ReadBufferSize: reliableTLSBatchBytes + 14, WriteBufferSize: reliableBatchBytes, Subprotocols: []string{Protocol}, HandshakeTimeout: 10 * time.Second, Proxy: nil, NetDialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			raw, err := (&tls.Dialer{Config: tlsConfig}).DialContext(ctx, "tcp", c.Address)
+			if err != nil {
+				return nil, err
+			}
+			batch = &tlsWriteBatchConn{Conn: raw}
+			return batch, nil
+		}}
 		ws, response, err := d.DialContext(ctx, "wss://"+host+"/vpn", nil)
 		if response != nil && response.Body != nil {
 			response.Body.Close()
@@ -80,7 +92,9 @@ func dialConnection(ctx context.Context, c Config) (connection, error) {
 			return nil, errors.New("VPN WSS subprotocol was not negotiated")
 		}
 		ws.SetReadLimit(8192)
-		return newRecordConnection(&websocketConn{Conn: ws}), nil
+		records := newRecordConnectionMode(&websocketConn{Conn: ws, batch: batch}, len(direct) > 0 && direct[0])
+		records.writeBatchBytes = reliableTLSBatchBytes
+		return records, nil
 	}
 	raw, err := (&tls.Dialer{Config: tlsConfig}).DialContext(ctx, "tcp", c.Address)
 	if err != nil {
@@ -123,7 +137,9 @@ func dialConnection(ctx context.Context, c Config) (connection, error) {
 	}
 	raw.SetDeadline(time.Time{})
 	ok = true
-	return newRecordConnection(&bufferedConnection{Conn: raw, reader: reader}), nil
+	records := newRecordConnectionMode(&bufferedConnection{Conn: raw, reader: reader}, len(direct) > 0 && direct[0])
+	records.writeBatchBytes = reliableTLSBatchBytes
+	return records, nil
 }
 
 type bufferedConnection struct {
@@ -136,42 +152,73 @@ func (c *bufferedConnection) Read(p []byte) (int, error) { return c.reader.Read(
 type websocketConn struct {
 	*websocket.Conn
 	reader        io.Reader
+	batch         *tlsWriteBatchConn
 	writeDeadline atomic.Int64
 }
 
 func (c *websocketConn) Read(p []byte) (int, error) {
-	for {
+	total := 0
+	for len(p) > 0 {
 		if c.reader == nil {
-			kind, r, e := c.NextReader()
-			if e != nil {
-				return 0, e
+			kind, r, err := c.NextReader()
+			if err != nil {
+				return total, err
 			}
 			if kind != websocket.BinaryMessage {
-				return 0, errors.New("VPN WSS requires binary messages")
+				return total, errors.New("VPN WSS requires binary messages")
 			}
 			c.reader = r
 		}
-		n, e := c.reader.Read(p)
-		if e == io.EOF {
+		n, err := c.reader.Read(p)
+		total += n
+		p = p[n:]
+		if err == io.EOF {
 			c.reader = nil
-			if n > 0 {
-				return n, nil
+			if total == 0 {
+				continue
 			}
+			err = nil
+		}
+		if err != nil {
+			return total, err
+		}
+		// Span only complete frames already buffered by gorilla. A missing header,
+		// fragmented message, control frame or partial payload returns immediately.
+		if len(p) > 0 && c.BufferedBinaryMessage() {
+			c.reader = nil
 			continue
 		}
-		return n, e
+		return total, nil
 	}
+	return total, nil
 }
+
 func (c *websocketConn) Write(p []byte) (int, error) {
 	deadline := time.Time{}
 	if n := c.writeDeadline.Load(); n != 0 {
 		deadline = time.Unix(0, n)
 	}
 	c.Conn.SetWriteDeadline(deadline)
-	if e := c.WriteMessage(websocket.BinaryMessage, p); e != nil {
-		return 0, e
+	if c.batch == nil {
+		if e := c.WriteMessage(websocket.BinaryMessage, p); e != nil {
+			return 0, e
+		}
+		return len(p), nil
 	}
-	return len(p), nil
+	c.batch.begin()
+	total := len(p)
+	for len(p) > 0 {
+		n := reliableMessageChunk(p)
+		if err := c.WriteMessage(websocket.BinaryMessage, p[:n]); err != nil {
+			c.batch.end(true)
+			return 0, err
+		}
+		p = p[n:]
+	}
+	if err := c.batch.end(false); err != nil {
+		return 0, err
+	}
+	return total, nil
 }
 func (c *websocketConn) SetDeadline(t time.Time) error {
 	if e := c.SetReadDeadline(t); e != nil {
@@ -194,6 +241,23 @@ func (c *websocketConn) RemoteAddr() net.Addr { return c.UnderlyingConn().Remote
 // ordinary v1 records and never require a new record type or negotiation.
 const reliableBatchBytes = 8192
 const reliableBatchPackets = 16
+const reliableTLSBatchBytes = 16384 - 2*14
+
+// Keep ordinary records whole where possible, while honoring old WSS limits.
+func reliableMessageChunk(p []byte) int {
+	n := 0
+	for len(p)-n >= 3 {
+		size := 3 + int(binary.BigEndian.Uint16(p[n+1:n+3]))
+		if size > len(p)-n || n+size > reliableBatchBytes {
+			break
+		}
+		n += size
+	}
+	if n == 0 {
+		return min(len(p), reliableBatchBytes)
+	}
+	return n
+}
 
 const recordControl = 1
 const recordPacket = 2
@@ -203,26 +267,39 @@ const recordPing = 5
 const recordIP = 6
 
 type recordConnection struct {
-	raw            net.Conn
-	ctx            context.Context
-	cancel         context.CancelFunc
-	reader, writer net.Conn
-	control        *recordControlChannel
-	packets        chan []byte
-	writeMu        sync.Mutex
-	writeBuffer    []byte // protected by writeMu; contains only synchronous writes
-	once           sync.Once
-	errMu          sync.Mutex
-	err            error
-	done           chan struct{}
-	pingDone       chan struct{}
-	closing        atomic.Bool
+	raw             net.Conn
+	ctx             context.Context
+	cancel          context.CancelFunc
+	reader, writer  net.Conn
+	control         *recordControlChannel
+	packets         chan []byte
+	packetHandler   chan func([][]byte) error
+	handlerOnce     sync.Once
+	handlerErr      error
+	writeMu         sync.Mutex
+	writeBatchBytes int
+	writeBuffer     []byte // protected by writeMu; contains only synchronous writes
+	once            sync.Once
+	errMu           sync.Mutex
+	err             error
+	done            chan struct{}
+	pingDone        chan struct{}
+	closing         atomic.Bool
 }
 
 func newRecordConnection(raw net.Conn) *recordConnection {
+	return newRecordConnectionMode(raw, false)
+}
+func newServerRecordConnection(raw net.Conn) *recordConnection {
+	return newRecordConnectionMode(raw, true)
+}
+func newRecordConnectionMode(raw net.Conn, direct bool) *recordConnection {
 	ctx, cancel := context.WithCancel(context.Background())
 	r, w := net.Pipe()
 	c := &recordConnection{raw: raw, ctx: ctx, cancel: cancel, reader: r, writer: w, packets: make(chan []byte, 64), done: make(chan struct{}), pingDone: make(chan struct{})}
+	if direct {
+		c.packetHandler = make(chan func([][]byte) error, 1)
+	}
 	c.control = &recordControlChannel{c: c}
 	go c.readRecords()
 	go c.keepAlive()
@@ -295,6 +372,12 @@ func (c *recordConnection) writeLocked(data []byte) error {
 	}
 	return nil
 }
+func (c *recordConnection) batchBytes() int {
+	if c.writeBatchBytes > 0 {
+		return c.writeBatchBytes
+	}
+	return reliableBatchBytes
+}
 func (c *recordConnection) sendIPs(packets [][]byte) error {
 	total := 0
 	for _, p := range packets {
@@ -303,7 +386,7 @@ func (c *recordConnection) sendIPs(packets [][]byte) error {
 		}
 		total += 3 + len(p)
 	}
-	if total > reliableBatchBytes {
+	if total > c.batchBytes() {
 		return errors.New("VPN IP batch too large")
 	}
 	if total == 0 {
@@ -330,7 +413,38 @@ func (c *recordConnection) SendDatagram(p []byte) error { return c.write(recordP
 // Reliable transports carry one whole IP packet, avoiding UDP fragment expiry
 // during TCP loss recovery. The peer validates IP addresses and the configured MTU.
 func (c *recordConnection) sendIP(p []byte) error { return c.write(recordIP, p) }
+func (c *recordConnection) setPacketHandler(ctx context.Context, handler func([][]byte) error) error {
+	c.handlerOnce.Do(func() {
+		select {
+		case c.packetHandler <- handler:
+		case <-ctx.Done():
+			c.handlerErr = ctx.Err()
+		case <-c.ctx.Done():
+			c.handlerErr = c.failure()
+		}
+	})
+	return c.handlerErr
+}
+
 func (c *recordConnection) ReceiveDatagram(ctx context.Context) ([]byte, error) {
+	// Probes and other single-record consumers retain independent packet ownership.
+	// Install this fallback lazily; normal authenticated server peers install the
+	// synchronous callback instead and never enter this copying path.
+	if c.packetHandler != nil {
+		if err := c.setPacketHandler(ctx, func(batch [][]byte) error {
+			for _, p := range batch {
+				copyOfPacket := append([]byte(nil), p...)
+				select {
+				case c.packets <- copyOfPacket:
+				case <-c.ctx.Done():
+					return c.failure()
+				}
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
 	select {
 	case p := <-c.packets:
 		return p, nil
@@ -339,6 +453,30 @@ func (c *recordConnection) ReceiveDatagram(ctx context.Context) ([]byte, error) 
 	case <-c.ctx.Done():
 		return nil, c.failure()
 	}
+}
+
+// receiveDatagrams drains only records already decoded by the reader. It
+// adds no batching delay and retains the single-record API for older callers.
+func (c *recordConnection) receiveDatagrams(ctx context.Context, dst [][]byte) ([][]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	packet, err := c.ReceiveDatagram(ctx)
+	if err != nil {
+		return nil, err
+	}
+	dst = append(dst, packet)
+	for len(dst) < cap(dst) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case packet := <-c.packets:
+			dst = append(dst, packet)
+		default:
+			return dst, nil
+		}
+	}
+	return dst, nil
 }
 func (c *recordConnection) CloseWithError(code quic.ApplicationErrorCode, reason string) error {
 	c.closing.Store(true)
@@ -361,48 +499,133 @@ func (c *recordConnection) CloseWithError(code quic.ApplicationErrorCode, reason
 func (c *recordConnection) readRecords() {
 	defer close(c.done)
 	defer c.finish(io.EOF)
+	readBytes := reliableBatchBytes
+	if c.packetHandler != nil {
+		// WSS still limits each frame to 8192 bytes; complete frames already in
+		// one TLS read can supply the same bounded GRO batch as a TCP stream.
+		readBytes = reliableTLSBatchBytes
+	}
+	reader := bufio.NewReaderSize(c.raw, readBytes)
+	var h [3]byte
+	var pending [reliableBatchPackets][]byte
+	// Direct server delivery is synchronous. Reuse this workspace only after
+	// the callback has finished policy checks, TUN writes and copying to queues.
+	var ipBuffers [reliableBatchPackets][1502]byte
+	var handler func([][]byte) error
+	count := 0
+	flush := func() bool {
+		if count == 0 {
+			return true
+		}
+		if c.packetHandler != nil {
+			if handler == nil {
+				select {
+				case handler = <-c.packetHandler:
+				case <-c.ctx.Done():
+					return false
+				}
+			}
+			err := handler(pending[:count])
+			clear(pending[:count])
+			count = 0
+			if err != nil {
+				c.finish(err)
+				return false
+			}
+			return true
+		}
+		for i := 0; i < count; i++ {
+			select {
+			case c.packets <- pending[i]:
+				pending[i] = nil
+			case <-c.ctx.Done():
+				return false
+			}
+		}
+		count = 0
+		return true
+	}
 	for {
-		var h [3]byte
-		if _, err := io.ReadFull(c.raw, h[:]); err != nil {
+		// Decode the complete records already in memory before waking the
+		// consumer. Flush before any potentially blocking read, so a partial
+		// next record or a quiet connection never delays an existing packet.
+		if count > 0 {
+			complete := false
+			if reader.Buffered() >= 3 {
+				header, _ := reader.Peek(3)
+				complete = reader.Buffered() >= 3+int(binary.BigEndian.Uint16(header[1:]))
+			}
+			if count == len(pending) || !complete {
+				if !flush() {
+					return
+				}
+			}
+		}
+		if c.packetHandler != nil {
+			header, err := reader.Peek(3)
+			if err != nil {
+				if err == io.EOF && len(header) > 0 {
+					err = io.ErrUnexpectedEOF
+				}
+				c.finish(err)
+				return
+			}
+			n := int(binary.BigEndian.Uint16(header[1:]))
+			if header[0] == recordIP && n >= 20 && n <= 1500 && reader.Buffered() >= 3+n {
+				full, _ := reader.Peek(3 + n)
+				// Reuse consumed record length bytes for the internal IP prefix. Flush
+				// every view before a read can compact the buffer, and cap each view so
+				// an append cannot overwrite the next record.
+				packet := full[1 : 3+n : 3+n]
+				packet[0], packet[1] = 2, 0
+				reader.Discard(3 + n)
+				pending[count] = packet
+				count++
+				continue
+			}
+		}
+		if _, err := io.ReadFull(reader, h[:]); err != nil {
 			c.finish(err)
 			return
 		}
+		kind := h[0]
 		n := int(binary.BigEndian.Uint16(h[1:]))
-		if n > 8192 || (h[0] == recordPacket && (n == 0 || n > fragmentPayload+headerSize)) || (h[0] == recordControl && n > 4100) || (h[0] == recordIP && (n < 20 || n > 1500)) {
+		if n > 8192 || (kind == recordPacket && (n == 0 || n > fragmentPayload+headerSize)) || (kind == recordControl && n > 4100) || (kind == recordIP && (n < 20 || n > 1500)) {
 			c.finish(errors.New("invalid VPN record length"))
 			return
 		}
 		// Reserve the internal prefix up front; read IP bytes directly into
 		// their final buffer instead of copying the complete packet again.
 		prefix := 0
-		if h[0] == recordIP {
+		if kind == recordIP {
 			prefix = 2
 		}
-		p := make([]byte, prefix+n)
+		var p []byte
+		if c.packetHandler != nil && kind == recordIP {
+			p = ipBuffers[count][:prefix+n]
+		} else {
+			p = make([]byte, prefix+n)
+		}
 		if prefix != 0 {
 			p[0], p[1] = 2, 0
 		}
-		if _, err := io.ReadFull(c.raw, p[prefix:]); err != nil {
+		if _, err := io.ReadFull(reader, p[prefix:]); err != nil {
 			c.finish(err)
 			return
 		}
-		switch h[0] {
+		if kind != recordIP && kind != recordPacket {
+			if !flush() {
+				return
+			}
+		}
+		switch kind {
 		case recordControl:
 			if _, err := c.writer.Write(p); err != nil {
 				return
 			}
-		case recordIP:
-			select {
-			case c.packets <- p:
-			case <-c.ctx.Done():
-				return
-			}
-		case recordPacket:
-			select {
-			case c.packets <- p:
-			case <-c.ctx.Done():
-				return
-			}
+		case recordIP, recordPacket:
+			pending[count] = p
+			count++
 		case recordPing:
 			if n != 0 {
 				return

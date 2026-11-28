@@ -47,6 +47,17 @@ func (r *reassembler) discard(id uint64, expired bool) {
 }
 
 func (r *reassembler) push(data []byte, mtu int, now time.Time) ([]byte, error) {
+	return r.pushPacket(data, mtu, now, false)
+}
+
+// pushBorrowed may return a view of a complete single-fragment datagram. The
+// caller must finish synchronous delivery before releasing that datagram.
+// Fragmented packets always retain independent storage across calls.
+func (r *reassembler) pushBorrowed(data []byte, mtu int, now time.Time) ([]byte, error) {
+	return r.pushPacket(data, mtu, now, true)
+}
+
+func (r *reassembler) pushPacket(data []byte, mtu int, now time.Time, borrow bool) ([]byte, error) {
 	if len(data) < headerSize || data[0] != 1 || data[1] != 0 {
 		return nil, errors.New("invalid VPN datagram")
 	}
@@ -65,6 +76,9 @@ func (r *reassembler) push(data []byte, mtu int, now time.Time) ([]byte, error) 
 		return nil, errors.New("invalid VPN fragment length")
 	}
 	if count == 1 {
+		if borrow {
+			return data[headerSize:len(data):len(data)], nil
+		}
 		return append([]byte(nil), data[headerSize:]...), nil
 	}
 	if r.packets == nil {
@@ -107,10 +121,25 @@ func (r *reassembler) push(data []byte, mtu int, now time.Time) ([]byte, error) 
 	return append(p.chunks[0], p.chunks[1]...), nil
 }
 func fragments(packet []byte, id uint64, send func([]byte) error) error {
+	return fragmentsBuffer(packet, id, send, nil)
+}
+
+// A non-nil workspace is only valid for writers that consume each fragment
+// synchronously. The default helper preserves independently owned fragments.
+func fragmentsBuffer(packet []byte, id uint64, send func([]byte) error, workspace []byte) error {
 	count := (len(packet) + fragmentPayload - 1) / fragmentPayload
 	for i := 0; i < count; i++ {
 		part := packet[i*fragmentPayload : min(len(packet), (i+1)*fragmentPayload)]
-		d := make([]byte, headerSize+len(part))
+		var d []byte
+		if workspace == nil {
+			d = make([]byte, headerSize+len(part))
+		} else {
+			if len(workspace) < headerSize+len(part) {
+				return errors.New("short VPN fragment workspace")
+			}
+			d = workspace[:headerSize+len(part)]
+			d[1] = 0
+		}
 		d[0] = 1
 		binary.BigEndian.PutUint64(d[2:10], id)
 		binary.BigEndian.PutUint16(d[10:12], uint16(len(packet)))

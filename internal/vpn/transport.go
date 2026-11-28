@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -47,7 +48,7 @@ type peer struct {
 func (p *peer) enqueue(packet []byte, stats *Stats) {
 	p.queue.push(packet, time.Now(), stats)
 }
-func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error) error {
+func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error, receiveBatch ...func([][]byte) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	p.started = time.Now()
@@ -61,6 +62,7 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error) er
 		var previous LiveConfig
 		var unsupported bool
 		_, udp := p.conn.(*udpConnection)
+		_, quicDatagram := p.conn.(quicConnection)
 		var lastBulk time.Time
 		pacer := noisePacer{last: time.Now()}
 		defer func() {
@@ -73,9 +75,24 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error) er
 		}()
 
 		reliable, _ := p.conn.(*recordConnection)
+		if reliable != nil || udp || quicDatagram {
+			p.queue.enableReliablePool()
+		}
 		var batchStorage [reliableBatchPackets][]byte
+		var acceptedStorage [reliableBatchPackets][]byte
+		var fragmentWorkspace []byte
+		if udp || quicDatagram {
+			fragmentWorkspace = make([]byte, headerSize+fragmentPayload)
+		}
+		udpBatch, _ := p.conn.(interface{ SendDatagrams([][]byte) error })
+		var datagramBuffer [reliableBatchPackets][headerSize + fragmentPayload]byte
+		var datagrams [reliableBatchPackets][]byte
 		send := func(packets [][]byte) error {
-			accepted := packets[:0]
+			// Keep all popped ownership tokens, including policy-rejected packets,
+			// intact until the synchronous writer returns them to the queue pool.
+			accepted := acceptedStorage[:0]
+			batched := datagrams[:0]
+			defer clear(datagrams[:])
 			total := 0
 			for _, packet := range packets {
 				if c.server {
@@ -98,7 +115,19 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error) er
 					c.Stats.mssClamped.Add(1)
 				}
 				id++
-				if err := fragments(packet, id, p.sendDatagram); err != nil {
+				sendFragment := p.sendDatagram
+				if udpBatch != nil && len(packets) > 1 {
+					sendFragment = func(data []byte) error {
+						if len(batched) == len(datagramBuffer) {
+							return io.ErrShortBuffer
+						}
+						frame := datagramBuffer[len(batched)][:len(data)]
+						copy(frame, data)
+						batched = append(batched, frame)
+						return nil
+					}
+				}
+				if err := fragmentsBuffer(packet, id, sendFragment, fragmentWorkspace); err != nil {
 					var tooLarge *quic.DatagramTooLargeError
 					if errors.As(err, &tooLarge) {
 						c.Stats.drops.Add(1)
@@ -108,8 +137,15 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error) er
 				}
 				total += len(packet)
 			}
+			if len(batched) > 0 {
+				if err := udpBatch.SendDatagrams(batched); err != nil {
+					return err
+				}
+			}
 			if reliable != nil {
-				if err := reliable.sendIPs(accepted); err != nil {
+				err := reliable.sendIPs(accepted)
+				clear(acceptedStorage[:])
+				if err != nil {
 					return err
 				}
 			}
@@ -159,7 +195,17 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error) er
 			}
 			var packets [][]byte
 			if reliable != nil {
-				packets = p.queue.popBatch(batchStorage[:0], time.Now(), c.Stats, reliableBatchBytes, 3)
+				packets = p.queue.popBatch(batchStorage[:0], time.Now(), c.Stats, reliable.batchBytes(), 3)
+			} else if udp && live.UDPSendInterval == 0 || quicDatagram {
+				// Preserve DRR order while amortizing queue locks and accounting.
+				// Keep a four-IP bound and charge QUIC admission by fragment count.
+				limit := 4
+				if p.flow != nil {
+					credits := int(max(1, p.flow.admissionLimit()-p.flow.pending()))
+					packets = p.queue.popDatagramBatch(batchStorage[:0:limit], time.Now(), c.Stats, credits)
+				} else {
+					packets = p.queue.popBatch(batchStorage[:0:limit], time.Now(), c.Stats, limit*(1500+headerSize), headerSize)
+				}
 			} else if packet := p.queue.pop(time.Now(), c.Stats); packet != nil {
 				packets = append(batchStorage[:0], packet)
 			}
@@ -188,6 +234,9 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error) er
 					}
 				}
 				err := send(packets)
+				if reliable != nil || udp || quicDatagram {
+					p.queue.releaseSentPackets(packets)
+				}
 				clear(batchStorage[:])
 				ended := time.Now()
 				waited := ended.Sub(began)
@@ -219,50 +268,120 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error) er
 	}()
 	go func() {
 		r := reassembler{stats: c.Stats}
-		for {
-			data, err := p.conn.ReceiveDatagram(ctx)
-			if err != nil {
+		reliable, _ := p.conn.(*recordConnection)
+		batchReceiver, _ := p.conn.(interface {
+			receiveDatagrams(context.Context, [][]byte) ([][]byte, error)
+		})
+		var dataStorage, packetStorage [reliableBatchPackets][]byte
+		consume := func(dataBatch [][]byte) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			var err error
+			packets := packetStorage[:0]
+			bulk := false
+			now := time.Now()
+			for _, data := range dataBatch {
+				if len(data) >= 2 && data[0] == 1 && data[1] == 1 {
+					if p.padding && len(data) > 2 && len(data) <= fragmentPayload+2 {
+						c.Stats.noiseRX.Add(uint64(len(data) - 2))
+						p.noiseRX.Add(uint64(len(data) - 2))
+					} else {
+						c.Stats.drops.Add(1)
+					}
+					continue
+				}
+				var packet []byte
+				var decodeErr error
+				if reliable != nil && len(data) >= 2 && data[0] == 2 && data[1] == 0 {
+					packet = data[2:]
+				} else {
+					packet, decodeErr = r.pushBorrowed(data, c.MTU, now)
+				}
+				if decodeErr != nil {
+					c.Stats.drops.Add(1)
+					continue
+				}
+				if packet == nil {
+					continue
+				}
+				if reliable == nil && clampTCPMSS(packet, c.MTU) {
+					c.Stats.mssClamped.Add(1)
+				}
+				packets = append(packets, packet)
+				bulk = bulk || len(packet) >= bulkSize
+			}
+			if len(packets) > 0 {
+				p.businessActivity()
+				began := time.Now()
+				if bulk {
+					p.noteNoisePressure(began)
+				}
+				if len(receiveBatch) > 0 {
+					err = receiveBatch[0](packets)
+				} else {
+					for _, packet := range packets {
+						if err = receive(packet); err != nil {
+							break
+						}
+					}
+				}
+				storeMax(&c.Stats.tunWriteMax, uint64(time.Since(began)))
+			}
+			clear(packetStorage[:])
+			return err
+		}
+		var directReceiver interface {
+			setPacketHandler(context.Context, func([][]byte) error) error
+		}
+		if reliable != nil && reliable.packetHandler != nil {
+			directReceiver = reliable
+		}
+		if udp, ok := p.conn.(*udpConnection); ok && udp.packetHandler != nil {
+			directReceiver = udp
+		}
+		if directReceiver != nil {
+			if err := directReceiver.setPacketHandler(ctx, consume); err != nil {
 				done <- err
 				return
 			}
-			if len(data) >= 2 && data[0] == 1 && data[1] == 1 {
-				if p.padding && len(data) > 2 && len(data) <= fragmentPayload+2 {
-					c.Stats.noiseRX.Add(uint64(len(data) - 2))
-					p.noiseRX.Add(uint64(len(data) - 2))
+			// The transport reader owns decoding and delivery until the connection closes.
+			// This worker stays alive so normal peer shutdown still joins all workers.
+			select {
+			case <-ctx.Done():
+				done <- ctx.Err()
+			case <-p.conn.Context().Done():
+				if reliable != nil {
+					done <- reliable.failure()
 				} else {
-					c.Stats.drops.Add(1)
+					done <- io.EOF
 				}
-				continue
 			}
-			var packet []byte
-			if _, reliable := p.conn.(*recordConnection); reliable && len(data) >= 2 && data[0] == 2 && data[1] == 0 {
-				packet = data[2:]
+			return
+		}
+		for {
+			var dataBatch [][]byte
+			var err error
+			if batchReceiver != nil && len(receiveBatch) > 0 {
+				dataBatch, err = batchReceiver.receiveDatagrams(ctx, dataStorage[:0])
 			} else {
-				packet, err = r.push(data, c.MTU, time.Now())
+				var data []byte
+				data, err = p.conn.ReceiveDatagram(ctx)
+				if err == nil {
+					dataBatch = append(dataStorage[:0], data)
+				}
 			}
-			if err != nil {
-				c.Stats.drops.Add(1)
-				continue
+			if err == nil {
+				err = consume(dataBatch)
 			}
-			if packet == nil {
-				continue
-			}
-			if _, reliable := p.conn.(*recordConnection); !reliable && clampTCPMSS(packet, c.MTU) {
-				c.Stats.mssClamped.Add(1)
-			}
-			p.businessActivity()
-			began := time.Now()
-			if len(packet) >= bulkSize {
-				p.noteNoisePressure(began)
-			}
-			err = receive(packet)
-			storeMax(&c.Stats.tunWriteMax, uint64(time.Since(began)))
+			clear(dataStorage[:])
 			if err != nil {
 				done <- err
 				return
 			}
 		}
 	}()
+
 	go func() {
 		var b [1]byte
 		_, err := p.control.Read(b[:])
@@ -447,6 +566,9 @@ func (s *Server) Close() error {
 		if s.tcp != nil {
 			s.tcp.Close()
 		}
+		// Direct receive callbacks may be blocked in a device write. Closing the
+		// device first releases them before waiting for record readers to stop.
+		s.dev.Close()
 		s.reliableConns.Range(func(k, v any) bool { k.(*recordConnection).CloseWithError(0, "VPN stopped"); return true })
 		s.mu.Lock()
 		for _, p := range s.peers {
@@ -459,7 +581,6 @@ func (s *Server) Close() error {
 		if s.packet != nil {
 			s.packet.Close()
 		}
-		s.dev.Close()
 	})
 	return nil
 }
@@ -472,9 +593,11 @@ func (s *Server) Serve(parent context.Context) error {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		buffer := make([]byte, 65535)
+		reader := newDevicePacketReader(s.dev)
+		var targets [reliableBatchPackets]*peer
+		var storage [reliableBatchPackets][]byte
 		for {
-			n, err := s.dev.Read(buffer)
+			packets, err := reader.read()
 			if err != nil {
 				if ctx.Err() == nil {
 					deviceErr <- fmt.Errorf("VPN device read: %w", err)
@@ -482,20 +605,39 @@ func (s *Server) Serve(parent context.Context) error {
 				}
 				return
 			}
-			packet := buffer[:n]
-			_, dst, valid := ipv4(packet, s.cfg.MTU)
-			if !valid {
-				s.cfg.Stats.drops.Add(1)
-				continue
-			}
 			s.mu.Lock()
-			p := s.peers[dst]
-			s.mu.Unlock()
-			if p != nil {
-				p.enqueue(packet, s.cfg.Stats)
-			} else {
-				s.cfg.Stats.drops.Add(1)
+			for i, packet := range packets {
+				_, dst, valid := ipv4(packet, s.cfg.MTU)
+				if valid {
+					targets[i] = s.peers[dst]
+				}
+				if targets[i] == nil {
+					s.cfg.Stats.drops.Add(1)
+				}
 			}
+			s.mu.Unlock()
+			var target *peer
+			batch := storage[:0]
+			flush := func() {
+				if len(batch) > 0 {
+					target.queue.pushBatch(batch, time.Now(), s.cfg.Stats)
+					clear(batch)
+					batch = storage[:0]
+				}
+			}
+			for i, packet := range packets {
+				p := targets[i]
+				targets[i] = nil
+				if p == nil {
+					continue
+				}
+				if p != target {
+					flush()
+					target = p
+				}
+				batch = append(batch, packet)
+			}
+			flush()
 		}
 	}()
 	var result error
@@ -666,22 +808,32 @@ func (s *Server) accept(ctx context.Context, conn connection) {
 	if s.cfg.Logf != nil {
 		s.cfg.Logf("VPN client connected: address=%s peer=%s", ip, conn.RemoteAddr())
 	}
-	_ = p.run(ctx, s.cfg, func(packet []byte) error {
+	var accepted [reliableBatchPackets][]byte
+	_ = p.run(ctx, s.cfg, nil, func(packets [][]byte) error {
+		err := s.receivePackets(p, packets, accepted[:0])
+		clear(accepted[:])
+		return err
+	})
+}
+
+// Every IP record is authenticated and checked before it enters a TUN batch.
+// Client-to-client switching remains separate from host/network delivery.
+func (s *Server) receivePackets(p *peer, packets, accepted [][]byte) error {
+	accepted = accepted[:0]
+	for _, packet := range packets {
 		src, dst, ok := ipv4(packet, s.cfg.MTU)
 		gateway := s.cfg.Network.Addr().Next()
 		policy := s.cfg.Live.Snapshot()
 		clientDestination := s.cfg.Network.Contains(dst) && dst != gateway
-		if !ok || src != ip || (clientDestination && !policy.AllowClientToClient) || (!clientDestination && dst != gateway && !publicDestination(dst) && !policy.AllowPrivate) {
+		if !ok || src != p.ip || (clientDestination && !policy.AllowClientToClient) || (!clientDestination && dst != gateway && !publicDestination(dst) && !policy.AllowPrivate) {
 			s.cfg.Stats.drops.Add(1)
-			return nil
+			continue
 		}
 		if !dst.IsGlobalUnicast() || dst.IsLoopback() || dst.IsLinkLocalUnicast() {
 			s.cfg.Stats.drops.Add(1)
-			return nil
+			continue
 		}
 		if clientDestination {
-			// Switch authenticated clients directly, without depending on host
-			// TUN hairpin forwarding or applying the server-side private policy.
 			s.mu.Lock()
 			target := s.peers[dst]
 			if p.accountRevoked.Load() || target == nil || target.accountRevoked.Load() {
@@ -692,24 +844,30 @@ func (s *Server) accept(ctx context.Context, conn connection) {
 				p.trafficRX.Add(uint64(len(packet)))
 			}
 			s.mu.Unlock()
-			return nil
+			continue
 		}
-		s.writeMu.Lock()
-		if p.accountRevoked.Load() {
-			s.writeMu.Unlock()
-			return net.ErrClosed
-		}
-		n, err := s.dev.Write(packet)
+		accepted = append(accepted, packet)
+	}
+	if len(accepted) == 0 {
+		return nil
+	}
+	s.writeMu.Lock()
+	if p.accountRevoked.Load() {
 		s.writeMu.Unlock()
-		if err == nil && n != len(packet) {
-			err = io.ErrShortWrite
-		}
-		if err == nil {
-			s.cfg.Stats.rx.Add(uint64(n))
-			p.trafficRX.Add(uint64(n))
-		}
-		return err
-	})
+		return net.ErrClosed
+	}
+	n, err := writeDevicePackets(s.dev, accepted)
+	s.writeMu.Unlock()
+	var received uint64
+	for _, packet := range accepted[:n] {
+		received += uint64(len(packet))
+	}
+	if received > 0 {
+		s.cfg.Stats.rx.Add(received)
+		p.trafficRX.Add(received)
+	}
+	return err
+
 }
 
 func RunClient(parent context.Context, config Config, dev Device) error {
@@ -736,9 +894,10 @@ func RunClient(parent context.Context, config Config, dev Device) error {
 	defer stop()
 	go func() {
 		defer close(readerDone)
-		buffer := make([]byte, 65535)
+		reader := newDevicePacketReader(dev)
+		var storage [reliableBatchPackets][]byte
 		for {
-			n, err := dev.Read(buffer)
+			packets, err := reader.read()
 			if err != nil {
 				if ctx.Err() == nil {
 					deviceErr <- err
@@ -746,13 +905,39 @@ func RunClient(parent context.Context, config Config, dev Device) error {
 				}
 				return
 			}
-			src, dst, ok := ipv4(buffer[:n], c.MTU)
 			p := active.Load()
-			if !ok || p == nil || src != p.ip || whitelisted(c.IPWhitelist, dst) {
-				c.Stats.drops.Add(1)
-				continue
+			accepted := storage[:0]
+			for _, packet := range packets {
+				src, dst, ok := ipv4(packet, c.MTU)
+				if !ok || p == nil || src != p.ip || whitelisted(c.IPWhitelist, dst) {
+					c.Stats.drops.Add(1)
+					continue
+				}
+				accepted = append(accepted, packet)
 			}
-			p.enqueue(buffer[:n], c.Stats)
+			if len(accepted) > 0 {
+				if _, reliable := p.conn.(*recordConnection); reliable {
+					if err := p.queue.pushReliableBatch(ctx, p.conn.Context(), accepted, c.Stats); err != nil && ctx.Err() != nil {
+						return
+					}
+				} else {
+					// Match the sender's bounded four-IP burst on a single P.
+					// A sixteen-IP producer can otherwise outrun each four-IP
+					// send before yielding again, causing avoidable local loss.
+					// Never wait for queue space or hold short flows behind TUN.
+					if len(accepted) > 1 && runtime.GOMAXPROCS(0) == 1 {
+						for len(accepted) > 0 {
+							n := min(4, len(accepted))
+							p.queue.pushBatch(accepted[:n], time.Now(), c.Stats)
+							accepted = accepted[n:]
+							runtime.Gosched()
+						}
+					} else {
+						p.queue.pushBatch(accepted, time.Now(), c.Stats)
+					}
+				}
+			}
+			clear(storage[:])
 		}
 	}()
 	var cleanup func()
@@ -796,7 +981,7 @@ func clientConnection(ctx context.Context, c Config, id string, active *atomic.P
 	if c.Transport == "" || c.Transport == "quic" {
 		flow = newDatagramFlow()
 	}
-	conn, err := dialConnection(context.WithValue(ctx, flowContextKey{}, flow), c)
+	conn, err := dialConnection(context.WithValue(ctx, flowContextKey{}, flow), c, true)
 	if err != nil {
 		return err
 	}
@@ -876,19 +1061,24 @@ func clientConnection(ctx context.Context, c Config, id string, active *atomic.P
 	if c.Logf != nil {
 		c.Logf("VPN connected: address=%s gateway=%s mtu=%d", c.ClientIP, reply.Gateway, c.MTU)
 	}
-	return p.run(ctx, c, func(packet []byte) error {
-		_, dst, ok := ipv4(packet, c.MTU)
-		if !ok || dst != c.ClientIP {
-			c.Stats.drops.Add(1)
-			return nil
+	var accepted [reliableBatchPackets][]byte
+	return p.run(ctx, c, nil, func(packets [][]byte) error {
+		batch := accepted[:0]
+		for _, packet := range packets {
+			_, dst, ok := ipv4(packet, c.MTU)
+			if !ok || dst != c.ClientIP {
+				c.Stats.drops.Add(1)
+				continue
+			}
+			batch = append(batch, packet)
 		}
-		n, err := dev.Write(packet)
-		if err == nil && n != len(packet) {
-			err = io.ErrShortWrite
+		n, err := writeDevicePackets(dev, batch)
+		var received uint64
+		for _, packet := range batch[:n] {
+			received += uint64(len(packet))
 		}
-		if err == nil {
-			c.Stats.rx.Add(uint64(n))
-		}
+		c.Stats.rx.Add(received)
+		clear(accepted[:])
 		return err
 	})
 }

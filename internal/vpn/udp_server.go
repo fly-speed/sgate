@@ -62,7 +62,7 @@ func (s *Server) acceptUDP(ctx context.Context) {
 					s.cfg.Stats.auth.Add(1)
 					return
 				}
-				conn := newUDPConnection(dtlsConn, s.cfg.Stats)
+				conn := newUDPConnection(dtlsConn, s.cfg.Stats, true)
 				defer conn.CloseWithError(0, "VPN UDP listener stopped")
 				select {
 				case s.incoming <- conn:

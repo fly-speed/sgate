@@ -96,6 +96,9 @@ func newRunController(
 	if controlErr != nil {
 		return nil, controlErr
 	}
+	if err := aclservice.ApplyCPUAffinity(c.controls["app_cpu_affinity"]); err != nil {
+		return nil, err
+	}
 	if c.path == "" && adminPath != "" {
 		return nil, errors.New("Web management requires an application -config file")
 	}
