@@ -309,7 +309,7 @@ func (h *Handler) newSession(w http.ResponseWriter, r *http.Request, a account) 
 			Path:     "/",
 			HttpOnly: true,
 			SameSite: http.SameSiteStrictMode,
-			Secure:   r.TLS != nil,
+			Secure:   secureRequest(r),
 			Expires:  s.Expires,
 			MaxAge:   int(h.cfg.SessionTimeout.Seconds()),
 		},

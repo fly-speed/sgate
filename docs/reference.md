@@ -177,6 +177,17 @@ python3 scripts/test-merged-standalone.py --client bin/sgate-client --server bin
 
 首次打开界面会主动进入“创建首个管理员”，没有预设账号和密码。程序生成一次性初始化令牌，日志只提示 `setup-token-file` 路径；从该文件读取令牌，在页面输入用户名、至少 6 个字符的密码及令牌即可创建账号。创建成功后令牌文件删除，后续直接登录。管理密码与代理的 `-password` 分开保存。账号文件存用户名、随机盐及 PBKDF2-HMAC-SHA256 密码哈希（600,000 次迭代，参照 [OWASP 密码存储建议](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)），不保存明文密码。
 
+通过 Nginx 访问管理页时，需保留原始 Host（含外部端口），并保持 `/admin/` 路径。例如，后端使用 HTTP 的服务端管理入口：
+
+```nginx
+location /admin/ {
+    proxy_pass http://127.0.0.1:8081;
+    proxy_set_header Host $http_host;
+}
+```
+
+`proxy_pass` 此处不带末尾 `/`，以保留 `/admin/` 前缀；后端地址和协议应与实际监听一致。客户端管理页也需保留 Host。Nginx 终止 HTTPS 时，程序支持使用浏览器的 `Sec-Fetch-Site: same-origin` 标识校验外部同源请求，并为注册/登录返回的会话 Cookie 设置 Secure；Nginx 应原样转发 `Origin` 和 `Sec-Fetch-*`，不能将它们设置为固定值。跨站请求仍被拒绝。无此浏览器标识时，继续严格匹配 Origin 与后端收到的 Host 和协议；HTTP 入口须保留原始 Host，旧浏览器的 HTTPS 入口可使用 HTTPS 回源。仅设置 `X-Forwarded-Host` / `X-Forwarded-Proto` 不会放宽校验。若出现“请求来源不允许”，请先检查这些转发设置，无需再次删除账号或生成令牌。
+
 忘记服务端 Web 管理员密码时，可在服务器终端上重新创建管理员。先停止服务端（acl_master 托管时运行 `bin/sgate-server-stop.sh`；前台运行时按 Ctrl+C），然后以服务运行用户执行：
 
 ```sh
