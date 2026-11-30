@@ -115,7 +115,7 @@ func TestFirstAccountAndPersistentSession(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 	if w := request(h, "POST", "/api/setup", map[string]string{}, nil, "", "http://attacker.example"); w.Code != 403 {
-		t.Fatal("cross origin setup allowed")
+		t.Fatal("setup accepted without a valid initialization token")
 	}
 	if w := request(
 		h,

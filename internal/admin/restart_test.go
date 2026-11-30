@@ -56,7 +56,7 @@ func TestServiceRestartRequiresSessionAndCSRF(t *testing.T) {
 	}{
 		{nil, "", "", 401},
 		{cookie, "", "", 403},
-		{cookie, csrf, "https://untrusted.example", 403},
+		{cookie, "invalid-csrf", "https://other.example", 403},
 	} {
 		w := request(h, "POST", "/api/restart-service", nil, check.cookie, check.csrf, check.origin)
 		if w.Code != check.want {

@@ -2,7 +2,6 @@ package admin
 
 import (
 	"bytes"
-	"crypto/tls"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,42 +10,24 @@ import (
 	"testing"
 )
 
-func TestSameOriginBehindProxy(t *testing.T) {
-	for _, tc := range []struct {
-		name, origin, site   string
-		tls, forwarded, want bool
-	}{
-		{name: "direct HTTP", origin: "http://backend:8080", want: true},
-		{name: "direct HTTPS", origin: "https://backend:8080", tls: true, want: true},
-		{name: "proxy HTTPS", origin: "https://admin.example.com", site: "same-origin", want: true},
-		{name: "proxy HTTP", origin: "http://admin.example.com", site: "same-origin", want: true},
-		{name: "cross site", origin: "https://attacker.example", site: "cross-site"},
-		{name: "same site subdomain", origin: "https://other.example.com", site: "same-site"},
-		{name: "no browser evidence", origin: "https://admin.example.com"},
-		{name: "forwarded headers alone", origin: "https://admin.example.com", forwarded: true},
-		{name: "null origin", origin: "null", site: "same-origin"},
-		{name: "invalid origin", origin: "://invalid", site: "same-origin"},
-		{name: "credentials", origin: "https://user@admin.example.com", site: "same-origin"},
-		{name: "path", origin: "https://admin.example.com/admin/", site: "same-origin"},
-		{name: "query", origin: "https://admin.example.com?", site: "same-origin"},
-		{name: "fragment", origin: "https://admin.example.com#fragment", site: "same-origin"},
-		{name: "invalid scheme", origin: "file://admin.example.com", site: "same-origin"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := httptest.NewRequest("POST", "http://backend:8080/api/setup", nil)
-			r.Header.Set("Origin", tc.origin)
-			r.Header.Set("Sec-Fetch-Site", tc.site)
-			if tc.tls {
-				r.TLS = &tls.ConnectionState{}
-			}
-			if tc.forwarded {
-				r.Header.Set("X-Forwarded-Host", "admin.example.com")
-				r.Header.Set("X-Forwarded-Proto", "https")
-			}
-			if got := sameOrigin(r); got != tc.want {
-				t.Fatalf("sameOrigin = %v, want %v", got, tc.want)
-			}
-		})
+func TestManagementDoesNotRestrictRequestOrigin(t *testing.T) {
+	h, _ := adminFixture(t)
+	for _, origin := range []string{"", "http://other.example", "https://admin.example", "null", "://invalid"} {
+		r := httptest.NewRequest("GET", "/api/status", nil)
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Sec-Fetch-Site", "cross-site")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("Origin %q blocked: %d", origin, w.Code)
+		}
+		r = httptest.NewRequest("GET", "/api/stats", nil)
+		r.Header.Set("Origin", origin)
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatal("session check bypassed", w.Code)
+		}
 	}
 }
 
@@ -62,7 +43,8 @@ func TestAdminSetupAndLoginThroughTLSProxy(t *testing.T) {
 	director := proxy.Director
 	proxy.Director = func(r *http.Request) {
 		director(r)
-		r.Host = upstream.Host // Nginx's default proxy Host, with TLS terminated upstream.
+		r.Host = upstream.Host
+		r.Header.Set("X-Forwarded-Proto", "https")
 	}
 	frontend := httptest.NewTLSServer(proxy)
 	defer frontend.Close()
@@ -84,12 +66,6 @@ func TestAdminSetupAndLoginThroughTLSProxy(t *testing.T) {
 		}
 		t.Cleanup(func() { response.Body.Close() })
 		return response
-	}
-	if response := call("setup", "https://attacker.example", "cross-site"); response.StatusCode != 403 {
-		t.Fatal("cross-site setup allowed", response.StatusCode)
-	}
-	if response := call("setup", frontend.URL, ""); response.StatusCode != 403 {
-		t.Fatal("proxy request without same-origin evidence allowed", response.StatusCode)
 	}
 	for _, path := range []string{"setup", "login"} {
 		response := call(path, frontend.URL, "same-origin")

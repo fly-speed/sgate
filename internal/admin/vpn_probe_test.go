@@ -28,7 +28,7 @@ func TestVPNProbeAPIRequiresAuthValidatesDraftsAndDoesNotSave(t *testing.T) {
 		cookie       *http.Cookie
 		csrf, origin string
 		want         int
-	}{{nil, "", "", 401}, {cookie, "", "", 403}, {cookie, csrf, "https://evil.invalid", 403}} {
+	}{{nil, "", "", 401}, {cookie, "", "", 403}, {cookie, "invalid-csrf", "https://other.invalid", 403}} {
 		if w := request(h, "POST", "/api/vpn-test", input, tc.cookie, tc.csrf, tc.origin); w.Code != tc.want {
 			t.Fatal(w.Code, w.Body.String())
 		}
