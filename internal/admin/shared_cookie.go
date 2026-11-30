@@ -29,13 +29,13 @@ func (h *Handler) migrateSharedCookie(w http.ResponseWriter, r *http.Request) {
 		}
 		current := &http.Cookie{
 			Name: h.cookie, Value: old.Value, Path: "/", HttpOnly: true,
-			SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil,
+			SameSite: http.SameSiteStrictMode, Secure: secureRequest(r),
 			Expires: session.Expires, MaxAge: int(time.Until(session.Expires).Seconds()),
 		}
 		http.SetCookie(w, current)
 		http.SetCookie(w, &http.Cookie{
 			Name: old.Name, Path: "/", MaxAge: -1, HttpOnly: true,
-			SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil,
+			SameSite: http.SameSiteStrictMode, Secure: secureRequest(r),
 		})
 		r.AddCookie(current)
 		return

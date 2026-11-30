@@ -67,15 +67,33 @@ func sameOrigin(r *http.Request) bool {
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
 		u, e := url.Parse(origin)
+		if e != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+			u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+			return false
+		}
+		// Browsers compute this forbidden request header against the public URL,
+		// before a reverse proxy can rewrite Host or terminate TLS. Only exact
+		// same-origin is sufficient; same-site also includes other subdomains.
+		if r.Header.Get("Sec-Fetch-Site") == "same-origin" {
+			return true
+		}
 		scheme := "http"
 		if r.TLS != nil {
 			scheme = "https"
 		}
-		return e == nil && u.Host == r.Host && u.Scheme == scheme && u.User == nil && u.Path == "" &&
-			u.RawQuery == "" &&
-			u.Fragment == ""
+		return u.Host == r.Host && u.Scheme == scheme
 	}
 	return true
+}
+
+func secureRequest(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	// A validated same-origin HTTPS browser request may reach us over HTTP
+	// after TLS termination. Keep its session cookie Secure in that case too.
+	return r.Header.Get("Sec-Fetch-Site") == "same-origin" && sameOrigin(r) &&
+		strings.HasPrefix(r.Header.Get("Origin"), "https://")
 }
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	setSecurityHeaders(w)
@@ -414,7 +432,7 @@ func (h *Handler) clearCookie(w http.ResponseWriter, r *http.Request) {
 			Path:     "/",
 			MaxAge:   -1,
 			HttpOnly: true,
-			Secure:   r.TLS != nil,
+			Secure:   secureRequest(r),
 			SameSite: http.SameSiteStrictMode,
 		},
 	)
