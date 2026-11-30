@@ -66,6 +66,8 @@ curl --noproxy '*' http://127.0.0.1:9000/
 
 3. 打开客户端管理页 `http://127.0.0.1:9081/` 和服务端管理页 `http://127.0.0.1:8081/admin/`。首次登录按启动日志提示读取初始化令牌文件（由各自的 `admin_setup_token_file` 指定），并创建独立的 Web 管理员账号。
 
+忘记服务端管理员密码时，停止服务端、删除 `conf/admin-server-users.json`，再运行 `bin/sgate-server-reset-admin.sh` 生成新初始化令牌，启动服务后重新创建管理员。客户端对应删除 `conf/admin-client-users.json` 并运行 `bin/sgate-client-reset-admin.sh`。自定义存储路径和完整操作见 [管理密码恢复说明](docs/reference.md)。
+
 只测试命令行代理时，保持上述 HTTP 后端运行，在源码目录执行 `make build` 后，分别在两个终端运行 `./server-alone.sh` 和 `./client-alone.sh`。安装后对应脚本位于安装目录的 `bin/`。它们以前台 alone 模式运行，按 Ctrl+C 退出；默认使用同一份 `sgate.key` 和测试密码 `sgate-test-password`，将 `127.0.0.1:9000` 转发到 `127.0.0.1:8080`。脚本直接传入命令行参数，不加载 `.cf`，也不启用管理页。
 
 可以追加参数覆盖默认值，例如 `./client-alone.sh -master_service 127.0.0.1:9001`。两端均支持通过 `SGATE_PASSWORD`、`SGATE_KEY_FILE` 环境变量或追加的 `-password`、`-key-file` 指定相同的密码和共享密钥。

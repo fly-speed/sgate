@@ -68,6 +68,8 @@ curl --noproxy '*' http://127.0.0.1:9000/
 
 3. Open the client web interface at `http://127.0.0.1:9081/` and the server interface at `http://127.0.0.1:8081/admin/`. Create a web administrator account for each program using its setup token. The local startup log reports the token file path, which is configured with `admin_setup_token_file`.
 
+If you forget the server administrator password, stop the server, delete `conf/admin-server-users.json`, and run `bin/sgate-server-reset-admin.sh` to generate a new setup token. Restart the server and create the administrator again. For the client, delete `conf/admin-client-users.json` and run `bin/sgate-client-reset-admin.sh` after stopping it. See the [password recovery instructions](docs/reference.en.md) for custom paths and details.
+
 For a two-host deployment, set the client mapping to the server's reachable address, set the backend on the server, and open the required transport port. Both ends need the same shared key and matching tunnel credentials. If a mapping selects a backend explicitly, add that target to the server's `allowed-targets`. For WSS or QUIC, configure a certificate and use a URL hostname that matches it. [Deployment reference](docs/reference.en.md) · [Configuration examples](samples/README.md#configuration-examples)
 
 To replace the client key from the web interface, open **Proxy configuration → Proxy connection**, edit the key contents under `key-file`, and use **Save and apply** after saving the key.

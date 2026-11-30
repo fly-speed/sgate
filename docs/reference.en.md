@@ -98,6 +98,35 @@ The process needs search permission on UI directories, read permission on UI fil
 
 Set the application addresses, key and proxy password first. Client management defaults to `http://127.0.0.1:9081/`; `/admin` redirects to `/admin/`, and both paths share the root interface’s accounts and login sessions. Server management shares the proxy listener at `/admin/`, for example `https://host:8080/admin/` alongside `wss://host:8080/tunnel`; it remains disabled unless `admin_enabled = true` or `-admin-enabled` is supplied. The first visit prompts for an administrator account. Obtain the generated initialization token from the `setup-token-file` path printed in the local startup log; the token itself is never logged. Enter a username, a password of at least 6 characters, and the token in the setup form. Successful setup removes the token. No default account is shipped. The separate `users-file` stores only a salted PBKDF2-HMAC-SHA256 hash with 600,000 iterations; it does not reuse the tunnel password.
 
+If you forget the server Web administrator password, stop the server first (`bin/sgate-server-stop.sh` under acl_master, or Ctrl+C for a foreground process). Run these commands as the service user:
+
+```sh
+cd /opt/soft/sgate  # Use your actual installation directory, or the source root.
+rm conf/admin-server-users.json
+./bin/sgate-server-reset-admin.sh
+cat conf/admin-server-setup.token
+```
+
+Start the server again, refresh `/admin/`, and create an administrator with the new token and password. Successful setup removes the token; the old password and all old sessions become invalid. Proxy credentials and application configuration are unaffected. The script generates 32 random bytes as a 64-character hexadecimal token, writes it with mode `0600`, and prints only its path. It refuses to run while the administrator account file exists. Use the service user so the server can read the generated file.
+
+Default paths resolve relative to the script's installation directory. If `admin_users_file` or `admin_setup_token_file` was customized, delete the actual account file and supply both actual paths; the script does not parse `.cf` files. Relative arguments resolve against the terminal's working directory:
+
+```sh
+./bin/sgate-server-reset-admin.sh /actual/path/admin-server-setup.token /actual/path/admin-server-users.json
+```
+
+The client supports the same recovery procedure. Stop the client (`bin/sgate-client-stop.sh` under acl_master, or Ctrl+C for a foreground process), then run these commands as the client service user from the installation root:
+
+```sh
+rm conf/admin-client-users.json
+./bin/sgate-client-reset-admin.sh
+cat conf/admin-client-setup.token
+```
+
+Restart the client, refresh its management page, and create the administrator with the new token. The same account-existence checks, token permissions and session invalidation rules apply. For custom storage paths, run `./bin/sgate-client-reset-admin.sh /actual/path/admin-client-setup.token /actual/path/admin-client-users.json`. These `.sh` scripts support macOS / Linux.
+
+Startup already generates a setup token if both the account and token files are absent. This script lets you generate or replace that token manually.
+
 The [client example](../sgate-client.cf) and [server example](../sgate-server.cf) contain the management settings in the same service block. Prefix the following legacy management option names with `admin_` and replace hyphens with underscores: `listen`, `web-dir`, `users-file`, `session-dir`, `session-timeout` (default `12h`, fixed absolute expiry), `max-sessions` (default 128), `setup-token-file`, and optional `tls-cert`/`tls-key`. Paths inside management configuration resolve relative to that file's directory, unlike application paths which keep resolving against the process working directory. The session directory must be private (`0700`); generated credential, session, token and backup files use `0600`. Server shared management allows HTTP/WS on any listen address by default; configure the proxy tls-cert/tls-key to use HTTPS/WSS. Client management also allows HTTP on any listen address. A complete admin_tls_cert/admin_tls_key pair selects HTTPS; leaving both empty selects HTTP. An incomplete pair or unreadable certificate/key prevents startup. The server uses the proxy listener at `/admin/` and the proxy TLS certificate/key, with no separate management port option. Standalone `listen` / `-master_service` or managed `master_service` determines the port. Legacy `admin_listen` is ignored, excluded from server configuration forms and no longer used for login identity. Valid old sessions automatically migrate to the new cookie name without extending their expiry. Legacy `admin_tls_cert`/`admin_tls_key` are not loaded. Client management retains its independent listener. Cookies are persistent, HttpOnly and SameSite=Strict, with Secure on HTTPS. Login survives process restarts until the original expiry; activity does not renew it. Expiry rejects requests immediately and background cleanup runs at most one minute later. Logout revokes the stored session, and changing the administrator credentials requires the current password and revokes all sessions. Changes to management storage/timeout settings and client management listener/TLS require a full process restart. Server proxy certificates can be reloaded with proxy apply; new TLS connections use the replacement certificate. Shared listener address or HTTP/HTTPS mode changes require save-only followed by a full process restart; apply rejects and rolls back those changes.
 
 The configuration page presents one form row per setting in the selected `-config` file, grouped into framework, proxy/tunnel and Web management options. Each row shows its file comment and any CLI override. Each row has a save icon, initially gray and disabled. Editing enables it; reverting or saving disables it again. Clicking persists only that setting without restarting the proxy or discarding drafts in other rows. Full-form save and apply remain available. Saves replace only edited values, retaining comments and untouched file content. Secret fields (`password`, `master_args`, `master_env`) use empty password inputs: leave them untouched to keep the existing value, or enter a replacement. Raw file content is not displayed. Saves validate syntax, effective proxy settings and key/certificate files, check a content revision, back up the old file to `.bak`, and replace it atomically. **Save and restart proxy** applies changes within the process while keeping the management listener and login alive. Existing local application connections close; the peer follows the existing retention rules. Explicit CLI overrides remain in effect and their names are shown. Failed new listener startup attempts to restore the previous running proxy; a failed save-and-restart also restores the prior on-disk file. Interrupted application connections cannot be restored by this rollback.
