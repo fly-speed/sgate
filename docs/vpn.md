@@ -16,6 +16,10 @@ Windows 包还包含独立窗口程序 `bin/sgate-control.exe`，与 `sgate-clie
 
 控制 APP 仅管理由本窗口启动的客户端。同一安装目录只允许一个控制窗口。选择退出时，如果客户端仍在运行，控制 APP 会通过控制管道通知客户端正常退出，并在 VPN 路由、DNS 等清理完成且客户端进程退出后关闭窗口。点击“停止客户端”使用相同的停止流程并保留控制窗口。新版控制 APP 与客户端应配套更新。
 
+### 恢复网页管理员密码
+
+在控制 APP 中点击“停止客户端”，等待进程退出。以管理员身份删除安装目录中的 `conf\admin-client-users.json`，再点击“启动客户端”；程序会自动生成 `conf\admin-client-setup.token`，控制窗口会显示初始化令牌。复制令牌，打开管理页重新创建管理员即可，旧密码和旧登录会话失效。便携包使用其自身目录；自定义管理存储路径时，以配置中的 `admin_users_file` 和 `admin_setup_token_file` 为准。
+
 ### 创建和使用 Windows 安装包
 
 在 Windows 构建机安装 Go 1.24 或更新版本，以及 [Inno Setup 6.3 或更新版本](https://jrsoftware.org/isdl.php)。双击 `package\build-windows-installer.bat` 即可构建 AMD64 安装包。命令行也可以指定架构和输出目录。
