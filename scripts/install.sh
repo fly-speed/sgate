@@ -32,7 +32,7 @@ licenses='go-service'
 for selected in $roles; do
     programs="$programs sgate-$selected"
     configs="$configs sgate-$selected.cf"
-    scripts="$scripts sgate-$selected-start.sh sgate-$selected-stop.sh $selected-alone.sh"
+    scripts="$scripts sgate-$selected-start.sh sgate-$selected-stop.sh sgate-$selected-reset-admin.sh $selected-alone.sh"
     sample_configs="$sample_configs ssh-$selected.cf vpn-$selected.cf"
     if [ "$selected" = client ]; then
         configs="$configs sgate-proxies.json"
@@ -66,9 +66,6 @@ for name in $programs; do
         printf '程序不存在或不可执行：%s\n请先以普通用户执行 make build，再执行 sudo make install。\n' "$binary_dir/$name" >&2
         exit 1
     fi
-done
-for selected in $roles; do
-    require_file "$source_dir/bin/sgate-$selected-reset-admin.sh"
 done
 for name in $configs $scripts LICENSE; do require_file "$source_dir/$name"; done
 for name in $sample_configs $sample_scripts README.md; do require_file "$source_dir/samples/$name"; done
@@ -108,9 +105,6 @@ replace_file() {
 
 for name in $programs; do replace_file "$binary_dir/$name" "$destination/sbin/$name" 0755; done
 for name in $scripts; do replace_file "$source_dir/$name" "$destination/bin/$name" 0755; done
-for selected in $roles; do
-    replace_file "$source_dir/bin/sgate-$selected-reset-admin.sh" "$destination/bin/sgate-$selected-reset-admin.sh" 0755
-done
 for name in $sample_scripts; do replace_file "$source_dir/samples/$name" "$destination/samples/$name" 0755; done
 replace_file "$source_dir/samples/README.md" "$destination/samples/README.md" 0644
 replace_file "$source_dir/samples/test-tls/README.md" "$destination/samples/test-tls/README.md" 0644

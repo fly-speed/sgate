@@ -21,7 +21,7 @@ func testAdminRecoveryScript(t *testing.T, role string) {
 	}
 	h, c := adminFixture(t)
 	cookie, _ := setupAccount(t, h, c)
-	script, err := filepath.Abs("../../bin/sgate-" + role + "-reset-admin.sh")
+	script, err := filepath.Abs("../../sgate-" + role + "-reset-admin.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
