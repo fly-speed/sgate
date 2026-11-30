@@ -37,7 +37,7 @@ func TestTunnelAccountManagementAPIAuthAndTransactions(t *testing.T) {
 	if w := request(h, "PUT", "/api/tunnel-accounts", TunnelAccountChange{}, cookie, "", ""); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
-	if w := request(h, "GET", "/api/tunnel-accounts", nil, cookie, csrf, "http://evil.invalid"); w.Code != 403 {
+	if w := request(h, "GET", "/api/tunnel-accounts", nil, cookie, csrf, "http://other.invalid"); w.Code != 200 {
 		t.Fatal(w.Code)
 	}
 	read := func() TunnelAccountsSnapshot {

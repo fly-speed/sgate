@@ -39,13 +39,13 @@ func TestClientManagementAliases(t *testing.T) {
 	calls := 0
 	h.view.Apply = func() error { calls++; return nil }
 	body := map[string]any{"content": config["content"].(string) + "\n# alias save\n", "revision": config["revision"], "apply": true}
-	if w := request(h, "PUT", "/admin/api/config", body, cookie, csrf, "http://attacker.example"); w.Code != 403 {
-		t.Fatal("cross-origin save allowed", w.Code)
+	if w := request(h, "PUT", "/admin/api/config", body, cookie, "invalid-csrf", "http://other.example"); w.Code != 403 {
+		t.Fatal("invalid CSRF token accepted", w.Code)
 	}
 	if w := request(h, "PUT", "/admin/api/config", body, cookie, "", ""); w.Code != 403 {
 		t.Fatal("CSRF check bypassed", w.Code)
 	}
-	if w := request(h, "PUT", "/admin/api/config", body, cookie, csrf, ""); w.Code != 200 || calls != 1 {
+	if w := request(h, "PUT", "/admin/api/config", body, cookie, csrf, "http://other.example"); w.Code != 200 || calls != 1 {
 		t.Fatal(w.Code, w.Body.String(), calls)
 	}
 	data, err := os.ReadFile(h.view.AppConfigPath)

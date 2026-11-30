@@ -16,7 +16,7 @@ func TestVPNControlRequiresAuthAndCSRF(t *testing.T) {
 		csrf, origin string
 		want         int
 	}{
-		{nil, "", "", 401}, {cookie, "", "", 403}, {cookie, csrf, "https://evil.invalid", 403},
+		{nil, "", "", 401}, {cookie, "", "", 403}, {cookie, "invalid-csrf", "https://other.invalid", 403},
 	} {
 		w := request(h, "POST", "/api/vpn-start", map[string]any{}, tc.cookie, tc.csrf, tc.origin)
 		if w.Code != tc.want {

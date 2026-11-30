@@ -98,16 +98,19 @@ The process needs search permission on UI directories, read permission on UI fil
 
 Set the application addresses, key and proxy password first. Client management defaults to `http://127.0.0.1:9081/`; `/admin` redirects to `/admin/`, and both paths share the root interface’s accounts and login sessions. Server management shares the proxy listener at `/admin/`, for example `https://host:8080/admin/` alongside `wss://host:8080/tunnel`; it remains disabled unless `admin_enabled = true` or `-admin-enabled` is supplied. The first visit prompts for an administrator account. Obtain the generated initialization token from the `setup-token-file` path printed in the local startup log; the token itself is never logged. Enter a username, a password of at least 6 characters, and the token in the setup form. Successful setup removes the token. No default account is shipped. The separate `users-file` stores only a salted PBKDF2-HMAC-SHA256 hash with 600,000 iterations; it does not reuse the tunnel password.
 
-When proxying management through Nginx, preserve the original Host (including any public port) and the `/admin/` path. For a server management backend listening over HTTP:
+Management does not validate `Origin`, `Sec-Fetch-Site` or a proxy peer allowlist. Deployment configuration controls access policies. Administrator passwords, setup tokens, login sessions and CSRF validation remain in effect.
+
+The application directly uses the first `X-Forwarded-Proto` value when it is `http` or `https` to determine the public protocol and cookie Secure flag. If no recognized value is supplied, it falls back to the actual connection's TLS state. No `admin_trusted_proxies` setting is needed. For public HTTP with HTTPS upstream:
 
 ```nginx
-location /admin/ {
-    proxy_pass http://127.0.0.1:8081;
+location / {
+    proxy_pass https://127.0.0.1:8082;
     proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
 }
 ```
 
-The `proxy_pass` URL deliberately has no trailing slash, preserving `/admin/`. Match the upstream address and protocol to your deployment. Client management also needs the original Host. When Nginx terminates HTTPS, the application accepts the browser's `Sec-Fetch-Site: same-origin` signal and marks setup/login cookies Secure. Forward `Origin` and `Sec-Fetch-*` unchanged; never set them to fixed values. Cross-site requests remain blocked. Without this browser signal, Origin must still match the backend request's Host and protocol; preserve Host for HTTP, or use HTTPS upstream for older HTTPS browsers. `X-Forwarded-Host` and `X-Forwarded-Proto` alone do not relax validation. If you see “Request origin not allowed”, check proxy settings; generating another setup token will not fix an origin mismatch.
+Match the backend address and protocol to your deployment. Omitting the trailing slash from `proxy_pass` preserves the server's `/admin/` prefix. Client management uses the same protocol handling. Set `X-Forwarded-Proto` only once in Nginx.
 
 If you forget the server Web administrator password, stop the server first (`bin/sgate-server-stop.sh` under acl_master, or Ctrl+C for a foreground process). Run these commands as the service user:
 
