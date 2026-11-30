@@ -67,34 +67,37 @@ func TestIntegratedVPNQuotedEmptyKeyFileUsesSharedKey(t *testing.T) {
 	}
 }
 
-func TestIntegratedVPNCertificateVerificationOptIn(t *testing.T) {
-	fs := integratedSettings(t)
-	fs.Set("vpn-mode", "only")
+func TestIntegratedVPNDefaultsSkipCertificatesAndAllowsExplicitVerification(t *testing.T) {
 	for _, transport := range []string{"quic", "tcp", "wss", "udp"} {
 		t.Run(transport, func(t *testing.T) {
+			fs := integratedSettings(t)
+			fs.Set("vpn-mode", "only")
 			fs.Set("vpn-server", transport+"://vpn.invalid:8444/vpn")
-			fs.Set("vpn-tls-ca", "")
+			fs.Set("vpn-tls-ca", filepath.Join(t.TempDir(), "missing.pem"))
+			defaults, err := Prepare("client", fs)
+			if err != nil {
+				t.Fatal("default unexpectedly loaded CA", err)
+			}
+			config, err := defaults.Config.normalized(false)
+			if err != nil || config.TLS.InsecureSkipVerify != (transport != "udp") {
+				t.Fatal("default did not skip certificate verification or affected UDP", err)
+			}
+
 			fs.Set("vpn-tls-skip-verify", "false")
+			if _, err := Prepare("client", fs); transport != "udp" && err == nil {
+				t.Fatal("explicit verification accepted a missing CA")
+			}
+			fs.Set("vpn-tls-ca", "")
 			strict, err := Prepare("client", fs)
 			if err != nil {
 				t.Fatal(err)
 			}
-			config, err := strict.Config.normalized(false)
+			config, err = strict.Config.normalized(false)
 			if err != nil || config.TLS.InsecureSkipVerify {
-				t.Fatal("certificate verification was disabled by default", err)
+				t.Fatal("explicit certificate verification was not enabled", err)
 			}
-			fs.Set("vpn-tls-ca", filepath.Join(t.TempDir(), "missing.pem"))
-			if _, err := Prepare("client", fs); transport != "udp" && err == nil {
-				t.Fatal("strict TLS accepted a missing CA")
-			}
-			fs.Set("vpn-tls-skip-verify", "true")
-			skip, err := Prepare("client", fs)
-			if err != nil {
-				t.Fatal(err)
-			}
-			config, err = skip.Config.normalized(false)
-			if err != nil || config.TLS.InsecureSkipVerify != (transport != "udp") || skip.Fingerprint == strict.Fingerprint {
-				t.Fatal("explicit opt-in failed or affected UDP", err)
+			if transport != "udp" && defaults.Fingerprint == strict.Fingerprint {
+				t.Fatal("verification change did not change VPN connection identity")
 			}
 		})
 	}

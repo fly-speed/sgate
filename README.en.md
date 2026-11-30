@@ -127,7 +127,7 @@ Configure the server first. Sign in to each web interface and select **VPN setup
 
 ### Client
 
-1. **Connection settings.** Choose the operating mode and enter the server URL, for example `udp://vpn.example.com:8445/vpn`. Use the same shared key, subnet, and MTU as the server. Supply a trusted PEM certificate for a self-signed certificate or private CA.
+1. **Connection settings.** Choose the operating mode and enter the server URL, for example `udp://vpn.example.com:8445/vpn`. Use the same shared key, subnet, and MTU as the server. Server certificate verification is skipped by default. Set `vpn-tls-skip-verify = false` to verify; supply a trusted PEM certificate for a self-signed certificate or private CA.
 2. **VPN accounts.** If the server requires an account, enter its username and password and click **Save VPN credentials** before continuing. Skip this step for shared-key-only access.
 3. **Test and apply.** Use **Test VPN connection** to check connectivity, authentication, and echo with the current settings and saved credentials. Then choose **Save and apply VPN settings** and start the VPN from **Overview**, or choose **Save, apply, and start VPN** to start it from the wizard and see the connection status there.
 

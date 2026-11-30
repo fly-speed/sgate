@@ -1,6 +1,6 @@
 # 独立 IPv4 VPN：sgate-vpn
 
-独立 IPv4 VPN 可在 `sgate-client` / `sgate-server` 中通过网页管理，也可通过独立命令 `sgate-vpn` 运行。VPN 支持 QUIC DATAGRAM、DTLS/UDP、TLS/TCP 和 WSS，各传输可同时监听，由客户端选择。两端需要匹配的共享密钥和虚拟网络参数，客户端校验服务端证书。DTLS/UDP 的配置和业务报文行为见 [UDP VPN 指南](vpn-udp.md)。
+独立 IPv4 VPN 可在 `sgate-client` / `sgate-server` 中通过网页管理，也可通过独立命令 `sgate-vpn` 运行。VPN 支持 QUIC DATAGRAM、DTLS/UDP、TLS/TCP 和 WSS，各传输可同时监听，由客户端选择。两端需要匹配的共享密钥和虚拟网络参数；集成客户端默认跳过 QUIC、TCP 和 WSS 的服务端证书校验，可设 `vpn-tls-skip-verify = false` 启用校验。DTLS/UDP 的配置和业务报文行为见 [UDP VPN 指南](vpn-udp.md)。
 
 VPN 客户端支持 macOS、Linux 和 Windows，服务端支持 macOS 和 Linux。服务端认证后为客户端分配虚拟 IPv4 地址，可配置专用账号。VPN 支持虚拟网卡、路由、DNS、Linux 转发及 NAT、macOS PF NAT 和退出清理。各平台的实测范围见 [验证状态](#验证状态)。
 
@@ -64,7 +64,7 @@ VPN 默认不自动启动，在网页配置启用模式后手动启动。Windows
 
 `vpn-mode` 有三个值：`disabled` 默认关闭，忽略配置文件中其余 `vpn-*` 参数（包括另一端的参数和未使用的无效值）；`both` 同时运行原代理和独立 VPN；`only` 仅 VPN。启用 VPN 时仍严格校验本端适用的配置项；非 VPN 参数、重复项和配置结构错误始终会报错。`only` 不要求代理目标、上游地址或代理账号密码，忽略代理映射/账号文件，客户端界面不加载或编辑代理映射；保留框架的 TCP/HTTP 管理监听，客户端业务 TCP 立即关闭，服务端代理 HTTP 返回 404。托管服务若保留了旧反向代理端口，only 模式只在 HTTP 端口提供管理入口，其余继承端口的连接立即关闭。服务端管理仍位于 `/admin/`。管理端口与 VPN 的 UDP 端口是不同入口。
 
-在**服务端**填写 `vpn-quic-listen = 0.0.0.0:8444`、`vpn-network = 10.77.0.0/24`、`vpn-mtu = 1280`，选择所需模式。`vpn-tls-cert` / `vpn-tls-key` 可分别指定 VPN 证书，留空复用 `tls-cert` / `tls-key`。**客户端**填写 `vpn-server = quic://你的证书域名:8444/vpn`，配置相同子网/MTU、`vpn-dns` 和正确的 `vpn-dns-service`。虚拟 IPv4 地址由服务端认证后自动分配，客户端实时概览显示“虚拟 IP”。客户端表单和示例不再提供 `vpn-client-ip`；旧文件中的该项兼容读取但忽略。自签名证书用 `vpn-tls-ca`（留空复用 `tls-ca`）。两端 `vpn-key-file` 必须指向相同密钥，留空复用 `key-file`。
+在**服务端**填写 `vpn-quic-listen = 0.0.0.0:8444`、`vpn-network = 10.77.0.0/24`、`vpn-mtu = 1280`，选择所需模式。`vpn-tls-cert` / `vpn-tls-key` 可分别指定 VPN 证书，留空复用 `tls-cert` / `tls-key`。**客户端**填写 `vpn-server = quic://你的证书域名:8444/vpn`，配置相同子网/MTU、`vpn-dns` 和正确的 `vpn-dns-service`。虚拟 IPv4 地址由服务端认证后自动分配，客户端实时概览显示“虚拟 IP”。客户端表单和示例不再提供 `vpn-client-ip`；旧文件中的该项兼容读取但忽略。启用证书校验时，自签名证书用 `vpn-tls-ca`（留空复用 `tls-ca`）。两端 `vpn-key-file` 必须指向相同密钥，留空复用 `key-file`。
 
 VPN 参数统一以 `vpn-` 开头，不使用独立 CLI 示例中的 `role`、`server`、`listen` 等同名项来管理 VPN。`vpn-quic-listen` 不能占用 `quic-listen` 的 UDP 端口。旧 `vpn-client.cf` / `vpn-server.cf` 仍是 OpenVPN 的 TCP 代理示例。
 
@@ -165,7 +165,7 @@ vpn-server = tcp://i18n.webcool.cn:8444/vpn
 
 `tcp://` 使用 TLS 1.3 加密并升级为原生 VPN 帧协议，**不是明文 TCP**；`wss://` 在 TLS 上通过标准 WebSocket 二进制消息承载 VPN 帧。两者共用 `/vpn` 路径和同一证书/密钥配置，均要求显式端口，不支持 `ws://` 或 URL 中携带认证信息。WSS 可经支持 WebSocket Upgrade 的 HTTPS 反向代理转发；使用原域名进行 SNI 和证书校验，不受 HTTP_PROXY 环境变量影响。
 
-集成客户端默认校验 QUIC、TCP 和 WSS 服务端证书。VPN 配置向导和“VPN 参数”中的 `vpn-tls-skip-verify` 可显式跳过校验。开启后仍使用 TLS 加密，但无法验证服务端身份，且无需加载 CA 文件。纯 UDP 使用共享密钥认证。
+集成客户端的 `vpn-tls-skip-verify` 默认值为 `true`，QUIC、TCP 和 WSS 默认跳过服务端证书校验，仍使用 TLS 加密，且无需加载 CA 文件。在 VPN 配置向导或“VPN 参数”中取消勾选，或显式设置 `vpn-tls-skip-verify = false`，即可启用证书校验；此时可通过 `vpn-tls-ca`（留空复用 `tls-ca`）信任自签名证书或私有 CA。已有配置显式设为 `false` 时继续校验。纯 UDP 使用共享密钥认证。
 
 先用“测试 VPN 连接”确认所选协议、TLS 与共享密钥认证通过，再保存 `vpn-server`。运行中的 VPN 自动切换并重连；已停止的 VPN 保持停止，需在概览手动启动。切换协议会结束当前 VPN 会话，现有业务连接会断开。协议由用户选择，没有静默自动回退。概览显示实际传输方式；服务端额外显示 TCP/WSS 监听地址。客户端手动启停、网络清理、重连和 VPN 白噪音均适用于新增协议。
 
@@ -627,7 +627,7 @@ macOS 自动创建新的 `utunN`，配置网关 `10.77.0.1` 和 VPN 子网路由
 
 全局 forwarding 的修改需要与其他共享网络服务协调，同一主机不要并行运行多个自动管理 forwarding 的 VPN 服务端。SIGKILL、断电等无法保证用户态恢复；如需排查，启动日志会记录本次 PF 锚点，PF 引用可由 `pfctl -s References` 查看；锚点移除后残留的连接状态由内核过期，不清空其他服务的状态。
 
-建议用另一台 Mac/Linux 或具有独立网络的虚拟机作为客户端连接此 Mac 的局域网地址；证书 SAN 须包含该地址或域名，自签名证书配置客户端 `vpn-tls-ca`。随包测试证书只覆盖回环地址，局域网测试应生成匹配证书。同一台 Mac 同时运行服务端和全隧道客户端会共享并冲突系统路由，不作为互联网端到端测试方式。
+建议用另一台 Mac/Linux 或具有独立网络的虚拟机作为客户端连接此 Mac 的局域网地址；启用证书校验时，证书 SAN 须包含该地址或域名，自签名证书配置客户端 `vpn-tls-ca`。随包测试证书只覆盖回环地址，局域网测试应生成匹配证书。同一台 Mac 同时运行服务端和全隧道客户端会共享并冲突系统路由，不作为互联网端到端测试方式。
 
 独立 CLI `sgate-vpn -role server` 也支持 macOS，使用相同自动网络逻辑；其配置项使用 `egress-interface` 等未加 `vpn-` 前缀的名称。
 
