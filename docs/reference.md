@@ -180,7 +180,7 @@ python3 scripts/test-merged-standalone.py --client bin/sgate-client --server bin
 忘记服务端 Web 管理员密码时，可在服务器终端上重新创建管理员。先停止服务端（acl_master 托管时运行 `bin/sgate-server-stop.sh`；前台运行时按 Ctrl+C），然后以服务运行用户执行：
 
 ```sh
-cd /opt/soft/sgate  # 替换为实际安装目录；源码运行时为仓库根目录
+cd /opt/soft/sgate  # 替换为实际安装目录
 rm conf/admin-server-users.json
 ./bin/sgate-server-reset-admin.sh
 cat conf/admin-server-setup.token
@@ -188,7 +188,7 @@ cat conf/admin-server-setup.token
 
 重新启动服务端，刷新 `/admin/` 页面，用新令牌和新密码创建管理员。创建成功会删除令牌，旧密码及全部旧登录会话失效；代理密码、通道账号和业务配置不受影响。这是重新建号，不能找回原密码。脚本生成 32 字节随机令牌，文件权限为 `0600`，不打印令牌内容；账号文件仍存在时会拒绝执行。请用与服务一致的用户运行，避免生成的文件无法被服务读取。
 
-默认路径相对脚本所在安装目录解析，不依赖当前工作目录。若修改了 `admin_users_file` 或 `admin_setup_token_file`，须删除实际账号文件，并显式传入两个实际路径（脚本不解析 `.cf`；相对参数路径按终端当前目录解析）：
+两个恢复脚本在源码和发布包中均位于根目录，安装后放入安装目录的 `bin/`。源码运行时，在仓库根目录使用 `./sgate-server-reset-admin.sh` 或 `./sgate-client-reset-admin.sh`；默认读写仓库的 `conf/`。安装后使用上面的 `./bin/` 命令，默认读写安装目录的 `conf/`，均不依赖当前工作目录。若修改了 `admin_users_file` 或 `admin_setup_token_file`，须删除实际账号文件，并显式传入两个实际路径（脚本不解析 `.cf`；相对参数路径按终端当前目录解析）：
 
 ```sh
 ./bin/sgate-server-reset-admin.sh /实际路径/admin-server-setup.token /实际路径/admin-server-users.json

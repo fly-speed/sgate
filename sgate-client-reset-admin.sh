@@ -1,13 +1,13 @@
 #!/bin/sh
-# Run locally as the service user after stopping the server and removing its admin account.
+# Run locally as the service user after stopping the client and removing its admin account.
 set -eu
 
 usage() {
     printf '%s\n' \
-        '用法: sgate-server-reset-admin.sh [TOKEN_FILE USERS_FILE]' \
-        '默认使用脚本所在安装目录的 conf/admin-server-setup.token 和 conf/admin-server-users.json。' \
+        '用法: sgate-client-reset-admin.sh [TOKEN_FILE USERS_FILE]' \
+        '默认使用脚本所在安装目录的 conf/admin-client-setup.token 和 conf/admin-client-users.json。' \
         '自定义路径时必须同时指定两项，路径须与服务配置一致；相对路径按当前目录解析。' \
-        '请先停止服务端，手动删除管理员账号文件，再以服务运行用户执行本脚本。' \
+        '请先停止客户端，手动删除管理员账号文件，再以服务运行用户执行本脚本。' \
         '脚本只重新生成初始化令牌，不删除账号，不修改代理密码。'
 }
 case "${1:-}" in
@@ -17,9 +17,14 @@ if [ "$#" -ne 0 ] && [ "$#" -ne 2 ]; then
     usage >&2
     exit 2
 fi
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-token_file=${1:-"$root/conf/admin-server-setup.token"}
-users_file=${2:-"$root/conf/admin-server-users.json"}
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# Source/release scripts live at the root; installed scripts live in bin/.
+root=$(CDPATH= cd -- "$script_dir/.." && pwd)
+if [ -f "$script_dir/sgate-client.cf" ]; then
+    root=$script_dir
+fi
+token_file=${1:-"$root/conf/admin-client-setup.token"}
+users_file=${2:-"$root/conf/admin-client-users.json"}
 
 if [ -e "$users_file" ] || [ -L "$users_file" ]; then
     printf '管理员账号文件仍存在，请先停止服务并手动删除：%s\n' "$users_file" >&2
@@ -51,4 +56,4 @@ if [ -e "$users_file" ] || [ -L "$users_file" ]; then
 fi
 mv -f -- "$stage/token" "$token_file"
 printf '初始化令牌已生成：%s\n' "$token_file"
-printf '%s\n' '请启动服务端，读取该文件中的令牌，在管理页重新创建管理员账号和密码。'
+printf '%s\n' '请启动客户端，读取该文件中的令牌，在管理页重新创建管理员账号和密码。'

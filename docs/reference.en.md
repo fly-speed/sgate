@@ -101,7 +101,7 @@ Set the application addresses, key and proxy password first. Client management d
 If you forget the server Web administrator password, stop the server first (`bin/sgate-server-stop.sh` under acl_master, or Ctrl+C for a foreground process). Run these commands as the service user:
 
 ```sh
-cd /opt/soft/sgate  # Use your actual installation directory, or the source root.
+cd /opt/soft/sgate  # Use your actual installation directory.
 rm conf/admin-server-users.json
 ./bin/sgate-server-reset-admin.sh
 cat conf/admin-server-setup.token
@@ -109,7 +109,7 @@ cat conf/admin-server-setup.token
 
 Start the server again, refresh `/admin/`, and create an administrator with the new token and password. Successful setup removes the token; the old password and all old sessions become invalid. Proxy credentials and application configuration are unaffected. The script generates 32 random bytes as a 64-character hexadecimal token, writes it with mode `0600`, and prints only its path. It refuses to run while the administrator account file exists. Use the service user so the server can read the generated file.
 
-Default paths resolve relative to the script's installation directory. If `admin_users_file` or `admin_setup_token_file` was customized, delete the actual account file and supply both actual paths; the script does not parse `.cf` files. Relative arguments resolve against the terminal's working directory:
+Both recovery scripts live at the root of the source tree and release archive, and are installed into `bin/`. From the source root, run `./sgate-server-reset-admin.sh` or `./sgate-client-reset-admin.sh`; their default storage is the source tree’s `conf/`. Installed scripts use the installation’s `conf/`, independent of the working directory. If `admin_users_file` or `admin_setup_token_file` was customized, delete the actual account file and supply both actual paths; the script does not parse `.cf` files. Relative arguments resolve against the terminal's working directory:
 
 ```sh
 ./bin/sgate-server-reset-admin.sh /actual/path/admin-server-setup.token /actual/path/admin-server-users.json

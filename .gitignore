@@ -15,9 +15,7 @@
 # vendor/
 
 # Local builds and credentials
-/bin/*
-!/bin/sgate-server-reset-admin.sh
-!/bin/sgate-client-reset-admin.sh
+/bin/
 /sgate.key
 #/tls-cert.pem
 #/tls-key.pem

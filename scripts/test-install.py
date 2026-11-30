@@ -23,7 +23,7 @@ class InstallTests(unittest.TestCase):
         names += [str(p.relative_to(ROOT)) for p in (ROOT / "web/admin").iterdir() if p.is_file()]
         names += [str(p.relative_to(ROOT)) for p in ROOT.glob("sgate-*.cf")]
         names += [str(p.relative_to(ROOT)) for p in ROOT.glob("sgate-*-*.sh")]
-        names += ["client-alone.sh", "server-alone.sh", "bin/sgate-server-reset-admin.sh", "bin/sgate-client-reset-admin.sh"]
+        names += ["client-alone.sh", "server-alone.sh"]
         names += [str(p.relative_to(ROOT)) for p in (ROOT / "samples").glob("*.cf")]
         names += [str(p.relative_to(ROOT)) for p in (ROOT / "samples").glob("*.sh")]
         names += ["samples/sgate-vpn-client.conf", "samples/sgate-vpn-server.conf"]
@@ -65,7 +65,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual((self.target / "conf/tls-key.pem").stat().st_mode & 0o777, 0o600)
         self.assertEqual((self.target / "conf").stat().st_mode & 0o777, 0o700)
         reset = self.target / f"bin/sgate-{role}-reset-admin.sh"
-        self.assertEqual(reset.read_bytes(), (ROOT / f"bin/sgate-{role}-reset-admin.sh").read_bytes())
+        self.assertEqual(reset.read_bytes(), (ROOT / f"sgate-{role}-reset-admin.sh").read_bytes())
         self.assertEqual(reset.stat().st_mode & 0o777, 0o755)
         if role == "server":
             self.assertTrue((self.target / "samples/sgate-accounts.json").is_file())
@@ -83,14 +83,17 @@ class InstallTests(unittest.TestCase):
 
     def test_admin_recovery_defaults_from_another_working_directory(self):
         for role in ("client", "server"):
-            with self.subTest(role=role):
-                self.check_admin_recovery_defaults(role)
+            for installed in (False, True):
+                with self.subTest(role=role, installed=installed):
+                    self.check_admin_recovery_defaults(role, installed)
 
-    def check_admin_recovery_defaults(self, role):
-        self.install("install", role)
-        script = self.target / f"bin/sgate-{role}-reset-admin.sh"
-        token = self.target / f"conf/admin-{role}-setup.token"
-        account = self.target / f"conf/admin-{role}-users.json"
+    def check_admin_recovery_defaults(self, role, installed):
+        if installed:
+            self.install("install", role)
+        base = self.target if installed else self.root
+        script = base / ("bin" if installed else "") / f"sgate-{role}-reset-admin.sh"
+        token = base / f"conf/admin-{role}-setup.token"
+        account = base / f"conf/admin-{role}-users.json"
         result = subprocess.run([str(script)], cwd=self.tmp.name, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(token.read_text(), r"\A[0-9a-f]{64}\n\Z")

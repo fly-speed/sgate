@@ -65,7 +65,7 @@ GOOS=$goos GOARCH=$arch CGO_ENABLED=0 make -C "$root" client server \
 for file in LICENSE sgate-client.cf sgate-server.cf sgate-proxies.json \
     sgate-client-start.sh sgate-client-stop.sh sgate-server-start.sh sgate-server-stop.sh \
     client-alone.sh server-alone.sh \
-    scripts/install.sh scripts/test-vpn-linux.py bin/sgate-server-reset-admin.sh bin/sgate-client-reset-admin.sh docs/vpn.md docs/vpn-udp.md \
+    scripts/install.sh scripts/test-vpn-linux.py sgate-server-reset-admin.sh sgate-client-reset-admin.sh docs/vpn.md docs/vpn-udp.md \
     web/admin/index.html web/admin/app.css web/admin/i18n.js web/admin/app.js \
     third_party/go-service/LICENSE third_party/gin-service/LICENSE \
     third_party/licenses/pion-dtls.LICENSE third_party/licenses/pion-logging.LICENSE third_party/licenses/pion-transport.LICENSE \
