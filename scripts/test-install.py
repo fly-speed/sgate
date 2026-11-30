@@ -23,7 +23,7 @@ class InstallTests(unittest.TestCase):
         names += [str(p.relative_to(ROOT)) for p in (ROOT / "web/admin").iterdir() if p.is_file()]
         names += [str(p.relative_to(ROOT)) for p in ROOT.glob("sgate-*.cf")]
         names += [str(p.relative_to(ROOT)) for p in ROOT.glob("sgate-*-*.sh")]
-        names += ["client-alone.sh", "server-alone.sh"]
+        names += ["client-alone.sh", "server-alone.sh", "bin/sgate-server-reset-admin.sh", "bin/sgate-client-reset-admin.sh"]
         names += [str(p.relative_to(ROOT)) for p in (ROOT / "samples").glob("*.cf")]
         names += [str(p.relative_to(ROOT)) for p in (ROOT / "samples").glob("*.sh")]
         names += ["samples/sgate-vpn-client.conf", "samples/sgate-vpn-server.conf"]
@@ -64,6 +64,9 @@ class InstallTests(unittest.TestCase):
         self.assertTrue((self.target / "samples/test-tls/README.md").is_file())
         self.assertEqual((self.target / "conf/tls-key.pem").stat().st_mode & 0o777, 0o600)
         self.assertEqual((self.target / "conf").stat().st_mode & 0o777, 0o700)
+        reset = self.target / f"bin/sgate-{role}-reset-admin.sh"
+        self.assertEqual(reset.read_bytes(), (ROOT / f"bin/sgate-{role}-reset-admin.sh").read_bytes())
+        self.assertEqual(reset.stat().st_mode & 0o777, 0o755)
         if role == "server":
             self.assertTrue((self.target / "samples/sgate-accounts.json").is_file())
             self.assertTrue((self.target / "samples/sgate-reverse-accounts.json").is_file())
@@ -77,6 +80,28 @@ class InstallTests(unittest.TestCase):
         self.check_role("client")
         self.check_role("server")
         self.assertEqual(json.loads((self.target / "conf/sgate-proxies.json").read_text()), [])
+
+    def test_admin_recovery_defaults_from_another_working_directory(self):
+        for role in ("client", "server"):
+            with self.subTest(role=role):
+                self.check_admin_recovery_defaults(role)
+
+    def check_admin_recovery_defaults(self, role):
+        self.install("install", role)
+        script = self.target / f"bin/sgate-{role}-reset-admin.sh"
+        token = self.target / f"conf/admin-{role}-setup.token"
+        account = self.target / f"conf/admin-{role}-users.json"
+        result = subprocess.run([str(script)], cwd=self.tmp.name, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(token.read_text(), r"\A[0-9a-f]{64}\n\Z")
+        self.assertEqual(token.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(token.read_text().strip(), result.stdout + result.stderr)
+        account.write_text("preserve account")
+        before = token.read_bytes()
+        result = subprocess.run([str(script)], cwd=self.tmp.name, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(token.read_bytes(), before)
+        self.assertEqual(account.read_text(), "preserve account")
 
     def test_each_role_needs_only_its_own_inputs(self):
         for role, other in [("server", "client"), ("client", "server")]:
@@ -92,6 +117,7 @@ class InstallTests(unittest.TestCase):
                 self.assertFalse((self.target / "sbin" / ("sgate-" + other)).exists())
                 self.assertFalse((self.target / "conf" / ("sgate-" + other + ".cf")).exists())
                 self.assertFalse((self.target / "bin" / ("sgate-" + other + "-start.sh")).exists())
+                self.assertFalse((self.target / "bin" / ("sgate-" + other + "-reset-admin.sh")).exists())
                 self.assertFalse((self.target / "samples" / ("ssh-" + other + ".cf")).exists())
                 shutil.rmtree(self.dest)
                 for p, content, mode in saved:

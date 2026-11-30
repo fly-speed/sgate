@@ -67,6 +67,9 @@ for name in $programs; do
         exit 1
     fi
 done
+for selected in $roles; do
+    require_file "$source_dir/bin/sgate-$selected-reset-admin.sh"
+done
 for name in $configs $scripts LICENSE; do require_file "$source_dir/$name"; done
 for name in $sample_configs $sample_scripts README.md; do require_file "$source_dir/samples/$name"; done
 for name in tls-cert.pem tls-key.pem README.md; do require_file "$source_dir/samples/test-tls/$name"; done
@@ -105,6 +108,9 @@ replace_file() {
 
 for name in $programs; do replace_file "$binary_dir/$name" "$destination/sbin/$name" 0755; done
 for name in $scripts; do replace_file "$source_dir/$name" "$destination/bin/$name" 0755; done
+for selected in $roles; do
+    replace_file "$source_dir/bin/sgate-$selected-reset-admin.sh" "$destination/bin/sgate-$selected-reset-admin.sh" 0755
+done
 for name in $sample_scripts; do replace_file "$source_dir/samples/$name" "$destination/samples/$name" 0755; done
 replace_file "$source_dir/samples/README.md" "$destination/samples/README.md" 0644
 replace_file "$source_dir/samples/test-tls/README.md" "$destination/samples/test-tls/README.md" 0644

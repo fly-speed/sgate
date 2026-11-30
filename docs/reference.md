@@ -177,6 +177,35 @@ python3 scripts/test-merged-standalone.py --client bin/sgate-client --server bin
 
 首次打开界面会主动进入“创建首个管理员”，没有预设账号和密码。程序生成一次性初始化令牌，日志只提示 `setup-token-file` 路径；从该文件读取令牌，在页面输入用户名、至少 6 个字符的密码及令牌即可创建账号。创建成功后令牌文件删除，后续直接登录。管理密码与代理的 `-password` 分开保存。账号文件存用户名、随机盐及 PBKDF2-HMAC-SHA256 密码哈希（600,000 次迭代，参照 [OWASP 密码存储建议](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)），不保存明文密码。
 
+忘记服务端 Web 管理员密码时，可在服务器终端上重新创建管理员。先停止服务端（acl_master 托管时运行 `bin/sgate-server-stop.sh`；前台运行时按 Ctrl+C），然后以服务运行用户执行：
+
+```sh
+cd /opt/soft/sgate  # 替换为实际安装目录；源码运行时为仓库根目录
+rm conf/admin-server-users.json
+./bin/sgate-server-reset-admin.sh
+cat conf/admin-server-setup.token
+```
+
+重新启动服务端，刷新 `/admin/` 页面，用新令牌和新密码创建管理员。创建成功会删除令牌，旧密码及全部旧登录会话失效；代理密码、通道账号和业务配置不受影响。这是重新建号，不能找回原密码。脚本生成 32 字节随机令牌，文件权限为 `0600`，不打印令牌内容；账号文件仍存在时会拒绝执行。请用与服务一致的用户运行，避免生成的文件无法被服务读取。
+
+默认路径相对脚本所在安装目录解析，不依赖当前工作目录。若修改了 `admin_users_file` 或 `admin_setup_token_file`，须删除实际账号文件，并显式传入两个实际路径（脚本不解析 `.cf`；相对参数路径按终端当前目录解析）：
+
+```sh
+./bin/sgate-server-reset-admin.sh /实际路径/admin-server-setup.token /实际路径/admin-server-users.json
+```
+
+客户端同样支持恢复。先停止客户端（acl_master 托管时运行 `bin/sgate-client-stop.sh`；前台运行时按 Ctrl+C），在安装根目录以客户端运行用户执行：
+
+```sh
+rm conf/admin-client-users.json
+./bin/sgate-client-reset-admin.sh
+cat conf/admin-client-setup.token
+```
+
+重新启动客户端，刷新客户端管理页，使用新令牌重新创建管理员。账号存在时拒绝执行、令牌权限和旧会话失效规则与服务端相同。自定义路径时运行 `./bin/sgate-client-reset-admin.sh /实际路径/admin-client-setup.token /实际路径/admin-client-users.json`。这些 `.sh` 脚本适用于 macOS / Linux。
+
+现有服务启动逻辑也会在账号与令牌文件均缺失时自动生成初始化令牌；此脚本用于手动生成或替换令牌。
+
 管理配置示例见 [客户端](../sgate-client.cf)、[服务端](../sgate-server.cf)。下表是兼容的独立管理文件键名；合并配置使用 `admin_` 前缀并将 `-` 换为 `_`：
 
 | 参数 | 用途 |
