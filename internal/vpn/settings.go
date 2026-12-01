@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,11 +44,29 @@ func Settings(role string) []Setting {
 	}
 	if role == "server" {
 		return append(s,
+			Setting{"vpn-mesh-node-id", "", "集群节点身份，必须匹配证书 DNS SAN；留空关闭组网。", "mesh node ID matching its certificate DNS SAN; empty disables mesh"},
+			Setting{"vpn-mesh-listen", "0.0.0.0:8447", "服务端组网 QUIC 独立监听。", "separate QUIC mesh listener"},
+			Setting{"vpn-mesh-udp-listen", "", "服务端组网 UDP/DTLS 双向证书认证监听。", "certificate-authenticated UDP/DTLS mesh listener"},
+			Setting{"vpn-mesh-tcp-listen", "", "服务端组网 TCP/WSS 共用双向 TLS 监听。", "shared mutual TLS TCP/WSS mesh listener"},
+			Setting{"vpn-mesh-members-file", "", "静态集群成员 JSON，含节点身份、地址、地址池和公网端点。", "static mesh members JSON"},
+			Setting{"vpn-mesh-ca", "", "组网专用可信 CA。", "trusted mesh CA PEM"},
+			Setting{"vpn-mesh-cert", "", "组网节点双向认证证书。", "mesh node mutual TLS certificate PEM"},
+			Setting{"vpn-mesh-key", "", "组网节点证书私钥。", "mesh node private key PEM"},
+			Setting{"vpn-internet-egress", "false", "组网时是否同时启用客户端互联网出口 NAT；不改变服务器默认路由。", "enable client internet egress NAT in mesh mode"},
+			Setting{"vpn-peer-listen", "", "可选 P2P QUIC 地址发现监听，例如 0.0.0.0:8446；需要 VPN TLS 证书。", "optional P2P QUIC rendezvous listener; requires VPN server certificate"},
 			Setting{"vpn-accounts-file", "", "VPN 服务端专用账号 JSON 文件，相对路径按本配置目录解析；填写后启用账号认证。", "server VPN account JSON file, relative to this configuration; nonempty enables account authentication"},
 			Setting{"vpn-quic-listen", "0.0.0.0:8444", "独立 QUIC UDP 监听，不能与 quic-listen 共用 UDP 端口；配置 TCP 监听后可留空以关闭 UDP。", "QUIC UDP VPN listen address; must use a different UDP port from quic-listen; empty disables QUIC"},
 			Setting{"vpn-udp-listen", "", "纯 UDP VPN 监听，例如 0.0.0.0:8445；与 QUIC 分开 UDP 端口，业务包不确认或重传，使用共享密钥加密认证。", "encrypted raw UDP VPN listen address; must use a separate UDP port from QUIC; payloads are not acknowledged or retransmitted"},
 			Setting{"vpn-tcp-listen", "", "可选 TLS/TCP 与 WSS 共用监听，例如 0.0.0.0:8444；可与 VPN UDP 使用相同数字端口，不能与其他 TCP 服务共用。", "shared TLS/TCP and WSS VPN listen address; empty disables both; may share a numeric port with UDP, but not another TCP service"},
 			Setting{"vpn-tcp-notsent-lowat", "0", "Linux VPN 服务端 TCP/WSS 套接字的未发送数据水位，支持 K/M，0 使用系统默认，最大 1M；重启 VPN 生效。", "Linux server TCP/WSS unsent-data low-water mark (supports K/M; maximum 1M; 0 uses system default); requires a VPN restart"},
+			Setting{"vpn-turn-listen", "", "内置 TURN UDP 监听；留空关闭。", "optional built-in TURN UDP listener"},
+			Setting{"vpn-turn-tcp-listen", "", "内置 TURN TCP 监听。", "optional TURN TCP listener"},
+			Setting{"vpn-turn-tls-listen", "", "内置 TURN TLS 监听，复用 VPN 证书。", "optional TURN TLS listener using the VPN certificate"},
+			Setting{"vpn-turn-public-ip", "", "TURN 分配端口对外可达的 IP；须放行中继端口范围。", "reachable TURN relay IP; open the relay port range"},
+			Setting{"vpn-turn-realm", "sgate", "TURN 认证域。", "TURN authentication realm"},
+			Setting{"vpn-turn-accounts-file", "", "TURN 独立账号 JSON 文件；请限制本地文件权限。", "TURN accounts JSON file; restrict local file permissions"},
+			Setting{"vpn-turn-min-port", "49152", "TURN 中继端口范围下限。", "minimum TURN relay port"},
+			Setting{"vpn-turn-max-port", "65535", "TURN 中继端口范围上限。", "maximum TURN relay port"},
 			Setting{"vpn-tls-cert", "", "VPN 服务器证书；留空复用 tls-cert。", "VPN server certificate PEM file; empty reuses tls-cert"},
 			Setting{"vpn-tls-key", "", "VPN 证书私钥；留空复用 tls-key。", "VPN server private key PEM file; empty reuses tls-key"},
 			Setting{"vpn-max-clients", "64", "最多同时认证客户端数，1～254；降低上限不踢现有客户端，仅限制新连接；各客户端虚拟 IP 唯一。", "maximum authenticated VPN clients (1..254); lowering the limit does not disconnect existing clients"},
@@ -56,10 +75,14 @@ func Settings(role string) []Setting {
 			Setting{"vpn-allow-client-to-client", "false", "允许 VPN 客户端通过 VPN IP 相互访问；默认关闭，独立于 vpn-allow-private，保存后立即生效。", "allow VPN clients to communicate using VPN IPs; disabled by default, independent of vpn-allow-private; applies immediately"})
 	}
 	return append(s,
+		Setting{"vpn-peer-mode", "relay", "relay 保持中转；auto 尝试 P2P。UDP 接入使用独立且强制校验证书的控制连接；其他接入需启用服务端证书校验。", "relay or auto; UDP uses a separate certificate-verified P2P control channel; other transports require verified server certificates"},
+		Setting{"vpn-peer-interface", "", "P2P 物理网卡；留空自动选择，网卡失效后自动换网重连。", "physical interface; empty auto-selects; automatically reconnect after network changes"},
+		Setting{"vpn-ice-policy", "all", "all 使用标准 ICE；relay 仅 TURN；legacy 使用旧打洞协议。", "ICE policy: all, relay (TURN only), or legacy"},
+		Setting{"vpn-ice-servers-file", "", "STUN/TURN 服务 JSON 数组；含 URLs 和独立 TURN 凭据，可选 TLS CA。", "STUN/TURN servers JSON array with URLs, credentials and optional TLS CA"},
 		Setting{"vpn-credentials-file", "", "VPN 客户端专用凭据 JSON 文件，包含一个账号；相对路径按本配置目录解析。", "client VPN credentials JSON file containing one account, relative to this configuration"},
 		Setting{"vpn-server", "", "VPN 服务端 udp://、quic://、tcp:// 或 wss://主机:端口/vpn；UDP 使用共享密钥加密，业务包不重传，其余方式使用 TLS。保存后自动重连，已停止的 VPN 不会自动启动。", "VPN server udp://, quic://, tcp://, or wss://host:port/vpn URL; UDP uses shared-key encryption without payload retransmission; other transports use TLS"},
-		Setting{"vpn-tls-ca", "", "启用证书校验时使用的附加信任 CA；留空复用 tls-ca。", "additional trusted CA PEM file when certificate verification is enabled; empty reuses tls-ca"},
-		Setting{"vpn-tls-skip-verify", "true", "默认跳过服务端证书校验。仅用于 QUIC、TCP、WSS；设为 false 启用校验。", "skip server certificate verification for QUIC, TCP, and WSS by default; set false to verify"},
+		Setting{"vpn-tls-ca", "", "附加信任 CA；UDP P2P 也使用此 CA 校验独立控制连接；留空复用 tls-ca。", "additional trusted CA PEM, also used by UDP P2P control; empty reuses tls-ca"},
+		Setting{"vpn-tls-skip-verify", "true", "默认跳过主 QUIC/TCP/WSS 服务端证书校验；设为 false 启用。UDP P2P 的独立控制连接始终校验。", "skip primary QUIC/TCP/WSS server verification by default; UDP P2P control always verifies certificates"},
 		Setting{"vpn-routes", "0.0.0.0/1,128.0.0.0/1", "逗号分隔 IPv4 路由；服务端外层地址保留物理出口。", "comma-separated IPv4 VPN routes; the outer server connection retains its physical route"},
 		Setting{"vpn-ip-whitelist", "", "直连 IP 白名单：逗号分隔 IPv4、CIDR 网段或起止范围（如 192.0.2.1-192.0.2.20）；优先于 VPN 和 DNS 路由，禁止与 VPN 子网重叠；需要自动管理网络，应用后重建路由。", "comma-separated IPv4 hosts, CIDRs or inclusive start-end ranges that bypass VPN; requires network management; must not overlap the VPN subnet"},
 		Setting{"vpn-dns", "1.1.1.1", "VPN IPv4 DNS，逗号分隔；留空不改 DNS。", "comma-separated IPv4 VPN DNS servers; empty leaves DNS unchanged"},
@@ -87,7 +110,7 @@ func RegisterFlags(fs *flag.FlagSet, role string) {
 	}
 	for _, s := range Settings(role) {
 		switch s.Key {
-		case "vpn-require-account", "vpn-manage-network", "vpn-allow-private", "vpn-allow-client-to-client", "vpn-block-ipv6", "vpn-noise-traffic", "vpn-noise-idle", "vpn-tls-skip-verify":
+		case "vpn-internet-egress", "vpn-require-account", "vpn-manage-network", "vpn-allow-private", "vpn-allow-client-to-client", "vpn-block-ipv6", "vpn-noise-traffic", "vpn-noise-idle", "vpn-tls-skip-verify":
 			fs.Bool(s.Key, s.Default == "true", s.Usage)
 		case "vpn-noise-rate", "vpn-tcp-notsent-lowat":
 			cli.ByteSizeVar(fs, new(int), s.Key, 0, s.Usage)
@@ -97,6 +120,10 @@ func RegisterFlags(fs *flag.FlagSet, role string) {
 			fs.Duration(s.Key, 0, s.Usage)
 		case "vpn-mtu":
 			fs.Int(s.Key, 1280, s.Usage)
+		case "vpn-turn-min-port":
+			fs.Int(s.Key, 49152, s.Usage)
+		case "vpn-turn-max-port":
+			fs.Int(s.Key, 65535, s.Usage)
 		case "vpn-max-clients":
 			fs.Int(s.Key, 64, s.Usage)
 		default:
@@ -191,6 +218,38 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 	p.Config.UDPSendInterval = fs.Lookup("vpn-udp-send-interval").Value.(flag.Getter).Get().(time.Duration)
 	p.Config.Noise = NoiseConfig{Rate: noiseRate, Traffic: get("vpn-noise-traffic") == "true", Idle: get("vpn-noise-idle") == "true", IdleAfter: idleAfter}
 	p.Config.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
+	path := func(k string) string {
+		v := get(k)
+		if v != "" && !filepath.IsAbs(v) && get("config") != "" {
+			v = filepath.Join(filepath.Dir(get("config")), v)
+		}
+		return v
+	}
+	if p.Role == "client" {
+		p.Config.ICE.Policy = get("vpn-ice-policy")
+		p.Config.ICE.Servers, noiseErr = LoadICEServers(path("vpn-ice-servers-file"))
+		if noiseErr != nil {
+			return nil, invalidFields(noiseErr.Error(), "vpn-ice-servers-file")
+		}
+		p.Config.ICE.revision = iceRevision(p.Config.ICE)
+	}
+	if p.Role == "server" && (get("vpn-turn-listen") != "" || get("vpn-turn-tcp-listen") != "" || get("vpn-turn-tls-listen") != "") {
+		minPort, e1 := strconv.Atoi(get("vpn-turn-min-port"))
+		maxPort, e2 := strconv.Atoi(get("vpn-turn-max-port"))
+		if e1 != nil || e2 != nil || minPort < 1 || maxPort > 65535 || maxPort < minPort {
+			return nil, invalidFields("invalid TURN relay port range", "vpn-turn-min-port", "vpn-turn-max-port")
+		}
+		t := &TURNConfig{Listen: get("vpn-turn-listen"), TCPListen: get("vpn-turn-tcp-listen"), TLSListen: get("vpn-turn-tls-listen"), Realm: get("vpn-turn-realm"), MinPort: uint16(minPort), MaxPort: uint16(maxPort)}
+		t.PublicIP, noiseErr = netip.ParseAddr(get("vpn-turn-public-ip"))
+		if noiseErr != nil {
+			return nil, invalidFields("invalid TURN public IP", "vpn-turn-public-ip")
+		}
+		if noiseErr = LoadTURNAccounts(t, path("vpn-turn-accounts-file")); noiseErr != nil {
+			return nil, invalidFields("cannot load TURN accounts: "+noiseErr.Error(), "vpn-turn-accounts-file")
+		}
+		p.Config.TURN = t
+	}
+
 	p.Config.RequireAccount = !skipAccounts && get("vpn-require-account") == "true"
 	accountField := "vpn-credentials-file"
 	if p.Role == "server" {
@@ -217,7 +276,8 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 		p.Config.Address = get("vpn-quic-listen")
 		p.Config.TCPListen = get("vpn-tcp-listen")
 		p.Config.UDPListen = get("vpn-udp-listen")
-		if p.Config.Address != "" || p.Config.TCPListen != "" {
+		p.Config.PeerListen = get("vpn-peer-listen")
+		if p.Config.Address != "" || p.Config.TCPListen != "" || p.Config.PeerListen != "" || (p.Config.TURN != nil && p.Config.TURN.TLSListen != "") {
 			certPath, keyPath := get("vpn-tls-cert"), get("vpn-tls-key")
 			if certPath == "" {
 				certPath = get("tls-cert")
@@ -251,6 +311,23 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 		p.Config.MaxClients = fs.Lookup("vpn-max-clients").Value.(flag.Getter).Get().(int)
 		p.Config.AllowPrivate = get("vpn-allow-private") == "true"
 		p.Config.AllowClientToClient = get("vpn-allow-client-to-client") == "true"
+		if id := get("vpn-mesh-node-id"); id != "" {
+			path := func(k string) string {
+				v := get(k)
+				if v != "" && !filepath.IsAbs(v) && get("config") != "" {
+					v = filepath.Join(filepath.Dir(get("config")), v)
+				}
+				return v
+			}
+			p.Config.Mesh, noiseErr = LoadMesh(id, get("vpn-mesh-listen"), path("vpn-mesh-members-file"), path("vpn-mesh-ca"), path("vpn-mesh-cert"), path("vpn-mesh-key"), get("vpn-internet-egress") == "true")
+			if noiseErr != nil {
+				return nil, invalidFields(noiseErr.Error(), "vpn-mesh-members-file", "vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key")
+			}
+			p.Config.Mesh.UDPListen, p.Config.Mesh.TCPListen = get("vpn-mesh-udp-listen"), get("vpn-mesh-tcp-listen")
+			p.Network.NodeIP = p.Config.Mesh.local().IP
+			p.Network.MeshOnly = !p.Config.Mesh.InternetEgress
+		}
+
 		if q := get("quic-listen"); q != "" && p.Config.Address != "" {
 			_, a, e1 := net.SplitHostPort(q)
 			_, b, e2 := net.SplitHostPort(p.Config.Address)
@@ -258,12 +335,29 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 				return nil, invalidFields("vpn-quic-listen 与 quic-listen 不能占用同一个 UDP 端口；请为独立 VPN 配置不同端口。", "vpn-mode", "vpn-quic-listen")
 			}
 		}
+		overlayListeners := map[string]string{"vpn-peer-listen": p.Config.PeerListen}
+		if p.Config.TURN != nil {
+			overlayListeners["vpn-turn-listen"] = p.Config.TURN.Listen
+		}
+		if p.Config.Mesh != nil {
+			overlayListeners["vpn-mesh-listen"] = p.Config.Mesh.Listen
+			overlayListeners["vpn-mesh-udp-listen"] = p.Config.Mesh.UDPListen
+		}
+		for field, addr := range overlayListeners {
+			_, port, err := net.SplitHostPort(addr)
+			_, proxyPort, proxyErr := net.SplitHostPort(get("quic-listen"))
+			if err == nil && proxyErr == nil && port != "0" && port == proxyPort {
+				return nil, invalidFields("Mesh/P2P listeners must use a different UDP port from quic-listen", field)
+			}
+		}
 	} else {
 		if err := setServerURL(p, get("vpn-server")); err != nil {
 			return nil, err
 		}
+		p.Config.PeerMode = get("vpn-peer-mode")
+		p.Config.PeerInterface = get("vpn-peer-interface")
 		p.Config.skipCertificateVerification = get("vpn-tls-skip-verify") == "true"
-		if !p.Config.skipCertificateVerification {
+		if !p.Config.skipCertificateVerification || p.Config.PeerMode == "auto" {
 			roots, err := x509.SystemCertPool()
 			if err != nil {
 				roots = x509.NewCertPool()
@@ -274,10 +368,10 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 			}
 			if ca != "" {
 				b, e := os.ReadFile(ca)
-				if e != nil && p.Config.Transport != "udp" {
+				if e != nil && (p.Config.Transport != "udp" || p.Config.PeerMode == "auto") {
 					return nil, invalidFields("VPN CA 文件无法读取："+e.Error(), "vpn-mode", "vpn-tls-ca")
 				}
-				if !roots.AppendCertsFromPEM(b) && p.Config.Transport != "udp" {
+				if !roots.AppendCertsFromPEM(b) && (p.Config.Transport != "udp" || p.Config.PeerMode == "auto") {
 					return nil, invalidFields("VPN CA 文件中没有有效的 PEM 证书。", "vpn-mode", "vpn-tls-ca")
 				}
 			}
@@ -334,6 +428,23 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 	h := sha256.New()
 	h.Write(b)
 	h.Write(key)
+	h.Write(p.Config.ICE.revision[:])
+	if p.Config.TURN != nil {
+		h.Write(p.Config.TURN.revision[:])
+	}
+	if p.Config.Mesh != nil {
+		h.Write(p.Config.Mesh.revision[:])
+		b, _ := json.Marshal(p.Config.Mesh.Members)
+		h.Write(b)
+		for _, cert := range p.Config.Mesh.TLS.Certificates {
+			for _, der := range cert.Certificate {
+				h.Write(der)
+			}
+		}
+		for _, subject := range p.Config.Mesh.TLS.RootCAs.Subjects() {
+			h.Write(subject)
+		}
+	}
 	if p.Role == "client" {
 		h.Write(p.Config.accountRevision[:])
 	}

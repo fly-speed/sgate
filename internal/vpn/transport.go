@@ -3,6 +3,7 @@ package vpn
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -24,6 +25,10 @@ type networkSetupError struct{ err error }
 func (e *networkSetupError) Error() string { return "configure VPN network: " + e.err.Error() }
 
 type peer struct {
+	controlMu         sync.Mutex
+	controlMessage    func(peerMessage) error
+	peerSession       *peerServerSession
+	direct            *peerClient
 	trafficGeneration string
 	trafficTX         atomic.Uint64
 	trafficRX         atomic.Uint64
@@ -98,9 +103,13 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error, re
 				if c.server {
 					src, _, valid := ipv4(packet, c.MTU)
 					policy := c.Live.Snapshot()
-					if valid && src != c.Network.Addr().Next() {
+					if valid && src != c.gateway() {
 						clientSource := c.Network.Contains(src)
-						if (clientSource && !policy.AllowClientToClient) || (!clientSource && !publicDestination(src) && !policy.AllowPrivate) {
+						if c.Mesh != nil {
+							owner, exists := c.Mesh.owner(src)
+							clientSource = exists && owner.Pool.Contains(src)
+						}
+						if (clientSource && !policy.AllowClientToClient) || (!clientSource && !publicDestination(src) && !policy.AllowPrivate && !c.meshNode(src)) {
 							c.Stats.drops.Add(1)
 							continue
 						}
@@ -108,7 +117,9 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error, re
 				}
 				if reliable != nil {
 					accepted = append(accepted, packet)
-					total += len(packet)
+					if !isPathProbeIP(packet) {
+						total += len(packet)
+					}
 					continue
 				}
 				if clampTCPMSS(packet, c.MTU) {
@@ -135,7 +146,9 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error, re
 					}
 					return err
 				}
-				total += len(packet)
+				if !isPathProbeIP(packet) {
+					total += len(packet)
+				}
 			}
 			if len(batched) > 0 {
 				if err := udpBatch.SendDatagrams(batched); err != nil {
@@ -312,7 +325,16 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error, re
 				bulk = bulk || len(packet) >= bulkSize
 			}
 			if len(packets) > 0 {
-				p.businessActivity()
+				hasBusiness := false
+				for _, packet := range packets {
+					if !isPathProbeIP(packet) {
+						hasBusiness = true
+						break
+					}
+				}
+				if hasBusiness {
+					p.businessActivity()
+				}
 				began := time.Now()
 				if bulk {
 					p.noteNoisePressure(began)
@@ -383,6 +405,19 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error, re
 	}()
 
 	go func() {
+		if p.controlMessage != nil {
+			for {
+				var m peerMessage
+				err := readJSON(p.control, &m)
+				if err == nil {
+					err = p.controlMessage(m)
+				}
+				if err != nil {
+					done <- err
+					return
+				}
+			}
+		}
 		var b [1]byte
 		_, err := p.control.Read(b[:])
 		if err == nil {
@@ -435,6 +470,9 @@ func (s *Server) UpdateAccounts(config Config) {
 }
 
 type Server struct {
+	turn           *turnService
+	mesh           *meshNetwork
+	peerListener   *overlayListener
 	accounts       atomic.Pointer[serverAccountPolicy]
 	udp            net.Listener
 	udpConns       sync.Map
@@ -471,10 +509,34 @@ func ListenServer(config Config, dev Device) (*Server, error) {
 		return nil, errors.New("VPN server certificate required")
 	}
 	s := &Server{cfg: c, dev: dev, peers: make(map[netip.Addr]*peer), incoming: make(chan connection), acceptErr: make(chan error, 2), closed: make(chan struct{})}
+	if c.Mesh != nil {
+		s.mesh, err = listenMesh(s)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if c.PeerListen != "" {
+		s.peerListener, err = listenPeerRendezvous(c)
+		if err != nil {
+			if s.mesh != nil {
+				s.mesh.close()
+			}
+			return nil, err
+		}
+	}
 	s.UpdateAccounts(c)
 	ok := false
 	defer func() {
 		if !ok {
+			if s.turn != nil {
+				s.turn.close()
+			}
+			if s.mesh != nil {
+				s.mesh.close()
+			}
+			if s.peerListener != nil {
+				s.peerListener.Close()
+			}
 			if s.udp != nil {
 				s.udp.Close()
 			}
@@ -483,6 +545,12 @@ func ListenServer(config Config, dev Device) (*Server, error) {
 			}
 		}
 	}()
+	if c.TURN != nil {
+		s.turn, err = listenTURN(c.TURN, c.TLS)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if c.TCPListen != "" {
 		if err := s.listenReliable(); err != nil {
 			return nil, err
@@ -553,6 +621,18 @@ func (s *Server) Close() error {
 		s.handlersClosed = true
 		s.handlerMu.Unlock()
 		close(s.closed)
+		// Both client and mesh record readers can synchronously deliver to TUN.
+		// Release blocked device writes before joining either transport's readers.
+		s.dev.Close()
+		if s.turn != nil {
+			s.turn.close()
+		}
+		if s.mesh != nil {
+			s.mesh.close()
+		}
+		if s.peerListener != nil {
+			s.peerListener.Close()
+		}
 		if s.udp != nil {
 			s.udp.Close()
 		}
@@ -566,9 +646,6 @@ func (s *Server) Close() error {
 		if s.tcp != nil {
 			s.tcp.Close()
 		}
-		// Direct receive callbacks may be blocked in a device write. Closing the
-		// device first releases them before waiting for record readers to stop.
-		s.dev.Close()
 		s.reliableConns.Range(func(k, v any) bool { k.(*recordConnection).CloseWithError(0, "VPN stopped"); return true })
 		s.mu.Lock()
 		for _, p := range s.peers {
@@ -588,6 +665,18 @@ func (s *Server) Serve(parent context.Context) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { s.Close() })
+	s.wg.Add(1)
+	go func() { defer s.wg.Done(); s.watchPeerPolicy(ctx) }()
+	if s.mesh != nil {
+		s.wg.Add(1)
+		go func() { defer s.wg.Done(); s.mesh.serve(ctx) }()
+	}
+	if s.peerListener != nil {
+		s.wg.Add(1)
+		go func() { defer s.wg.Done(); s.servePeerRendezvous(ctx) }()
+		s.wg.Add(1)
+		go func() { defer s.wg.Done(); s.servePeerSTUN(ctx) }()
+	}
 	defer stop()
 	deviceErr := make(chan error, 1)
 	s.wg.Add(1)
@@ -600,6 +689,11 @@ func (s *Server) Serve(parent context.Context) error {
 			packets, err := reader.read()
 			if err != nil {
 				if ctx.Err() == nil {
+					select {
+					case <-s.closed:
+						return
+					default:
+					}
 					deviceErr <- fmt.Errorf("VPN device read: %w", err)
 					cancel()
 				}
@@ -610,6 +704,9 @@ func (s *Server) Serve(parent context.Context) error {
 				_, dst, valid := ipv4(packet, s.cfg.MTU)
 				if valid {
 					targets[i] = s.peers[dst]
+					if targets[i] == nil && s.mesh != nil && s.mesh.send(dst, packet) {
+						continue
+					}
 				}
 				if targets[i] == nil {
 					s.cfg.Stats.drops.Add(1)
@@ -653,6 +750,8 @@ acceptLoop:
 				result = err
 			}
 			break acceptLoop
+		case <-s.closed:
+			break acceptLoop
 		case <-ctx.Done():
 			break acceptLoop
 		}
@@ -690,6 +789,9 @@ func (s *Server) accept(ctx context.Context, conn connection) {
 		challenge = accountChallengePrefix + challenge
 	} else {
 		challenge = assignmentChallengePrefix + challenge
+	}
+	if s.peerListener != nil {
+		challenge += ":ice-v1:peer-aux-v1:peer-v1"
 	}
 	if writeJSON(control, challenge) != nil {
 		return
@@ -731,7 +833,7 @@ func (s *Server) accept(ctx context.Context, conn connection) {
 		reason = "VPN network mismatch; expected vpn-network=" + s.cfg.Network.String()
 	case h.MTU != s.cfg.MTU:
 		reason = fmt.Sprintf("VPN MTU mismatch; expected vpn-mtu=%d", s.cfg.MTU)
-	case h.IP != "" && (err != nil || !validClientIP(s.cfg.Network, ip)):
+	case h.IP != "" && (err != nil || !s.cfg.clientIPValid(ip)):
 		reason = "invalid vpn-client-ip; choose an unused client host in " + s.cfg.Network.String()
 	case len(h.ID) != 64:
 		reason = "invalid VPN client identity"
@@ -762,6 +864,9 @@ func (s *Server) accept(ctx context.Context, conn connection) {
 			ip = s.allocateIPLocked(identity)
 			if !ip.IsValid() {
 				ip = s.cfg.Network.Addr().Next().Next()
+				if s.cfg.Mesh != nil {
+					ip = s.cfg.Mesh.local().Pool.Addr().Next()
+				}
 			}
 		}
 		s.mu.Unlock()
@@ -796,11 +901,19 @@ func (s *Server) accept(ctx context.Context, conn connection) {
 		}
 		s.mu.Unlock()
 	}()
-	reply := welcome{Padding: h.Padding, IP: ip.String(), Gateway: s.cfg.Network.Addr().Next().String(), Network: s.cfg.Network.String(), MTU: s.cfg.MTU}
+	reply := welcome{Padding: h.Padding, IP: ip.String(), Gateway: s.cfg.gateway().String(), Network: s.cfg.Network.String(), MTU: s.cfg.MTU}
+	if err := s.preparePeerSession(p, h, &reply); err != nil {
+		return
+	}
 	reply.Proof = welcomeProof(s.cfg.Key, challenge, h, reply)
 	if writeJSON(control, reply) != nil {
 		return
 	}
+	s.mu.Lock()
+	if p.peerSession != nil {
+		p.peerSession.ready = true
+	}
+	s.mu.Unlock()
 	control.SetDeadline(time.Time{})
 	s.cfg.Stats.connections.Add(1)
 	s.cfg.Stats.active.Add(1)
@@ -822,16 +935,42 @@ func (s *Server) receivePackets(p *peer, packets, accepted [][]byte) error {
 	accepted = accepted[:0]
 	for _, packet := range packets {
 		src, dst, ok := ipv4(packet, s.cfg.MTU)
-		gateway := s.cfg.Network.Addr().Next()
+		gateway := s.cfg.gateway()
+		if s.cfg.Mesh != nil && !s.cfg.Mesh.InternetEgress && !s.cfg.Network.Contains(dst) {
+			s.cfg.Stats.drops.Add(1)
+			continue
+		}
 		policy := s.cfg.Live.Snapshot()
 		clientDestination := s.cfg.Network.Contains(dst) && dst != gateway
-		if !ok || src != p.ip || (clientDestination && !policy.AllowClientToClient) || (!clientDestination && dst != gateway && !publicDestination(dst) && !policy.AllowPrivate) {
+		if s.cfg.Mesh != nil {
+			owner, exists := s.cfg.Mesh.owner(dst)
+			clientDestination = exists && owner.Pool.Contains(dst)
+		}
+		if !ok || src != p.ip || (clientDestination && !policy.AllowClientToClient) || (!clientDestination && dst != gateway && !publicDestination(dst) && !policy.AllowPrivate && !s.cfg.meshNode(dst)) {
 			s.cfg.Stats.drops.Add(1)
 			continue
 		}
 		if !dst.IsGlobalUnicast() || dst.IsLoopback() || dst.IsLinkLocalUnicast() {
 			s.cfg.Stats.drops.Add(1)
 			continue
+		}
+		if s.mesh != nil && dst != gateway && s.cfg.Network.Contains(dst) {
+			owner, exists := s.cfg.Mesh.owner(dst)
+			if !exists {
+				s.cfg.Stats.drops.Add(1)
+				continue
+			}
+			if owner.ID != s.cfg.Mesh.ID {
+				if !s.mesh.send(dst, packet) {
+					s.cfg.Stats.drops.Add(1)
+				} else {
+					if !isPathProbeIP(packet) {
+						s.cfg.Stats.rx.Add(uint64(len(packet)))
+						p.trafficRX.Add(uint64(len(packet)))
+					}
+				}
+				continue
+			}
 		}
 		if clientDestination {
 			s.mu.Lock()
@@ -840,8 +979,10 @@ func (s *Server) receivePackets(p *peer, packets, accepted [][]byte) error {
 				s.cfg.Stats.drops.Add(1)
 			} else {
 				target.enqueue(packet, s.cfg.Stats)
-				s.cfg.Stats.rx.Add(uint64(len(packet)))
-				p.trafficRX.Add(uint64(len(packet)))
+				if !isPathProbeIP(packet) {
+					s.cfg.Stats.rx.Add(uint64(len(packet)))
+					p.trafficRX.Add(uint64(len(packet)))
+				}
 			}
 			s.mu.Unlock()
 			continue
@@ -878,6 +1019,7 @@ func RunClient(parent context.Context, config Config, dev Device) error {
 	if dev == nil {
 		return errors.New("VPN packet device required")
 	}
+	c.mobility = &clientMobility{wake: make(chan struct{}, 1)}
 	id := c.ClientID
 	if id == "" {
 		id, err = randomNonce()
@@ -888,6 +1030,27 @@ func RunClient(parent context.Context, config Config, dev Device) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	var active atomic.Pointer[peer]
+	var sessionCancel atomic.Pointer[context.CancelFunc]
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		watchClientNetwork(ctx, c, func() {
+			c.mobility.changed.Store(true)
+			c.mobility.recovering.Store(true)
+			c.Stats.networkChanges.Add(1)
+			select {
+			case c.mobility.wake <- struct{}{}:
+			default:
+			}
+			if stop := sessionCancel.Load(); stop != nil {
+				(*stop)()
+			}
+			if p := active.Load(); p != nil {
+				p.conn.CloseWithError(0, "physical network changed; reconnecting automatically")
+			}
+		})
+	}()
+	defer func() { cancel(); <-watchDone }()
 	deviceErr := make(chan error, 1)
 	readerDone := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() { dev.Close() })
@@ -911,6 +1074,9 @@ func RunClient(parent context.Context, config Config, dev Device) error {
 				src, dst, ok := ipv4(packet, c.MTU)
 				if !ok || p == nil || src != p.ip || whitelisted(c.IPWhitelist, dst) {
 					c.Stats.drops.Add(1)
+					continue
+				}
+				if p.direct != nil && p.direct.send(packet) {
 					continue
 				}
 				accepted = append(accepted, packet)
@@ -950,13 +1116,46 @@ func RunClient(parent context.Context, config Config, dev Device) error {
 	}()
 	retry := c.RetryMin
 	for ctx.Err() == nil {
-		err = clientConnection(ctx, c, id, &active, dev, &cleanup)
+		if c.mobility.changed.Swap(false) {
+			c.mobility.recovering.Store(true)
+			select {
+			case <-c.mobility.wake:
+			default:
+			}
+			if cleanup != nil {
+				cleanup()
+				cleanup = nil
+			}
+			retry = c.RetryMin
+		}
+		sessionCtx, stopSession := context.WithCancel(ctx)
+		sessionCancel.Store(&stopSession)
+		if c.mobility.changed.Load() {
+			sessionCancel.CompareAndSwap(&stopSession, nil)
+			stopSession()
+			continue
+		}
+		connections := c.Stats.connections.Load()
+		err = clientConnection(sessionCtx, c, id, &active, dev, &cleanup)
+		// Back off consecutive dial/authentication failures, rather than
+		// accumulating delays across successfully established VPN sessions.
+		if c.Stats.connections.Load() != connections {
+			retry = c.RetryMin
+		}
+		sessionCancel.CompareAndSwap(&stopSession, nil)
+		stopSession()
 		var setup *networkSetupError
-		if errors.As(err, &setup) {
+		if errors.As(err, &setup) && !c.mobility.recovering.Load() {
 			return err
 		}
 		if ctx.Err() != nil {
 			break
+		}
+		if c.mobility.changed.Load() {
+			continue
+		}
+		if c.mobility.recovering.Load() {
+			retry = min(retry, time.Second)
 		}
 		if c.Logf != nil {
 			c.Logf("VPN connection unavailable: %v; retry in %s", err, retry)
@@ -964,6 +1163,8 @@ func RunClient(parent context.Context, config Config, dev Device) error {
 		timer := time.NewTimer(retry)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
+		case <-c.mobility.wake:
 			timer.Stop()
 		case <-timer.C:
 		}
@@ -1007,7 +1208,23 @@ func clientConnection(ctx context.Context, c Config, id string, active *atomic.P
 	if !c.ClientIP.IsValid() && !strings.HasPrefix(challenge, assignmentChallengePrefix) {
 		return errors.New("VPN server does not support automatic address assignment; update the server")
 	}
-	h := hello{Padding: strings.HasPrefix(challenge, paddingChallengePrefix), ID: id, IP: requestedIP(c.ClientIP), Network: c.Network.String(), MTU: c.MTU}
+	var peerCert tls.Certificate
+	var peerKey string
+	peerAux := c.Transport == "udp" && strings.Contains(challenge, peerAuxChallengeMarker)
+	peerSupported := strings.HasSuffix(challenge, ":peer-v1") && (c.Transport != "udp" || peerAux)
+	if c.PeerMode == "auto" && peerSupported {
+		peerCert, peerKey, err = peerCertificate()
+		if err != nil {
+			return err
+		}
+	}
+	requested := requestedIP(c.ClientIP)
+	if requested == "" && c.mobility != nil {
+		if previous := c.mobility.lastIP.Load(); previous != nil {
+			requested = previous.String()
+		}
+	}
+	h := hello{PeerICE: peerKey != "" && strings.Contains(challenge, ":ice-v1:") && c.ICE.Policy != "legacy", PeerAux: peerAux && peerKey != "", PeerKey: peerKey, Padding: strings.HasPrefix(challenge, paddingChallengePrefix), ID: id, IP: requested, Network: c.Network.String(), MTU: c.MTU}
 	if err = signHello(c, challenge, &h); err != nil {
 		return err
 	}
@@ -1019,13 +1236,16 @@ func clientConnection(ctx context.Context, c Config, id string, active *atomic.P
 		return err
 	}
 	if reply.Error != "" {
+		if c.mobility != nil && !c.ClientIP.IsValid() && (strings.Contains(reply.Error, "address in use") || strings.Contains(reply.Error, "invalid vpn-client-ip")) {
+			c.mobility.lastIP.Store(nil)
+		}
 		return errors.New(reply.Error)
 	}
 	if !hmac.Equal([]byte(reply.Proof), []byte(welcomeProof(c.Key, challenge, h, reply))) {
 		return errors.New("invalid VPN server authentication proof")
 	}
 	assigned, assignErr := netip.ParseAddr(reply.IP)
-	if assignErr != nil || !validClientIP(c.Network, assigned) || (c.ClientIP.IsValid() && assigned != c.ClientIP) || reply.Network != c.Network.String() || reply.Gateway != c.Network.Addr().Next().String() || reply.MTU != c.MTU {
+	if assignErr != nil || !validAssignment(c.Network, assigned, reply.Gateway) || (c.ClientIP.IsValid() && assigned != c.ClientIP) || reply.Network != c.Network.String() || !validGateway(c.Network, reply.Gateway) || reply.MTU != c.MTU {
 		return errors.New("invalid VPN server assignment")
 	}
 	// Dynamic assignments may change after reconnect or a server restart.
@@ -1034,12 +1254,56 @@ func clientConnection(ctx context.Context, c Config, id string, active *atomic.P
 		(*cleanup)()
 		*cleanup = nil
 	}
+	if c.mobility != nil {
+		previous := assigned
+		c.mobility.lastIP.Store(&previous)
+	}
 	c.ClientIP = assigned
 	if c.Assigned != nil {
 		c.Assigned(assigned)
 	}
 	control.SetDeadline(time.Time{})
 	p := &peer{conn: conn, control: control, id: id, ip: c.ClientIP, queue: newPacketQueue(c.QueueMaxAge, c.Live), padding: h.Padding && reply.Padding, flow: flow}
+	var deviceWriteMu sync.Mutex
+	if c.PeerMode == "auto" && peerKey != "" && reply.PeerToken != "" && validPeerPort(reply.PeerPort) && (c.Transport != "udp" || (h.PeerAux && reply.PeerAux)) {
+		direct, e := newPeerClient(conn.Context(), c, assigned, peerCert, p.sendControl, func(packet []byte) {
+			deviceWriteMu.Lock()
+			defer deviceWriteMu.Unlock()
+			if _, err := writeDevicePackets(dev, [][]byte{packet}); err != nil {
+				c.Stats.drops.Add(1)
+				conn.CloseWithError(0, "direct TUN write failed")
+			}
+		})
+		if e == nil {
+			p.direct = direct
+			direct.receiveBatch = func(packets [][]byte) {
+				deviceWriteMu.Lock()
+				_, err := writeDevicePackets(dev, packets)
+				deviceWriteMu.Unlock()
+				if err != nil {
+					c.Stats.drops.Add(uint64(len(packets)))
+					conn.CloseWithError(0, "direct TUN batch write failed")
+				}
+			}
+			direct.iceEnabled = h.PeerICE && reply.PeerICE
+			if c.mobility != nil {
+				direct.onNetworkChange = func() {
+					c.mobility.changed.Store(true)
+					conn.CloseWithError(0, "physical network changed; reconnecting automatically")
+				}
+			}
+			direct.relaySend = func(packet []byte) { p.enqueue(packet, c.Stats) }
+			if h.PeerAux && reply.PeerAux {
+				direct.aux = true
+				direct.control = direct.sendAuxControl
+			} else {
+				p.controlMessage = direct.handle
+			}
+			defer direct.close()
+		} else if c.Logf != nil {
+			c.Logf("VPN P2P unavailable; using relay: %v", e)
+		}
+	}
 	if c.Connected != nil && *cleanup == nil {
 		undo, err := c.Connected()
 		if err != nil {
@@ -1053,7 +1317,13 @@ func clientConnection(ctx context.Context, c Config, id string, active *atomic.P
 		}
 		*cleanup = undo
 	}
+	if p.direct != nil {
+		p.direct.start(reply.PeerToken, reply.PeerPort)
+	}
 	active.Store(p)
+	if c.mobility != nil {
+		c.mobility.recovering.Store(false)
+	}
 	defer active.CompareAndSwap(p, nil)
 	c.Stats.connections.Add(1)
 	c.Stats.active.Add(1)
@@ -1070,9 +1340,14 @@ func clientConnection(ctx context.Context, c Config, id string, active *atomic.P
 				c.Stats.drops.Add(1)
 				continue
 			}
+			if p.direct != nil && p.direct.consumeRelayProbe(packet) {
+				continue
+			}
 			batch = append(batch, packet)
 		}
+		deviceWriteMu.Lock()
 		n, err := writeDevicePackets(dev, batch)
+		deviceWriteMu.Unlock()
 		var received uint64
 		for _, packet := range batch[:n] {
 			received += uint64(len(packet))

@@ -26,3 +26,21 @@ Native datagram batching dependencies (pinned local copies):
   license copied unchanged to quic-go.LICENSE.
 
 See the performance artifact manifest for exact modified and added files.
+
+Standard ICE/STUN/TURN dependencies (unmodified upstream modules):
+- github.com/pion/ice/v4 v4.4.9: license copied unchanged to pion-ice.LICENSE.
+- github.com/pion/stun/v4 v4.0.1: license copied unchanged to pion-stun.LICENSE.
+- github.com/pion/turn/v5 v5.1.2: license copied unchanged to pion-turn.LICENSE.
+- github.com/pion/mdns/v2 v2.2.2: license copied unchanged to pion-mdns.LICENSE.
+- github.com/pion/randutil v0.1.0: license copied unchanged to pion-randutil.LICENSE.
+- github.com/google/uuid v1.6.0: license copied unchanged to google-uuid.LICENSE.
+
+The module graph requests pion/transport v5.0.1; its local replacement continues
+to use the documented v5.0.0 based batching implementation.
+
+- github.com/wlynxg/anet v0.0.5: license copied unchanged to anet.LICENSE.
+
+Linux UDP batching now continues only the unsent suffix after a successful
+partial sendmmsg submission; it preserves submitted-prefix counts on errors
+and rejects zero-progress writes. This avoids treating valid partial progress
+as a DTLS fatal short write or replaying accepted datagrams.

@@ -2523,6 +2523,33 @@ test("VPN wizard imports pasted and uploaded keys and adapts CA guidance to UDP"
   assert.match(elements.get("vpn-wizard-fields").children[2].children[0].children[2].textContent, /无需 CA/);
 });
 
+test("UDP P2P wizard keeps verified-control CA import available", async () => {
+  const { context } = await page();
+  context.wizardFields = [
+    {key:"vpn-server",value:"udp://vpn.example.com:8445/vpn"},
+    {key:"vpn-peer-mode",value:"relay",validation:{type:"enum",choices:["relay","auto"]}},
+    {key:"vpn-peer-interface",value:"Ethernet"},
+    {key:"vpn-tls-skip-verify",value:"true",validation:{type:"boolean",choices:["true","false"]}},
+    {key:"vpn-tls-ca",value:"/client/p2p-ca.pem"},
+  ];
+  context.document.getElementById("vpn-wizard").querySelectorAll=()=>[];
+  vm.runInContext(`
+    state={authenticated:true,role:"client"};renderConfigFields(wizardFields,{},"client");openVPNWizard();
+    const mode=vpnWizard.fields.get("vpn-peer-mode").input;
+    const ca=vpnWizard.fields.get("vpn-tls-ca");
+  `,context);
+  assert.equal(vm.runInContext('vpnWizard.imports.get("ca").panel.hidden',context),true);
+  vm.runInContext('mode.value="auto";mode.listeners.input()',context);
+  assert.equal(vm.runInContext('vpnWizard.imports.get("ca").panel.hidden',context),false);
+  assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-peer-interface").row.hidden',context),false);
+  assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-tls-skip-verify").row.hidden',context),true);
+  assert.match(vm.runInContext('ca.row.children[2].textContent',context),/始终校验/);
+  assert.equal(vm.runInContext('ca.input.value',context),"/client/p2p-ca.pem");
+  vm.runInContext('mode.value="relay";mode.listeners.input()',context);
+  assert.equal(vm.runInContext('vpnWizard.imports.get("ca").panel.hidden',context),true);
+  assert.equal(vm.runInContext('ca.input.value',context),"/client/p2p-ca.pem");
+});
+
 test("VPN wizard applies before starting or restarting and displays connection failures", async () => {
   for (const running of [false, true]) {
     const { context, elements } = await page();

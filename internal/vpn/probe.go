@@ -119,7 +119,7 @@ func Probe(parent context.Context, config Config) (result ProbeResult) {
 		return fail(errors.New("server did not authenticate a non-disruptive VPN test; update server or check shared key"))
 	}
 	assigned, assignErr := netip.ParseAddr(reply.IP)
-	if assignErr != nil || !validClientIP(c.Network, assigned) || (h.IP != "" && reply.IP != h.IP) || reply.Network != h.Network || reply.MTU != h.MTU || reply.Gateway != c.Network.Addr().Next().String() {
+	if assignErr != nil || !validAssignment(c.Network, assigned, reply.Gateway) || (h.IP != "" && reply.IP != h.IP) || reply.Network != h.Network || reply.MTU != h.MTU || !validGateway(c.Network, reply.Gateway) {
 		return fail(errors.New("invalid VPN test assignment"))
 	}
 	result.ClientIP = assigned.String()
@@ -175,7 +175,7 @@ func (s *Server) serveProbe(ctx context.Context, conn connection, control contro
 	occupied := s.peers[ip] != nil
 	full := len(s.peers) >= s.cfg.Live.Snapshot().MaxClients
 	s.mu.Unlock()
-	reply := welcome{Probe: true, IP: ip.String(), Network: s.cfg.Network.String(), Gateway: s.cfg.Network.Addr().Next().String(), MTU: s.cfg.MTU, AddressInUse: occupied, ClientLimitReached: full}
+	reply := welcome{Probe: true, IP: ip.String(), Network: s.cfg.Network.String(), Gateway: s.cfg.gateway().String(), MTU: s.cfg.MTU, AddressInUse: occupied, ClientLimitReached: full}
 	reply.Proof = welcomeProof(s.cfg.Key, challenge, h, reply)
 	if writeJSON(control, reply) != nil {
 		return

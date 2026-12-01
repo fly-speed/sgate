@@ -61,12 +61,28 @@ func (c *packetReadBatch) WriteBatchTo(packets [][]byte, addr net.Addr) (int, er
 		messages[i].Buffers = packets[i : i+1]
 		messages[i].Addr = addr
 	}
-	n, err := c.reader.WriteBatch(messages, 0)
-	if n < 0 {
-		n = 0
+	return writeUDPMessages(c.reader, messages)
+}
+
+// sendmmsg may successfully submit only a prefix, without returning an error.
+// Continue from the first unsent message. The socket's existing write deadline
+// and runtime poller bound backpressure; accepted datagrams are never replayed.
+func writeUDPMessages(writer interface {
+	WriteBatch([]ipv4.Message, int) (int, error)
+}, messages []ipv4.Message) (int, error) {
+	sent := 0
+	for sent < len(messages) {
+		n, err := writer.WriteBatch(messages[sent:], 0)
+		if n < 0 || n > len(messages)-sent {
+			return sent, io.ErrShortWrite
+		}
+		sent += n
+		if err != nil {
+			return sent, err
+		}
+		if n == 0 {
+			return sent, io.ErrNoProgress
+		}
 	}
-	if err == nil && n != len(packets) {
-		err = io.ErrShortWrite
-	}
-	return n, err
+	return sent, nil
 }

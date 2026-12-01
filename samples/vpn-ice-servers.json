@@ -1,0 +1,8 @@
+[
+  {"urls":["stun:stun.example.com:3478"]},
+  {
+    "urls":["turn:relay.example.com:3478?transport=udp","turn:relay.example.com:3478?transport=tcp","turns:relay.example.com:5349?transport=tcp"],
+    "username":"vpn-user",
+    "credential":"REPLACE-WITH-A-LONG-RANDOM-PASSWORD"
+  }
+]

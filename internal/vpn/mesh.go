@@ -1,0 +1,374 @@
+package vpn
+
+import (
+	"context"
+	"errors"
+	"math/rand/v2"
+	"net/netip"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const meshProtocol = "sgate-mesh-v1"
+
+type meshHello struct {
+	ID          string `json:"id"`
+	Network     string `json:"network"`
+	MTU         int    `json:"mtu"`
+	Heartbeat   bool   `json:"heartbeat,omitempty"`
+	RoutingHash string `json:"routing_hash,omitempty"`
+}
+type meshNetwork struct {
+	s             *Server
+	listener      *meshListener
+	mu            sync.Mutex
+	links         map[string]*overlayLink
+	lastError     map[string]string
+	wg            sync.WaitGroup
+	routes        atomic.Pointer[meshRouteTable]
+	dialTransport meshDialFunc
+}
+type MeshSnapshot struct {
+	ID        string `json:"id"`
+	IP        string `json:"ip"`
+	Endpoint  string `json:"endpoint"`
+	Online    bool   `json:"online"`
+	Error     string `json:"error,omitempty"`
+	Transport string `json:"transport,omitempty"`
+	NextHop   string `json:"next_hop,omitempty"`
+	Hops      int    `json:"hops,omitempty"`
+}
+
+func (m *meshNetwork) close() {
+	// Outgoing mesh connections own their transports. Close both directions
+	// explicitly before releasing the listening sockets.
+	m.mu.Lock()
+	links := make([]*overlayLink, 0, len(m.links))
+	for _, l := range m.links {
+		links = append(links, l)
+	}
+	m.mu.Unlock()
+	for _, l := range links {
+		l.conn.CloseWithError(0, "mesh node stopped")
+	}
+	m.listener.Close()
+}
+
+func (s *Server) MeshNodes() []MeshSnapshot {
+	if s.mesh == nil {
+		return nil
+	}
+	m := s.mesh
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []MeshSnapshot
+	for _, n := range s.cfg.Mesh.Members {
+		snapshot := MeshSnapshot{ID: n.ID, IP: n.IP.String(), Endpoint: n.endpoints()[0], Online: n.ID == s.cfg.Mesh.ID || m.links[n.ID] != nil, Error: m.lastError[n.ID]}
+		if route, ok := m.route(n.ID); ok {
+			snapshot.Online = true
+			snapshot.NextHop = route.next
+			snapshot.Hops = route.hops
+			snapshot.Transport = route.link.wire
+			snapshot.Endpoint = route.link.conn.RemoteAddr().String()
+		}
+		out = append(out, snapshot)
+	}
+	return out
+}
+func listenMesh(s *Server) (*meshNetwork, error) {
+	l, e := listenMeshTransports(s.cfg.Mesh, s.cfg.Stats)
+	if e != nil {
+		return nil, e
+	}
+	return &meshNetwork{s: s, listener: l, links: map[string]*overlayLink{}, lastError: map[string]string{}}, nil
+}
+func (m *meshNetwork) serve(ctx context.Context) {
+	defer m.wg.Wait()
+	m.wg.Add(1)
+	go func() { defer m.wg.Done(); m.watchTopology(ctx) }()
+	for _, n := range m.s.cfg.Mesh.Members {
+		if m.s.cfg.Mesh.ID < n.ID {
+			m.wg.Add(1)
+			go func(n MeshMember) { defer m.wg.Done(); m.dial(ctx, n) }(n)
+		}
+	}
+	admit := make(chan struct{}, 64)
+	for {
+		c, e := m.listener.Accept(ctx)
+		if e != nil {
+			return
+		}
+		select {
+		case admit <- struct{}{}:
+		default:
+			c.CloseWithError(1, "mesh busy")
+			continue
+		}
+		m.wg.Add(1)
+		go func() { defer m.wg.Done(); defer func() { <-admit }(); m.accept(ctx, c) }()
+	}
+}
+func (m *meshNetwork) dial(ctx context.Context, n MeshMember) {
+	retry := 250 * time.Millisecond
+	for ctx.Err() == nil {
+		for _, endpoint := range n.endpoints() {
+			auth, cancel := context.WithTimeout(ctx, 8*time.Second)
+			dial := m.dialTransport
+			if dial == nil {
+				dial = dialMeshTransport
+			}
+			c, err := dial(auth, n, endpoint, m.s.cfg.Mesh.TLS, m.s.cfg.Stats)
+			cancel()
+			if err == nil {
+				if m.attach(ctx, c, n, true) {
+					retry = 250 * time.Millisecond
+				}
+			} else {
+				m.mu.Lock()
+				m.lastError[n.ID] = err.Error()
+				m.mu.Unlock()
+			}
+			if ctx.Err() != nil {
+				return
+			}
+		}
+		timer := time.NewTimer(retry/2 + time.Duration(rand.Int64N(int64(retry/2)+1)))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		retry = min(retry*2, 10*time.Second)
+	}
+}
+func (m *meshNetwork) accept(ctx context.Context, c *meshConnection) {
+	defer m.listener.active.Delete(c)
+	defer c.CloseWithError(0, "mesh finished")
+	certs := c.certs
+	if len(certs) == 0 {
+		return
+	}
+	for _, n := range m.s.cfg.Mesh.Members {
+		if n.ID < m.s.cfg.Mesh.ID && len(certs[0].DNSNames) == 1 && certs[0].DNSNames[0] == n.ID {
+			m.attach(ctx, c, n, false)
+			return
+		}
+	}
+}
+func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMember, dial bool) (established bool) {
+	defer m.listener.active.Delete(c)
+	defer c.CloseWithError(0, "mesh finished")
+	auth, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	var st controlChannel
+	var e error
+	if dial {
+		st, e = c.OpenStreamSync(auth)
+	} else {
+		st, e = c.AcceptStream(auth)
+	}
+	if e != nil {
+		return false
+	}
+	st.SetDeadline(time.Now().Add(8 * time.Second))
+	h := meshHello{ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
+	var remote meshHello
+	if dial {
+		e = writeJSON(st, h)
+		if e == nil {
+			e = readJSON(st, &remote)
+		}
+	} else {
+		e = readJSON(st, &remote)
+		if e == nil {
+			e = writeJSON(st, h)
+		}
+	}
+	if e != nil || remote.ID != n.ID || remote.Network != h.Network || remote.MTU != h.MTU || !c.supportsPackets() {
+		return false
+	}
+	st.SetDeadline(time.Time{})
+	l := newOverlayTransportLink(c.connection, st, m.s.cfg.Stats)
+	l.wire = c.wire
+	l.routing = remote.RoutingHash != "" && remote.RoutingHash == h.RoutingHash
+	if remote.Heartbeat {
+		l.heartbeat = 5 * time.Second
+	}
+	l.allow = func(p []byte) bool { return m.s.meshOutboundAllowed(p, n) }
+	m.mu.Lock()
+	old := m.links[n.ID]
+	m.links[n.ID] = l
+	delete(m.lastError, n.ID)
+	m.rebuildRoutesLocked()
+	m.mu.Unlock()
+	m.publishTopology()
+	if old != nil {
+		old.conn.CloseWithError(0, "replaced")
+	}
+	defer func() {
+		m.mu.Lock()
+		if m.links[n.ID] == l {
+			delete(m.links, n.ID)
+		}
+		m.rebuildRoutesLocked()
+		m.mu.Unlock()
+		m.publishTopology()
+	}()
+	l.run(ctx, m.s.cfg.MTU, func(p []byte) { m.s.receiveMesh(n, p) }, func(msg peerMessage) error {
+		if msg.Kind == "mesh-keepalive" && remote.Heartbeat {
+			return nil
+		}
+		if msg.Kind == "mesh-topology" {
+			return m.receiveTopology(l, msg.MeshNeighbors)
+		}
+		if msg.Kind == "mesh-forward" {
+			if !l.routing {
+				return errors.New("unnegotiated transit")
+			}
+			return m.forwardControl(n, msg)
+		}
+		if msg.Kind == "hello" {
+			return errors.New("unexpected hello")
+		}
+		return m.s.meshPeerMessage(n, msg)
+	}, func(packets [][]byte) { m.s.receiveMeshBatch(n, packets) })
+	return true
+}
+func (m *meshNetwork) send(ip netip.Addr, p []byte) bool {
+	n, ok := m.s.cfg.Mesh.owner(ip)
+	if !ok || n.ID == m.s.cfg.Mesh.ID {
+		return false
+	}
+	route, ok := m.route(n.ID)
+	return ok && route.link.send(p)
+}
+func (m *meshNetwork) message(id string, msg peerMessage) bool {
+	route, ok := m.route(id)
+	if !ok {
+		return false
+	}
+	if route.hops == 2 {
+		if !route.link.routing {
+			return false
+		}
+		inner := msg
+		msg = peerMessage{Kind: "mesh-forward", MeshOrigin: m.s.cfg.Mesh.ID, MeshDestination: id, MeshForward: &inner}
+	}
+	return route.link.control(msg) == nil
+}
+
+func (s *Server) meshOutboundAllowed(p []byte, n MeshMember) bool {
+	src, dst, ok := ipv4(p, s.cfg.MTU)
+	if !ok {
+		return false
+	}
+	origin, sourceOK := s.cfg.Mesh.owner(src)
+	dest, destOK := s.cfg.Mesh.owner(dst)
+	if !sourceOK || !destOK || !meshHost(s.cfg.Network, src) || !meshHost(s.cfg.Network, dst) || src == origin.Pool.Addr() || src == lastIP(origin.Pool) || dst == dest.Pool.Addr() || dst == lastIP(dest.Pool) {
+		return false
+	}
+	own := s.cfg.Mesh.local()
+	route, exists := s.mesh.route(dest.ID)
+	if !exists || route.next != n.ID {
+		return false
+	}
+	if origin.ID != own.ID {
+		if !own.Relay || route.hops != 1 {
+			return false
+		}
+	} else if src != own.IP {
+		s.mu.Lock()
+		source := s.peers[src]
+		valid := source != nil && !source.accountRevoked.Load() && source.conn.Context().Err() == nil
+		s.mu.Unlock()
+		if !valid {
+			return false
+		}
+	}
+	return !(origin.Pool.Contains(src) && dest.Pool.Contains(dst)) || s.cfg.Live.Snapshot().AllowClientToClient
+}
+
+func (s *Server) receiveMesh(n MeshMember, p []byte) {
+	s.receiveMeshPacket(n, p, nil)
+}
+func (s *Server) receiveMeshBatch(n MeshMember, packets [][]byte) {
+	var storage [reliableBatchPackets][]byte
+	host := storage[:0]
+	for _, p := range packets {
+		s.receiveMeshPacket(n, p, &host)
+	}
+	if len(host) > 0 {
+		s.writeMu.Lock()
+		_, err := writeDevicePackets(s.dev, host)
+		s.writeMu.Unlock()
+		if err != nil {
+			s.cfg.Stats.drops.Add(uint64(len(host)))
+		}
+	}
+}
+func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte) {
+	src, dst, ok := ipv4(p, s.cfg.MTU)
+	local := s.cfg.Mesh.local()
+	origin, sourceOK := s.cfg.Mesh.owner(src)
+	dest, destOK := s.cfg.Mesh.owner(dst)
+	if !ok || !sourceOK || !destOK || src == origin.Pool.Addr() || src == lastIP(origin.Pool) || dst == dest.Pool.Addr() || dst == lastIP(dest.Pool) || origin.ID == local.ID {
+		s.cfg.Stats.drops.Add(1)
+		return
+	}
+	// Ordinary members may only originate their own pool. An explicitly trusted
+	// relay can carry another member's source after first-hop validation.
+	if origin.ID != n.ID {
+		if !n.Relay || dest.ID != local.ID {
+			s.cfg.Stats.drops.Add(1)
+			return
+		}
+		s.mesh.mu.Lock()
+		link := s.mesh.links[n.ID]
+		routing := link != nil && link.routing
+		s.mesh.mu.Unlock()
+		if !routing {
+			s.cfg.Stats.drops.Add(1)
+			return
+		}
+	}
+	if origin.Pool.Contains(src) && dest.Pool.Contains(dst) && !s.cfg.Live.Snapshot().AllowClientToClient {
+		s.cfg.Stats.drops.Add(1)
+		return
+	}
+	if dest.ID != local.ID {
+		route, exists := s.mesh.route(dest.ID)
+		if !local.Relay || origin.ID != n.ID || !exists || route.hops != 1 || route.next == n.ID || !route.link.routing {
+			s.cfg.Stats.drops.Add(1)
+			return
+		}
+		var transit [1500]byte
+		if !meshTransitPacket(transit[:len(p)], p) || !route.link.send(transit[:len(p)]) {
+			s.cfg.Stats.drops.Add(1)
+		}
+		return
+	}
+
+	if dst == local.IP {
+		if host != nil {
+			*host = append(*host, p)
+			return
+		}
+		s.writeMu.Lock()
+		_, e := writeDevicePackets(s.dev, [][]byte{p})
+		s.writeMu.Unlock()
+		if e != nil {
+			s.cfg.Stats.drops.Add(1)
+		}
+		return
+	}
+	s.mu.Lock()
+	target := s.peers[dst]
+	if target != nil && !target.accountRevoked.Load() {
+		target.enqueue(p, s.cfg.Stats)
+	} else {
+		s.cfg.Stats.drops.Add(1)
+	}
+	s.mu.Unlock()
+}

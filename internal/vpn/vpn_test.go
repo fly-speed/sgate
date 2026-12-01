@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"runtime/pprof"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -71,7 +73,9 @@ func ipPacket(src, dst string, n int) []byte {
 }
 func await(t *testing.T, label string, fn func() bool) {
 	t.Helper()
-	until := time.Now().Add(5 * time.Second)
+	// Loaded race runners can lose the first flight; allow the transport's
+	// eight/ten-second DTLS/QUIC establishment deadline before failing.
+	until := time.Now().Add(15 * time.Second)
 	for time.Now().Before(until) {
 		if fn() {
 			return
@@ -97,7 +101,7 @@ func fixture(t *testing.T, maxClients int) (*Server, Config, *memoryDevice) {
 func fixtureNoise(t *testing.T, maxClients int, noise NoiseConfig) (*Server, Config, *memoryDevice) {
 	return fixtureWire(t, maxClients, noise, "quic")
 }
-func fixtureWire(t *testing.T, maxClients int, noise NoiseConfig, transport string, configure ...func(*Config)) (*Server, Config, *memoryDevice) {
+func fixtureWire(t testing.TB, maxClients int, noise NoiseConfig, transport string, configure ...func(*Config)) (*Server, Config, *memoryDevice) {
 	t.Helper()
 	seed := httptest.NewTLSServer(nil)
 	defer seed.Close()
@@ -153,7 +157,7 @@ func fixtureWire(t *testing.T, maxClients int, noise NoiseConfig, transport stri
 	cfg.RetryMax = 20 * time.Millisecond
 	return server, cfg, dev
 }
-func startClient(t *testing.T, c Config) (*memoryDevice, context.CancelFunc, <-chan error) {
+func startClient(t testing.TB, c Config) (*memoryDevice, context.CancelFunc, <-chan error) {
 	t.Helper()
 	dev := newMemoryDevice()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -167,6 +171,7 @@ func startClient(t *testing.T, c Config) (*memoryDevice, context.CancelFunc, <-c
 				t.Error(err)
 			}
 		case <-time.After(5 * time.Second):
+			pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)
 			t.Error("client did not stop")
 		}
 	})

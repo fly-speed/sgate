@@ -1,10 +1,26 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestUDPP2PCLIRejectsMissingCABeforeOpeningTUN(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "key")
+	ca := filepath.Join(dir, "missing-ca.pem")
+	if err := os.WriteFile(key, []byte(strings.Repeat("01", 32)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := run([]string{"-role", "client", "-server", "udp://127.0.0.1:8445/vpn", "-peer-mode", "auto", "-tls-ca", ca, "-key-file", key, "-manage-network=false"})
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) || pathErr.Path != ca || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected missing auxiliary CA validation before TUN: %v", err)
+	}
+}
 
 func TestVPNOptionsConfigAndCLIOverride(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "vpn.conf")

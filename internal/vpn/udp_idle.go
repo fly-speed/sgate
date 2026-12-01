@@ -23,11 +23,17 @@ func (r *udpIdleReader) prepare() error {
 }
 func (r *udpIdleReader) after(n int, err error) (bool, error) {
 	now := time.Now()
+	var timeout net.Error
 	if n > 0 {
 		r.lastRead = now
+		// A batch may contain authenticated records followed by expiration of
+		// the old idle timer. Deliver that prefix and renew the timer instead
+		// of closing an active VPN at the deadline boundary.
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			return false, r.conn.SetReadDeadline(now.Add(r.idle))
+		}
 		return false, err
 	}
-	var timeout net.Error
 	if !errors.As(err, &timeout) || !timeout.Timeout() || !now.Before(r.lastRead.Add(r.idle)) {
 		return false, err
 	}

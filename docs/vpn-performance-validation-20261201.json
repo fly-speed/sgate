@@ -1,0 +1,821 @@
+{
+  "date": "2026-12-01",
+  "scope": "Incremental transport/performance validation. Earlier ICE/TURN/mobility coverage remains in vpn-physical-validation.json.",
+  "implementation": [
+    "Mesh QUIC / certificate DTLS UDP / mutual TLS TCP / WSS",
+    "Ordered endpoint fallback, jittered reconnect backoff",
+    "Negotiated 5s mesh control heartbeat, 30s no-control timeout",
+    "Bounded queue drains; whole-IP records on TCP/WSS; batched UDP send and synchronous borrowed receive; batched TUN delivery for P2P/mesh",
+    "Quality hysteresis counts only fresh paired observations",
+    "Close TUN before joining mesh/client synchronous receive callbacks to unblock shutdown"
+  ],
+  "builds": {
+    "sgate-lab-linux-next": "df1a7d47d9fac60e718ccfcc88e17580c2c806f3036a46d85c4518d85217ec66",
+    "sgate-lab-next.exe": "b047a3caaf544ddb546d28ad65eff6bd4df57beb750b0b6cd6bd739b641aaab5",
+    "sgate-lab-linux-final": "0de04350d6aed0e9074ccd460cea136008d0d7013797f586da2d788993319227",
+    "sgate-lab-final.exe": "7633c6a40af6fc2da3ed1e64d3200fc05a90b03de4e875bdc12d3599c1ee1d01"
+  },
+  "real_mesh_transport_matrix": {
+    "build": "sgate-lab-linux-final",
+    "results": [
+      {
+        "bytes_each_direction": 2097152,
+        "download_mbps": 3.516451127095321,
+        "download_seconds": 4.771064745,
+        "finished_utc": "2026-11-30T16:49:51Z",
+        "sha256": "528d7c4ccbfb9b6c5be870818614c6bb306e726715cde1f50704f2de017697eb",
+        "target": "10.89.0.2:29101",
+        "upload_mbps": 3.6632608306053553,
+        "upload_seconds": 4.579858431,
+        "verified_both_directions": true,
+        "transport": "quic",
+        "ping": "PING 10.89.0.2 (10.89.0.2) from 10.89.0.1 : 56(84) bytes of data.\n64 bytes from 10.89.0.2: icmp_seq=1 ttl=64 time=7.99 ms\n64 bytes from 10.89.0.2: icmp_seq=2 ttl=64 time=7.63 ms\n64 bytes from 10.89.0.2: icmp_seq=3 ttl=64 time=7.57 ms\n64 bytes from 10.89.0.2: icmp_seq=4 ttl=64 time=7.53 ms\n64 bytes from 10.89.0.2: icmp_seq=5 ttl=64 time=7.55 ms\n\n--- 10.89.0.2 ping statistics ---\n5 packets transmitted, 5 received, 0% packet loss, time 4005ms\nrtt min/avg/max/mdev = 7.527/7.652/7.992/0.173 ms\n",
+        "active_client_sessions": [
+          0,
+          0
+        ],
+        "default_routes": [
+          "default via 172.25.255.253 dev eth0 proto dhcp src 172.25.243.65 metric 100",
+          "default via 192.168.16.1 dev eth0 proto dhcp src 192.168.16.2 metric 100"
+        ]
+      },
+      {
+        "bytes_each_direction": 2097152,
+        "download_mbps": 3.2288569451331326,
+        "download_seconds": 5.196023325,
+        "finished_utc": "2026-11-30T16:50:13Z",
+        "sha256": "528d7c4ccbfb9b6c5be870818614c6bb306e726715cde1f50704f2de017697eb",
+        "target": "10.89.0.2:29101",
+        "upload_mbps": 3.6788761399955137,
+        "upload_seconds": 4.560418824,
+        "verified_both_directions": true,
+        "transport": "udp",
+        "ping": "PING 10.89.0.2 (10.89.0.2) from 10.89.0.1 : 56(84) bytes of data.\n64 bytes from 10.89.0.2: icmp_seq=1 ttl=64 time=7.63 ms\n64 bytes from 10.89.0.2: icmp_seq=2 ttl=64 time=7.22 ms\n64 bytes from 10.89.0.2: icmp_seq=3 ttl=64 time=7.38 ms\n64 bytes from 10.89.0.2: icmp_seq=4 ttl=64 time=7.29 ms\n64 bytes from 10.89.0.2: icmp_seq=5 ttl=64 time=7.32 ms\n\n--- 10.89.0.2 ping statistics ---\n5 packets transmitted, 5 received, 0% packet loss, time 4005ms\nrtt min/avg/max/mdev = 7.215/7.366/7.625/0.140 ms\n",
+        "active_client_sessions": [
+          0,
+          0
+        ],
+        "default_routes": [
+          "default via 172.25.255.253 dev eth0 proto dhcp src 172.25.243.65 metric 100",
+          "default via 192.168.16.1 dev eth0 proto dhcp src 192.168.16.2 metric 100"
+        ]
+      },
+      {
+        "bytes_each_direction": 2097152,
+        "download_mbps": 3.537419164157603,
+        "download_seconds": 4.742784279,
+        "finished_utc": "2026-11-30T16:50:35Z",
+        "sha256": "528d7c4ccbfb9b6c5be870818614c6bb306e726715cde1f50704f2de017697eb",
+        "target": "10.89.0.2:29101",
+        "upload_mbps": 4.012427778868073,
+        "upload_seconds": 4.181312892,
+        "verified_both_directions": true,
+        "transport": "tcp",
+        "ping": "PING 10.89.0.2 (10.89.0.2) from 10.89.0.1 : 56(84) bytes of data.\n64 bytes from 10.89.0.2: icmp_seq=1 ttl=64 time=7.92 ms\n64 bytes from 10.89.0.2: icmp_seq=2 ttl=64 time=7.50 ms\n64 bytes from 10.89.0.2: icmp_seq=3 ttl=64 time=7.49 ms\n64 bytes from 10.89.0.2: icmp_seq=4 ttl=64 time=7.53 ms\n64 bytes from 10.89.0.2: icmp_seq=5 ttl=64 time=7.50 ms\n\n--- 10.89.0.2 ping statistics ---\n5 packets transmitted, 5 received, 0% packet loss, time 4005ms\nrtt min/avg/max/mdev = 7.486/7.587/7.924/0.168 ms\n",
+        "active_client_sessions": [
+          0,
+          0
+        ],
+        "default_routes": [
+          "default via 172.25.255.253 dev eth0 proto dhcp src 172.25.243.65 metric 100",
+          "default via 192.168.16.1 dev eth0 proto dhcp src 192.168.16.2 metric 100"
+        ]
+      },
+      {
+        "bytes_each_direction": 2097152,
+        "download_mbps": 3.2906897075357433,
+        "download_seconds": 5.098388937,
+        "finished_utc": "2026-11-30T16:50:58Z",
+        "sha256": "528d7c4ccbfb9b6c5be870818614c6bb306e726715cde1f50704f2de017697eb",
+        "target": "10.89.0.2:29101",
+        "upload_mbps": 3.9911850988643622,
+        "upload_seconds": 4.203567508,
+        "verified_both_directions": true,
+        "transport": "wss",
+        "ping": "PING 10.89.0.2 (10.89.0.2) from 10.89.0.1 : 56(84) bytes of data.\n64 bytes from 10.89.0.2: icmp_seq=1 ttl=64 time=7.69 ms\n64 bytes from 10.89.0.2: icmp_seq=2 ttl=64 time=7.08 ms\n64 bytes from 10.89.0.2: icmp_seq=3 ttl=64 time=7.20 ms\n64 bytes from 10.89.0.2: icmp_seq=4 ttl=64 time=7.65 ms\n64 bytes from 10.89.0.2: icmp_seq=5 ttl=64 time=7.18 ms\n\n--- 10.89.0.2 ping statistics ---\n5 packets transmitted, 5 received, 0% packet loss, time 4004ms\nrtt min/avg/max/mdev = 7.082/7.361/7.688/0.256 ms\n",
+        "active_client_sessions": [
+          0,
+          0
+        ],
+        "default_routes": [
+          "default via 172.25.255.253 dev eth0 proto dhcp src 172.25.243.65 metric 100",
+          "default via 192.168.16.1 dev eth0 proto dhcp src 192.168.16.2 metric 100"
+        ]
+      }
+    ],
+    "bytes_each_direction": 2097152,
+    "all_integrity_checks_passed": true,
+    "zero_client_sessions_confirmed_each_case": true,
+    "listeners_restored_after_test": true,
+    "note": "Real two-cloud-server WAN test; not a bare-LAN throughput comparison. Includes final UDP batching, negotiated heartbeat, and synchronous receive paths."
+  },
+  "lan_comparison": {
+    "rounds": 5,
+    "integrity": "PASS",
+    "directions": {
+      "upload_mbps": {
+        "bare_median": 4.555951686189588,
+        "vpn_median": 2.276084335809271,
+        "bare_min": 2.415399949528768,
+        "bare_max": 5.804772148413419,
+        "vpn_min": 1.9817588281822038,
+        "vpn_max": 2.7702462900032234,
+        "ratio_of_medians": 0.49958482718522745,
+        "paired_ratios": [
+          0.49958482718522745,
+          0.8204681914350602,
+          0.4772360084384013,
+          0.4592439437337871,
+          0.5355226692754176
+        ],
+        "median_paired_ratio": 0.49958482718522745
+      },
+      "download_mbps": {
+        "bare_median": 13.173025505536906,
+        "vpn_median": 2.5951064211568067,
+        "bare_min": 11.177911287223148,
+        "bare_max": 19.1727559981944,
+        "vpn_min": 2.4493662961302665,
+        "vpn_max": 7.349043052104097,
+        "ratio_of_medians": 0.19700154835850184,
+        "paired_ratios": [
+          0.557885737715693,
+          0.23156334386131935,
+          0.17769935374250492,
+          0.2279828282019942,
+          0.14990908371390715
+        ],
+        "median_paired_ratio": 0.2279828282019942
+      }
+    },
+    "samples": [
+      {
+        "round": 1,
+        "mode": "bare",
+        "target": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:29101",
+        "bytes_each_direction": 4194304,
+        "upload_mbps": 4.555951686189588,
+        "download_mbps": 13.173025505536906,
+        "upload_seconds": 7.3649666,
+        "download_seconds": 2.5472077,
+        "sha256": "b9474b200e75eeade43d407169f578de80b338e230f36cfd47b7de192e0d5192",
+        "finished_utc": "2026-11-30T16:53:11Z",
+        "vpn_cpu_seconds": 0.34375,
+        "counter_deltas": {
+          "direct_tx_ip_bytes": 0,
+          "direct_rx_ip_bytes": 0,
+          "tx_ip_bytes": 0,
+          "rx_ip_bytes": 0,
+          "dropped_packets": 0,
+          "connections_total": 0
+        },
+        "paths_before": [
+          {
+            "ip": "10.89.16.1",
+            "state": "direct",
+            "endpoint": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:46888",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 0,
+            "relay_rtt_ms": 0,
+            "probe_loss": 0
+          }
+        ],
+        "paths_after": [
+          {
+            "ip": "10.89.16.1",
+            "state": "direct",
+            "endpoint": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:46888",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 83.046119,
+            "relay_rtt_ms": 140.337562,
+            "probe_loss": 0
+          }
+        ]
+      },
+      {
+        "round": 1,
+        "mode": "vpn",
+        "target": "10.89.16.1:29101",
+        "bytes_each_direction": 4194304,
+        "upload_mbps": 2.276084335809271,
+        "download_mbps": 7.349043052104097,
+        "upload_seconds": 14.7421743,
+        "download_seconds": 4.5658233,
+        "sha256": "b9474b200e75eeade43d407169f578de80b338e230f36cfd47b7de192e0d5192",
+        "finished_utc": "2026-11-30T16:53:31Z",
+        "vpn_cpu_seconds": 3.375,
+        "counter_deltas": {
+          "direct_tx_ip_bytes": 4963713,
+          "direct_rx_ip_bytes": 4059164,
+          "tx_ip_bytes": 0,
+          "rx_ip_bytes": 0,
+          "dropped_packets": 0,
+          "connections_total": 0
+        },
+        "paths_before": [
+          {
+            "ip": "10.89.16.1",
+            "state": "direct",
+            "endpoint": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:46888",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 83.046119,
+            "relay_rtt_ms": 140.337562,
+            "probe_loss": 0
+          }
+        ],
+        "paths_after": [
+          {
+            "ip": "10.89.16.1",
+            "state": "direct",
+            "endpoint": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:46888",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 29.449614,
+            "relay_rtt_ms": 51.105927,
+            "probe_loss": 0.25
+          }
+        ]
+      },
+      {
+        "round": 2,
+        "mode": "vpn",
+        "target": "10.89.16.1:29101",
+        "bytes_each_direction": 4194304,
+        "upload_mbps": 1.9817588281822038,
+        "download_mbps": 2.5951064211568067,
+        "upload_seconds": 16.9316425,
+        "download_seconds": 12.9298867,
+        "sha256": "b9474b200e75eeade43d407169f578de80b338e230f36cfd47b7de192e0d5192",
+        "finished_utc": "2026-11-30T16:54:02Z",
+        "vpn_cpu_seconds": 3.5625,
+        "counter_deltas": {
+          "direct_tx_ip_bytes": 426872,
+          "direct_rx_ip_bytes": 416376,
+          "tx_ip_bytes": 4406126,
+          "rx_ip_bytes": 3912452,
+          "dropped_packets": 0,
+          "connections_total": 0
+        },
+        "paths_before": [
+          {
+            "ip": "10.89.16.1",
+            "state": "direct",
+            "endpoint": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:46888",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 29.449614,
+            "relay_rtt_ms": 51.105927,
+            "probe_loss": 0.25
+          }
+        ],
+        "paths_after": [
+          {
+            "ip": "10.89.16.1",
+            "state": "relay",
+            "endpoint": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:46888",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 25.232181,
+            "relay_rtt_ms": 42.308034,
+            "probe_loss": 0.1732545755803585
+          }
+        ]
+      },
+      {
+        "round": 2,
+        "mode": "bare",
+        "target": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:29101",
+        "bytes_each_direction": 4194304,
+        "upload_mbps": 2.415399949528768,
+        "download_mbps": 11.20689647110549,
+        "upload_seconds": 13.8918741,
+        "download_seconds": 2.9940878,
+        "sha256": "b9474b200e75eeade43d407169f578de80b338e230f36cfd47b7de192e0d5192",
+        "finished_utc": "2026-11-30T16:54:19Z",
+        "vpn_cpu_seconds": 0.609375,
+        "counter_deltas": {
+          "direct_tx_ip_bytes": 0,
+          "direct_rx_ip_bytes": 0,
+          "tx_ip_bytes": 10608,
+          "rx_ip_bytes": 464184,
+          "dropped_packets": 0,
+          "connections_total": 0
+        },
+        "paths_before": [
+          {
+            "ip": "10.89.16.1",
+            "state": "relay",
+            "endpoint": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:46888",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 25.232181,
+            "relay_rtt_ms": 42.308034,
+            "probe_loss": 0.1732545755803585
+          }
+        ],
+        "paths_after": [
+          {
+            "ip": "10.89.16.1",
+            "state": "relay",
+            "endpoint": "[240e:305:1bb9:7500:2c14:610c:b56a:46e3]:45956",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 55.219372,
+            "relay_rtt_ms": 64.326962,
+            "probe_loss": 0.20484502060520526
+          }
+        ]
+      },
+      {
+        "round": 3,
+        "mode": "bare",
+        "target": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:29101",
+        "bytes_each_direction": 4194304,
+        "upload_mbps": 5.804772148413419,
+        "download_mbps": 13.783765920046722,
+        "upload_seconds": 5.7804908,
+        "download_seconds": 2.4343443000000002,
+        "sha256": "b9474b200e75eeade43d407169f578de80b338e230f36cfd47b7de192e0d5192",
+        "finished_utc": "2026-11-30T16:54:27Z",
+        "vpn_cpu_seconds": 0.390625,
+        "counter_deltas": {
+          "direct_tx_ip_bytes": 0,
+          "direct_rx_ip_bytes": 0,
+          "tx_ip_bytes": 0,
+          "rx_ip_bytes": 0,
+          "dropped_packets": 0,
+          "connections_total": 0
+        },
+        "paths_before": [
+          {
+            "ip": "10.89.16.1",
+            "state": "relay",
+            "endpoint": "[240e:305:1bb9:7500:2c14:610c:b56a:46e3]:45956",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 55.219372,
+            "relay_rtt_ms": 64.326962,
+            "probe_loss": 0.20484502060520526
+          }
+        ],
+        "paths_after": [
+          {
+            "ip": "10.89.16.1",
+            "state": "relay",
+            "endpoint": "[240e:305:1bb9:7500:2c14:610c:b56a:46e3]:45956",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 58.44079,
+            "relay_rtt_ms": 66.571681,
+            "probe_loss": 0.33641899306782097
+          }
+        ]
+      },
+      {
+        "round": 3,
+        "mode": "vpn",
+        "target": "10.89.16.1:29101",
+        "bytes_each_direction": 4194304,
+        "upload_mbps": 2.7702462900032234,
+        "download_mbps": 2.4493662961302665,
+        "upload_seconds": 12.1124364,
+        "download_seconds": 13.6992299,
+        "sha256": "b9474b200e75eeade43d407169f578de80b338e230f36cfd47b7de192e0d5192",
+        "finished_utc": "2026-11-30T16:54:53Z",
+        "vpn_cpu_seconds": 3.515625,
+        "counter_deltas": {
+          "direct_tx_ip_bytes": 0,
+          "direct_rx_ip_bytes": 0,
+          "tx_ip_bytes": 5050091,
+          "rx_ip_bytes": 4099420,
+          "dropped_packets": 207,
+          "connections_total": 0
+        },
+        "paths_before": [
+          {
+            "ip": "10.89.16.1",
+            "state": "relay",
+            "endpoint": "[240e:305:1bb9:7500:2c14:610c:b56a:46e3]:45956",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 58.44079,
+            "relay_rtt_ms": 66.571681,
+            "probe_loss": 0.33641899306782097
+          }
+        ],
+        "paths_after": [
+          {
+            "ip": "10.89.16.1",
+            "state": "relay",
+            "endpoint": "[240e:305:1bb9:7500:2c14:610c:b56a:46e3]:45956",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 23.48401,
+            "relay_rtt_ms": 40.735057,
+            "probe_loss": 0.0212153104600284
+          }
+        ]
+      },
+      {
+        "round": 4,
+        "mode": "vpn",
+        "target": "10.89.16.1:29101",
+        "bytes_each_direction": 4194304,
+        "upload_mbps": 2.0887063290130503,
+        "download_mbps": 2.548371828652127,
+        "upload_seconds": 16.0646959,
+        "download_seconds": 13.1670079,
+        "sha256": "b9474b200e75eeade43d407169f578de80b338e230f36cfd47b7de192e0d5192",
+        "finished_utc": "2026-11-30T16:55:22Z",
+        "vpn_cpu_seconds": 3.4375,
+        "counter_deltas": {
+          "direct_tx_ip_bytes": 0,
+          "direct_rx_ip_bytes": 0,
+          "tx_ip_bytes": 4847432,
+          "rx_ip_bytes": 4670680,
+          "dropped_packets": 0,
+          "connections_total": 0
+        },
+        "paths_before": [
+          {
+            "ip": "10.89.16.1",
+            "state": "relay",
+            "endpoint": "[240e:305:1bb9:7500:2c14:610c:b56a:46e3]:45956",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 23.48401,
+            "relay_rtt_ms": 40.735057,
+            "probe_loss": 0.0212153104600284
+          }
+        ],
+        "paths_after": [
+          {
+            "ip": "10.89.16.1",
+            "state": "relay",
+            "endpoint": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:46888",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 39.12381,
+            "relay_rtt_ms": 54.268572,
+            "probe_loss": 0.05970418517386799
+          }
+        ]
+      },
+      {
+        "round": 4,
+        "mode": "bare",
+        "target": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:29101",
+        "bytes_each_direction": 4194304,
+        "upload_mbps": 4.548141260244521,
+        "download_mbps": 11.177911287223148,
+        "upload_seconds": 7.3776143,
+        "download_seconds": 3.0018517,
+        "sha256": "b9474b200e75eeade43d407169f578de80b338e230f36cfd47b7de192e0d5192",
+        "finished_utc": "2026-11-30T16:55:33Z",
+        "vpn_cpu_seconds": 0.359375,
+        "counter_deltas": {
+          "direct_tx_ip_bytes": 0,
+          "direct_rx_ip_bytes": 0,
+          "tx_ip_bytes": 1996,
+          "rx_ip_bytes": 74144,
+          "dropped_packets": 0,
+          "connections_total": 0
+        },
+        "paths_before": [
+          {
+            "ip": "10.89.16.1",
+            "state": "relay",
+            "endpoint": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:46888",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 39.12381,
+            "relay_rtt_ms": 54.268572,
+            "probe_loss": 0.05970418517386799
+          }
+        ],
+        "paths_after": [
+          {
+            "ip": "10.89.16.1",
+            "state": "relay",
+            "endpoint": "[240e:305:1bb9:7500:2c14:610c:b56a:46e3]:45956",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 41.759719,
+            "relay_rtt_ms": 58.325862,
+            "probe_loss": 0.014168083005126876
+          }
+        ]
+      },
+      {
+        "round": 5,
+        "mode": "bare",
+        "target": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:29101",
+        "bytes_each_direction": 4194304,
+        "upload_mbps": 4.8874573079458585,
+        "download_mbps": 19.1727559981944,
+        "upload_seconds": 6.8654169,
+        "download_seconds": 1.75011,
+        "sha256": "b9474b200e75eeade43d407169f578de80b338e230f36cfd47b7de192e0d5192",
+        "finished_utc": "2026-11-30T16:55:41Z",
+        "vpn_cpu_seconds": 0.265625,
+        "counter_deltas": {
+          "direct_tx_ip_bytes": 0,
+          "direct_rx_ip_bytes": 0,
+          "tx_ip_bytes": 0,
+          "rx_ip_bytes": 0,
+          "dropped_packets": 0,
+          "connections_total": 0
+        },
+        "paths_before": [
+          {
+            "ip": "10.89.16.1",
+            "state": "relay",
+            "endpoint": "[240e:305:1bb9:7500:2c14:610c:b56a:46e3]:45956",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 41.759719,
+            "relay_rtt_ms": 58.325862,
+            "probe_loss": 0.014168083005126876
+          }
+        ],
+        "paths_after": [
+          {
+            "ip": "10.89.16.1",
+            "state": "relay",
+            "endpoint": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:46888",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 45.539044,
+            "relay_rtt_ms": 55.327607,
+            "probe_loss": 0.0044828700133409255
+          }
+        ]
+      },
+      {
+        "round": 5,
+        "mode": "vpn",
+        "target": "10.89.16.1:29101",
+        "bytes_each_direction": 4194304,
+        "upload_mbps": 2.617344183520813,
+        "download_mbps": 2.8741702839596397,
+        "upload_seconds": 12.8200304,
+        "download_seconds": 11.674476,
+        "sha256": "b9474b200e75eeade43d407169f578de80b338e230f36cfd47b7de192e0d5192",
+        "finished_utc": "2026-11-30T16:56:06Z",
+        "vpn_cpu_seconds": 2.703125,
+        "counter_deltas": {
+          "direct_tx_ip_bytes": 1406030,
+          "direct_rx_ip_bytes": 0,
+          "tx_ip_bytes": 3560738,
+          "rx_ip_bytes": 3735572,
+          "dropped_packets": 0,
+          "connections_total": 0
+        },
+        "paths_before": [
+          {
+            "ip": "10.89.16.1",
+            "state": "relay",
+            "endpoint": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:46888",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 45.539044,
+            "relay_rtt_ms": 55.327607,
+            "probe_loss": 0.0044828700133409255
+          }
+        ],
+        "paths_after": [
+          {
+            "ip": "10.89.16.1",
+            "state": "direct",
+            "endpoint": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:46888",
+            "local_candidate": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "direct_rtt_ms": 20.925464,
+            "relay_rtt_ms": 47.370161,
+            "probe_loss": 0.00014200096862077203
+          }
+        ]
+      }
+    ],
+    "observed_address_families_match": true,
+    "observed_physical_destinations_match": false,
+    "median_throughput_threshold_met": false,
+    "limitations": [
+      "Counter boundaries follow the log sampling interval and are approximate.",
+      "Mixed direct/relay traffic measures routing policy, not a pure P2P path.",
+      "Five short Wi-Fi rounds cannot guarantee throughput on other LANs."
+    ],
+    "status": "COMPLETE; 90% target NOT MET",
+    "target_ratio": 0.9,
+    "build": "sgate-lab-final.exe / sgate-lab-linux-final",
+    "bytes_each_direction": 4194304,
+    "order": "bare/vpn on odd rounds; vpn/bare on even rounds",
+    "task_build_distribution_during_measurement": false,
+    "pure_p2p_overhead_conclusion_valid": false,
+    "interpretation": "Measured automatic-routing behavior. Several rounds used cloud relay. IPv6 families matched, but ICE switched between two IPv6 addresses on the same Ubuntu Wi-Fi interface. This is not a fixed-candidate pure-P2P overhead measurement.",
+    "startup": "First warmup TCP dial timed out before a direct endpoint was available. Retrying the benchmark succeeded without restarting either VPN process.",
+    "primary_sessions_rebuilt_during_final_measurement": false
+  },
+  "limits": [
+    "No second physical network: Wi-Fi/Ethernet failover is not physically tested.",
+    "Clients share a LAN: independent NAT combinations are not physically covered.",
+    "Static mesh endpoint fallback does not proactively switch server transport based on throughput.",
+    "Layer 3 IPv4 overlay, without Ethernet broadcast/ARP/VLAN tagging.",
+    "90% bare-LAN throughput is not established by microbenchmarks or WAN results."
+  ],
+  "verification": {
+    "vpn_race": "PASS (133.563s), final code including mesh heartbeat and shutdown regression",
+    "targeted_mesh_race": "PASS, 3 repetitions including fallback, mixed transports, burst and certificate identity rejection",
+    "shutdown_liveness_race": "PASS, 3 repetitions",
+    "udp_burst_race": "PASS, 10 repetitions",
+    "app_admin_cli": "PASS",
+    "admin_form": "118 passed, 1 skipped",
+    "go_vet": "PASS",
+    "cross_compile": "Linux amd64 and Windows amd64",
+    "hot_path_microbenchmark": {
+      "platform": "darwin/arm64 Apple M4",
+      "overlay_queue_ns_per_op": 39.24,
+      "cached_peer_dispatch_ns_per_op": 101.2,
+      "allocations_per_op": 0,
+      "note": "In-process hot-path test; not physical throughput."
+    }
+  },
+  "exploratory_lan_run": {
+    "rounds": 5,
+    "bytes_each_direction": 16777216,
+    "integrity": "PASS for all 10 samples",
+    "directions": {
+      "upload_mbps": {
+        "bare_median": 3.4603743191668537,
+        "vpn_median": 2.335537381063417,
+        "bare_min": 2.2461492694342775,
+        "bare_max": 3.5907947212540625,
+        "vpn_min": 2.2413579330744344,
+        "vpn_max": 2.694359422457754,
+        "ratio_of_medians": 0.6749377858132235,
+        "paired_ratios": [
+          0.6291869091863048,
+          0.6322535860985509,
+          0.7786323599541881,
+          0.9509398438974106,
+          1.0397961581830457
+        ],
+        "median_paired_ratio": 0.7786323599541881
+      },
+      "download_mbps": {
+        "bare_median": 8.839607655453738,
+        "vpn_median": 3.653900338390874,
+        "bare_min": 3.0516407447390876,
+        "bare_max": 10.927246986576641,
+        "vpn_min": 2.792537577451993,
+        "vpn_max": 4.749341055812877,
+        "ratio_of_medians": 0.41335548825366036,
+        "paired_ratios": [
+          0.4160602986791365,
+          0.3159119370789146,
+          0.5109290196027115,
+          1.1973559943745211,
+          0.4608244664525272
+        ],
+        "median_paired_ratio": 0.4608244664525272
+      }
+    },
+    "acceptance_eligible": false,
+    "reason": "Version distribution overlapped part of this run; not used for acceptance or optimization-gain claims."
+  },
+  "post_test": {
+    "states": {
+      "server_a": {
+        "sha256": "0de04350d6aed0e9074ccd460cea136008d0d7013797f586da2d788993319227",
+        "default_route": "default via 172.25.255.253 dev eth0 proto dhcp src 172.25.243.65 metric 100 ",
+        "stats": {
+          "network_changes": 0,
+          "overlay_tx_ip_bytes": 19300416,
+          "overlay_rx_ip_bytes": 17598097,
+          "direct_tx_ip_bytes": 0,
+          "direct_rx_ip_bytes": 0,
+          "direct_active_peers": 0,
+          "udp_tx_datagrams": 24942,
+          "udp_rx_datagrams": 23081,
+          "udp_receive_queue_drops": 0,
+          "tcp_mss_clamped_packets": 0,
+          "fragment_reassembly_expired_packets": 0,
+          "fragment_reassembly_evicted_packets": 0,
+          "last_congestion_window_bytes": 0,
+          "last_bytes_in_flight": 0,
+          "tun_delivery_max_wait_ms": 0.346888,
+          "send_admission_blocked_events": 0,
+          "send_queue_peak_packets": 21,
+          "send_queue_max_wait_ms": 0.922899,
+          "send_queue_expired_packets": 0,
+          "send_queue_overflow_packets": 0,
+          "send_datagram_max_wait_ms": 0.761971,
+          "send_admission_wait_ms": 0,
+          "noise_tx_bytes": 0,
+          "noise_rx_bytes": 0,
+          "noise_skipped_ticks": 0,
+          "noise_unsupported_connections": 0,
+          "last_smoothed_rtt_ms": 0,
+          "quic_lost_packets": 0,
+          "quic_pto_events": 0,
+          "tx_ip_bytes": 17598097,
+          "rx_ip_bytes": 19300416,
+          "dropped_packets": 7,
+          "auth_rejected": 0,
+          "connections_total": 1,
+          "active_connections": 1
+        },
+        "peer_paths": null
+      },
+      "server_b": {
+        "sha256": "0de04350d6aed0e9074ccd460cea136008d0d7013797f586da2d788993319227",
+        "default_route": "default via 192.168.16.1 dev eth0 proto dhcp src 192.168.16.2 metric 100 ",
+        "stats": {
+          "network_changes": 0,
+          "overlay_tx_ip_bytes": 18828691,
+          "overlay_rx_ip_bytes": 18866024,
+          "direct_tx_ip_bytes": 0,
+          "direct_rx_ip_bytes": 0,
+          "direct_active_peers": 0,
+          "udp_tx_datagrams": 22641,
+          "udp_rx_datagrams": 26424,
+          "udp_receive_queue_drops": 0,
+          "tcp_mss_clamped_packets": 0,
+          "fragment_reassembly_expired_packets": 0,
+          "fragment_reassembly_evicted_packets": 0,
+          "last_congestion_window_bytes": 0,
+          "last_bytes_in_flight": 0,
+          "tun_delivery_max_wait_ms": 7.719281,
+          "send_admission_blocked_events": 0,
+          "send_queue_peak_packets": 13,
+          "send_queue_max_wait_ms": 2.322022,
+          "send_queue_expired_packets": 0,
+          "send_queue_overflow_packets": 0,
+          "send_datagram_max_wait_ms": 2.468738,
+          "send_admission_wait_ms": 0,
+          "noise_tx_bytes": 0,
+          "noise_rx_bytes": 0,
+          "noise_skipped_ticks": 0,
+          "noise_unsupported_connections": 0,
+          "last_smoothed_rtt_ms": 0,
+          "quic_lost_packets": 0,
+          "quic_pto_events": 0,
+          "tx_ip_bytes": 18866024,
+          "rx_ip_bytes": 18895601,
+          "dropped_packets": 96,
+          "auth_rejected": 0,
+          "connections_total": 1,
+          "active_connections": 1
+        },
+        "peer_paths": null
+      },
+      "ubuntu": {
+        "sha256": "0de04350d6aed0e9074ccd460cea136008d0d7013797f586da2d788993319227",
+        "default_route": "default via 192.168.1.1 dev wlp1s0 proto dhcp metric 600 ",
+        "stats": {
+          "network_changes": 0,
+          "overlay_tx_ip_bytes": 0,
+          "overlay_rx_ip_bytes": 0,
+          "direct_tx_ip_bytes": 5643728,
+          "direct_rx_ip_bytes": 6580582,
+          "direct_active_peers": 1,
+          "udp_tx_datagrams": 23080,
+          "udp_rx_datagrams": 24179,
+          "udp_receive_queue_drops": 0,
+          "tcp_mss_clamped_packets": 4,
+          "fragment_reassembly_expired_packets": 0,
+          "fragment_reassembly_evicted_packets": 0,
+          "last_congestion_window_bytes": 0,
+          "last_bytes_in_flight": 0,
+          "tun_delivery_max_wait_ms": 2.146859,
+          "send_admission_blocked_events": 0,
+          "send_queue_peak_packets": 64,
+          "send_queue_max_wait_ms": 2.749076,
+          "send_queue_expired_packets": 0,
+          "send_queue_overflow_packets": 27,
+          "send_datagram_max_wait_ms": 1.589986,
+          "send_admission_wait_ms": 0,
+          "noise_tx_bytes": 0,
+          "noise_rx_bytes": 0,
+          "noise_skipped_ticks": 0,
+          "noise_unsupported_connections": 0,
+          "last_smoothed_rtt_ms": 0,
+          "quic_lost_packets": 0,
+          "quic_pto_events": 0,
+          "tx_ip_bytes": 19300416,
+          "rx_ip_bytes": 16974821,
+          "dropped_packets": 34,
+          "auth_rejected": 0,
+          "connections_total": 1,
+          "active_connections": 1
+        },
+        "peer_paths": [
+          {
+            "ip": "10.89.17.1",
+            "state": "direct",
+            "endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:64732",
+            "local_candidate": "[240e:305:1bb9:7500:50af:b0a6:1597:98e9]:46888",
+            "direct_rtt_ms": 52.103459,
+            "relay_rtt_ms": 61.702757,
+            "probe_loss": 0.309326426271984
+          }
+        ]
+      }
+    },
+    "windows_binary_sha256": "7633c6a40af6fc2da3ed1e64d3200fc05a90b03de4e875bdc12d3599c1ee1d01",
+    "windows_binary_hash_visually_verified": true,
+    "windows_benchmark_pass_visually_verified": true,
+    "temporary_helpers_stopped": true,
+    "temporary_public_download_directory_removed": true,
+    "original_cloud_listeners_restored": true,
+    "four_vpn_nodes_left_running": true
+  },
+  "remaining_performance_work": [
+    "Improve quality selection using capacity / traffic evidence; RTT and small-probe loss alone selected slower relay in this Wi-Fi environment.",
+    "Evaluate negotiated datagram/MTU improvements: legacy fragment payload 1000 and TCP MSS 960 remain for wire compatibility.",
+    "Repeat pure-P2P and automatic-routing benchmarks with fixed candidates, longer samples and a stable LAN before accepting the 90% goal."
+  ]
+}

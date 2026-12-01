@@ -25,6 +25,7 @@ type controlChannel interface {
 	io.ReadWriteCloser
 	SetDeadline(time.Time) error
 	SetReadDeadline(time.Time) error
+	SetWriteDeadline(time.Time) error
 	CancelRead(quic.StreamErrorCode)
 }
 type connection interface {
@@ -59,6 +60,10 @@ func dialConnection(ctx context.Context, c Config, direct ...bool) (connection, 
 		}
 		return quicConnection{q}, nil
 	}
+	return dialReliable(ctx, c, len(direct) > 0 && direct[0], Protocol, "/vpn")
+}
+
+func dialReliable(ctx context.Context, c Config, direct bool, protocol, path string) (connection, error) {
 	tlsConfig := c.TLS.Clone()
 	tlsConfig.NextProtos = []string{"http/1.1"}
 	if c.Transport == "wss" {
@@ -72,7 +77,7 @@ func dialConnection(ctx context.Context, c Config, direct ...bool) (connection, 
 			tlsConfig.ServerName = (&url.URL{Host: host}).Hostname()
 		}
 		var batch *tlsWriteBatchConn
-		d := websocket.Dialer{ReadBufferSize: reliableTLSBatchBytes + 14, WriteBufferSize: reliableBatchBytes, Subprotocols: []string{Protocol}, HandshakeTimeout: 10 * time.Second, Proxy: nil, NetDialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		d := websocket.Dialer{ReadBufferSize: reliableTLSBatchBytes + 14, WriteBufferSize: reliableBatchBytes, Subprotocols: []string{protocol}, HandshakeTimeout: 10 * time.Second, Proxy: nil, NetDialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			raw, err := (&tls.Dialer{Config: tlsConfig}).DialContext(ctx, "tcp", c.Address)
 			if err != nil {
 				return nil, err
@@ -80,19 +85,19 @@ func dialConnection(ctx context.Context, c Config, direct ...bool) (connection, 
 			batch = &tlsWriteBatchConn{Conn: raw}
 			return batch, nil
 		}}
-		ws, response, err := d.DialContext(ctx, "wss://"+host+"/vpn", nil)
+		ws, response, err := d.DialContext(ctx, "wss://"+host+path, nil)
 		if response != nil && response.Body != nil {
 			response.Body.Close()
 		}
 		if err != nil {
 			return nil, err
 		}
-		if ws.Subprotocol() != Protocol {
+		if ws.Subprotocol() != protocol {
 			ws.Close()
 			return nil, errors.New("VPN WSS subprotocol was not negotiated")
 		}
 		ws.SetReadLimit(8192)
-		records := newRecordConnectionMode(&websocketConn{Conn: ws, batch: batch}, len(direct) > 0 && direct[0])
+		records := newRecordConnectionMode(&websocketConn{Conn: ws, batch: batch}, direct)
 		records.writeBatchBytes = reliableTLSBatchBytes
 		return records, nil
 	}
@@ -117,12 +122,12 @@ func dialConnection(ctx context.Context, c Config, direct ...bool) (connection, 
 	if host == "" {
 		host = c.Address
 	}
-	request, err := http.NewRequest("GET", "https://"+host+"/vpn", nil)
+	request, err := http.NewRequest("GET", "https://"+host+path, nil)
 	if err != nil {
 		return nil, err
 	}
 	request.Header.Set("Connection", "Upgrade")
-	request.Header.Set("Upgrade", Protocol)
+	request.Header.Set("Upgrade", protocol)
 	if err = request.Write(raw); err != nil {
 		return nil, err
 	}
@@ -131,13 +136,13 @@ func dialConnection(ctx context.Context, c Config, direct ...bool) (connection, 
 	if err != nil {
 		return nil, err
 	}
-	if response.StatusCode != http.StatusSwitchingProtocols || response.Header.Get("Upgrade") != Protocol {
+	if response.StatusCode != http.StatusSwitchingProtocols || response.Header.Get("Upgrade") != protocol {
 		response.Body.Close()
 		return nil, fmt.Errorf("VPN TCP upgrade rejected: HTTP %d", response.StatusCode)
 	}
 	raw.SetDeadline(time.Time{})
 	ok = true
-	records := newRecordConnectionMode(&bufferedConnection{Conn: raw, reader: reader}, len(direct) > 0 && direct[0])
+	records := newRecordConnectionMode(&bufferedConnection{Conn: raw, reader: reader}, direct)
 	records.writeBatchBytes = reliableTLSBatchBytes
 	return records, nil
 }
@@ -649,6 +654,10 @@ func (c *recordConnection) readRecords() {
 }
 
 type recordControlChannel struct{ c *recordConnection }
+
+func (s *recordControlChannel) SetWriteDeadline(t time.Time) error {
+	return s.c.raw.SetWriteDeadline(t)
+}
 
 func (s *recordControlChannel) Read(p []byte) (int, error) {
 	n, err := s.c.reader.Read(p)

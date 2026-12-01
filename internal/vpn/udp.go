@@ -108,14 +108,17 @@ type udpConnection struct {
 }
 
 func newUDPConnection(raw *dtls.Conn, stats *Stats, direct ...bool) *udpConnection {
+	return newUDPConnectionMode(raw, stats, len(direct) > 0 && direct[0], false)
+}
+func newUDPConnectionMode(raw *dtls.Conn, stats *Stats, direct, forceReliable bool) *udpConnection {
 	ctx, cancel := context.WithCancel(context.Background())
 	r, w := net.Pipe()
 	c := &udpConnection{raw: raw, ctx: ctx, cancel: cancel, reader: r, writer: w, packets: make(chan []byte, queueSize), stats: stats}
-	if len(direct) > 0 && direct[0] {
+	if direct {
 		c.packetHandler = make(chan func([][]byte) error, 1)
 	}
 	c.control = &udpControlChannel{c: c}
-	if state, ok := raw.ConnectionState(); ok && state.NegotiatedProtocol == udpReliableControlProtocol {
+	if state, ok := raw.ConnectionState(); (ok && state.NegotiatedProtocol == udpReliableControlProtocol) || forceReliable {
 		c.reliable = &udpReliableControl{incoming: make(chan []byte, 2), acks: make(chan uint32, 4)}
 		go c.deliverUDPControl()
 	}
@@ -417,6 +420,13 @@ func (c *udpConnection) keepAlive() {
 }
 
 type udpControlChannel struct{ c *udpConnection }
+
+func (c *udpControlChannel) SetWriteDeadline(t time.Time) error {
+	c.c.writeMu.Lock()
+	c.c.writeDeadline = t
+	c.c.writeMu.Unlock()
+	return nil
+}
 
 func (c *udpControlChannel) Read(p []byte) (int, error) { return c.c.reader.Read(p) }
 func (c *udpControlChannel) Write(p []byte) (int, error) {

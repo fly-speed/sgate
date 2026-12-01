@@ -16,12 +16,16 @@ import (
 )
 
 type windowsTUN struct {
-	adapter *wintun.Adapter
-	session wintun.Session
-	event   windows.Handle
-	mu      sync.RWMutex
-	closed  atomic.Bool
-	once    sync.Once
+	adapter       *wintun.Adapter
+	session       wintun.Session
+	event         windows.Handle
+	mu            sync.RWMutex
+	writeMu       sync.Mutex
+	closed        atomic.Bool
+	once          sync.Once
+	writeBatches  atomic.Uint64
+	writePackets  atomic.Uint64
+	maxWriteBatch atomic.Uint64
 }
 
 func OpenTUN(name string) (*TUN, error) {
@@ -78,19 +82,30 @@ func (d *windowsTUN) Read(p []byte) (int, error) {
 	return 0, os.ErrClosed
 }
 func (d *windowsTUN) Write(p []byte) (int, error) {
+	n, err := d.WritePackets([][]byte{p})
+	if n == 1 {
+		return len(p), err
+	}
+	return 0, err
+}
+
+func (d *windowsTUN) WritePackets(packets [][]byte) (int, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
 	if d.closed.Load() {
 		return 0, os.ErrClosed
 	}
-	if len(p) == 0 || len(p) > wintun.PacketSizeMax {
-		return 0, io.ErrShortWrite
+	n, err := writeSendRingPackets(d.session, packets)
+	if n > 0 {
+		d.writeBatches.Add(uint64((n + reliableBatchPackets - 1) / reliableBatchPackets))
+		d.writePackets.Add(uint64(n))
+		storeMax(&d.maxWriteBatch, uint64(min(n, reliableBatchPackets)))
 	}
-	packet, err := d.session.AllocateSendPacket(len(p))
-	if err != nil {
-		return 0, err
-	}
-	copy(packet, p)
-	d.session.SendPacket(packet)
-	return len(p), nil
+	return n, err
+}
+
+func (d *windowsTUN) BatchSnapshot() TUNBatchSnapshot {
+	return TUNBatchSnapshot{WriteBatches: d.writeBatches.Load(), WritePackets: d.writePackets.Load(), MaxWriteBatch: d.maxWriteBatch.Load()}
 }

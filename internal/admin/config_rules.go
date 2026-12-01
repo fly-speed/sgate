@@ -53,7 +53,7 @@ func configurationRules() map[string]configRule {
 	add("app_cpu_affinity", configRule{Type: "integer", Min: "-1", Max: "1023", Hint: "Linux 进程固定到指定逻辑 CPU；-1 不固定。需重启整个进程；与 app_threads 独立，按实测选择。"})
 	add("app_threads", configRule{Type: "integer", Min: "-1", Max: "2147483647", Hint: "单位为线程数；-1 或 0 保持当前运行设置。"})
 	add("app_idle_limit app_wait_limit", configRule{Type: "integer", Min: "0", Max: "2147483647", Hint: "单位为秒，只填非负整数，不带 s 后缀。"})
-	add("vpn-require-account vpn-noise-traffic vpn-noise-idle vpn-manage-network vpn-tls-skip-verify vpn-block-ipv6 vpn-allow-private vpn-allow-client-to-client admin_enabled admin-enabled send-addr allow-reverse noise-traffic noise-idle noise-empty", configRule{Type: "boolean", Choices: []string{"true", "false", "1", "0", "t", "f", "T", "F", "TRUE", "FALSE", "True", "False"}, Hint: "布尔值：true 开启，false 关闭。"})
+	add("vpn-internet-egress vpn-require-account vpn-noise-traffic vpn-noise-idle vpn-manage-network vpn-tls-skip-verify vpn-block-ipv6 vpn-allow-private vpn-allow-client-to-client admin_enabled admin-enabled send-addr allow-reverse noise-traffic noise-idle noise-empty", configRule{Type: "boolean", Choices: []string{"true", "false", "1", "0", "t", "f", "T", "F", "TRUE", "FALSE", "True", "False"}, Hint: "布尔值：true 开启，false 关闭。"})
 	add("master_disable master_reuseport master_status_notify master_unpriv master_chroot master_stop_kill master_stop_wait master_private master_check_fds master_check_mem master_check_cpu master_check_io master_check_limit app_quick_abort app_reuseport", configRule{Type: "boolean", Choices: []string{"yes", "no", "true", "false", "y", "n", "1", "0"}, Hint: "布尔值：yes/true/y/1 开启，no/false/n/0 关闭。"})
 	for _, key := range strings.Fields("master_reuseport master_status_notify master_unpriv master_chroot") {
 		rules[key] = configRule{Type: "boolean", Choices: []string{"no", "false", "n", "0"}, Hint: "sgate 托管模式要求关闭：no/false/n/0。"}
@@ -61,6 +61,17 @@ func configurationRules() map[string]configRule {
 	add("quic-initial-packet-bytes", configRule{Type: "integer", Min: "1200", Max: "1452", Hint: "QUIC 初始 UDP 负载，1200～1452 字节；后续仍自动探测路径 MTU。"})
 	add("vpn-noise-rate", configRule{Type: "bytes", Min: "0", Max: "10485760", Hint: "本端每条 VPN 连接每秒噪音负载字节，支持 K/M；0 关闭，上限 10M。拥塞或业务排队时让出，不补发暂停额度。"})
 	add("vpn-noise-idle-after", configRule{Type: "duration", Min: "0", Max: "9223372036854775807", Hint: "连续无双向业务 IP 数据的空闲阈值，支持 ms/s/m/h；0 使用 1s。"})
+	add("vpn-ice-policy", configRule{Type: "enum", Choices: []string{"all", "relay", "legacy"}, Hint: "标准 ICE、仅 TURN 或旧版打洞。"})
+	add("vpn-ice-servers-file vpn-turn-accounts-file", configRule{Type: "file", Hint: "独立 ICE/TURN 配置文件，相对本配置目录解析。"})
+	add("vpn-turn-listen vpn-turn-tcp-listen vpn-turn-tls-listen", configRule{Type: "listen", Hint: "TURN 监听；TLS 复用 VPN 证书。"})
+	add("vpn-turn-public-ip vpn-turn-realm", configRule{Type: "text", Hint: "TURN 可达中继 IP 或认证域。"})
+	add("vpn-turn-min-port vpn-turn-max-port", configRule{Type: "integer", Min: "1", Max: "65535", Hint: "TURN 中继 UDP 端口范围。"})
+	add("vpn-peer-mode", configRule{Type: "enum", Choices: []string{"relay", "auto"}, Hint: "relay 中转；auto 尝试客户端直连，需要服务端证书校验。"})
+	add("vpn-mesh-listen vpn-peer-listen", configRule{Type: "listen", Hint: "独立 QUIC UDP 监听，不得与其他 UDP 监听共用端口。"})
+	add("vpn-mesh-udp-listen", configRule{Type: "listen", Hint: "组网 UDP/DTLS 独立监听，使用节点双向证书认证。"})
+	add("vpn-mesh-tcp-listen", configRule{Type: "listen", Hint: "组网 TCP/WSS 共用 TLS 监听，不得与其他 TCP 监听占用同一地址。"})
+	add("vpn-mesh-node-id vpn-peer-interface", configRule{Type: "text", Hint: "组网节点证书身份或 P2P 物理网卡。"})
+	add("vpn-mesh-members-file vpn-mesh-ca vpn-mesh-cert vpn-mesh-key", configRule{Type: "file", Hint: "集群成员配置或专用双向认证文件，相对本配置目录解析。"})
 	add("vpn-mode", configRule{Type: "enum", Choices: []string{"disabled", "both", "only"}, Hint: "关闭 / 代理与 VPN 共存 / 仅 VPN；客户端应用配置后需手动启动 VPN，服务端自动监听。"})
 	add("vpn-queue-max-age", configRule{Type: "duration", Min: "0", Max: "60000000000", Hint: "发送队列过期时间，0 关闭过期丢弃（默认），最多 1m；弱网 TCP 建议保持 0，队列容量仍有限制。"})
 	add("vpn-udp-send-interval", configRule{Type: "duration", Min: "0", Max: "10000000", Hint: "纯 UDP VPN 每条连接发送大包的最小间隔，0 关闭，最多 10ms。"})
@@ -250,8 +261,8 @@ func validateFormAddress(value string, listen bool) error {
 // 只发布参数类型，不包含命令行的真实取值或密码。
 func argumentOptions(role string) map[string]configRule {
 	options := map[string]configRule{}
-	clientOnly := " vpn-credentials-file vpn-server vpn-client-ip vpn-tls-ca vpn-tls-skip-verify vpn-routes vpn-ip-whitelist vpn-dns vpn-dns-service vpn-block-ipv6 quic-mode username proxies proxies-file addr send-addr allow-reverse tls-ca reconnect-min reconnect-max offline-timeout "
-	serverOnly := " vpn-accounts-file vpn-quic-listen vpn-udp-listen vpn-tcp-listen vpn-tls-cert vpn-tls-key vpn-max-clients vpn-egress-interface vpn-allow-private vpn-allow-client-to-client quic-listen accounts-file target allowed-targets path tls-cert tls-key session-ttl max-sessions "
+	clientOnly := " vpn-ice-policy vpn-ice-servers-file vpn-peer-mode vpn-peer-interface vpn-credentials-file vpn-server vpn-client-ip vpn-tls-ca vpn-tls-skip-verify vpn-routes vpn-ip-whitelist vpn-dns vpn-dns-service vpn-block-ipv6 quic-mode username proxies proxies-file addr send-addr allow-reverse tls-ca reconnect-min reconnect-max offline-timeout "
+	serverOnly := " vpn-turn-listen vpn-turn-tcp-listen vpn-turn-tls-listen vpn-turn-public-ip vpn-turn-realm vpn-turn-accounts-file vpn-turn-min-port vpn-turn-max-port vpn-mesh-node-id vpn-mesh-listen vpn-mesh-udp-listen vpn-mesh-tcp-listen vpn-mesh-members-file vpn-mesh-ca vpn-mesh-cert vpn-mesh-key vpn-internet-egress vpn-peer-listen vpn-accounts-file vpn-quic-listen vpn-udp-listen vpn-tcp-listen vpn-tls-cert vpn-tls-key vpn-max-clients vpn-egress-interface vpn-allow-private vpn-allow-client-to-client quic-listen accounts-file target allowed-targets path tls-cert tls-key session-ttl max-sessions "
 	for key, rule := range configRules {
 		if (strings.Contains(key, "_") && key != "master_service") || key == "master_args" || strings.HasPrefix(key, "app_") {
 			continue

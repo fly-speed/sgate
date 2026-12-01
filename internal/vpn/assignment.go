@@ -19,7 +19,11 @@ func (s *Server) allocateIPLocked(id string) netip.Addr {
 			return ip
 		}
 	}
-	for ip := s.cfg.Network.Addr().Next().Next(); validClientIP(s.cfg.Network, ip); ip = ip.Next() {
+	start := s.cfg.Network.Addr().Next().Next()
+	if s.cfg.Mesh != nil {
+		start = s.cfg.Mesh.local().Pool.Addr().Next()
+	}
+	for ip := start; s.cfg.clientIPValid(ip); ip = ip.Next() {
 		if s.peers[ip] == nil {
 			return ip
 		}

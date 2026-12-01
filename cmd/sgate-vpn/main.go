@@ -27,6 +27,11 @@ import (
 )
 
 type options struct {
+	meshUDPListen, meshTCPListen                                                                          string
+	icePolicy, iceFile, turnUDP, turnTCP, turnTLS, turnIP, turnRealm, turnAccounts                        string
+	turnMin, turnMax                                                                                      int
+	meshID, meshListen, meshMembers, meshCA, meshCert, meshKey, peerListen, peerMode, peerInterface       string
+	internetEgress                                                                                        bool
 	ipWhitelist                                                                                           string
 	accountsFile, credentialsFile                                                                         string
 	requireAccount                                                                                        bool
@@ -43,6 +48,29 @@ type options struct {
 func parse(args []string) (options, error) {
 	o := options{}
 	fs := flag.NewFlagSet("sgate-vpn", flag.ContinueOnError)
+	fs.StringVar(&o.icePolicy, "ice-policy", "all", "ICE: all, relay (TURN only), legacy")
+	fs.StringVar(&o.iceFile, "ice-servers-file", "", "STUN/TURN servers JSON array")
+	fs.StringVar(&o.turnUDP, "turn-listen", "", "built-in TURN UDP listener")
+	fs.StringVar(&o.turnTCP, "turn-tcp-listen", "", "built-in TURN TCP listener")
+	fs.StringVar(&o.turnTLS, "turn-tls-listen", "", "built-in TURN TLS listener")
+	fs.StringVar(&o.turnIP, "turn-public-ip", "", "reachable TURN relay IP")
+	fs.StringVar(&o.turnRealm, "turn-realm", "sgate", "TURN authentication realm")
+	fs.StringVar(&o.turnAccounts, "turn-accounts-file", "", "TURN accounts JSON file")
+	fs.IntVar(&o.turnMin, "turn-min-port", 49152, "minimum TURN relay port")
+	fs.IntVar(&o.turnMax, "turn-max-port", 65535, "maximum TURN relay port")
+
+	fs.StringVar(&o.meshID, "mesh-node-id", "", "mesh node certificate DNS identity; empty disables")
+	fs.StringVar(&o.meshListen, "mesh-listen", "0.0.0.0:8447", "separate mesh QUIC listener")
+	fs.StringVar(&o.meshUDPListen, "mesh-udp-listen", "", "certificate-authenticated DTLS mesh listener")
+	fs.StringVar(&o.meshTCPListen, "mesh-tcp-listen", "", "shared mutual TLS mesh TCP/WSS listener")
+	fs.StringVar(&o.meshMembers, "mesh-members-file", "", "static mesh members JSON")
+	fs.StringVar(&o.meshCA, "mesh-ca", "", "trusted mesh CA PEM")
+	fs.StringVar(&o.meshCert, "mesh-cert", "", "mesh node certificate PEM")
+	fs.StringVar(&o.meshKey, "mesh-key", "", "mesh node private key PEM")
+	fs.BoolVar(&o.internetEgress, "internet-egress", false, "enable client internet NAT in mesh mode")
+	fs.StringVar(&o.peerListen, "peer-listen", "", "server P2P QUIC rendezvous listener")
+	fs.StringVar(&o.peerMode, "peer-mode", "relay", "client peer mode: auto or relay")
+	fs.StringVar(&o.peerInterface, "peer-interface", "", "P2P physical interface; auto-select and reconnect after network changes")
 	fs.BoolVar(&o.requireAccount, "require-account", false, "require VPN account authentication")
 	fs.StringVar(&o.accountsFile, "accounts-file", "", "dedicated VPN server accounts JSON")
 	fs.StringVar(&o.credentialsFile, "credentials-file", "", "dedicated VPN client credentials JSON")
@@ -83,7 +111,7 @@ func parse(args []string) (options, error) {
 		return o, errors.New("role must be client or server")
 	}
 	if configPath := fs.Lookup("config").Value.String(); configPath != "" {
-		for _, path := range []*string{&o.accountsFile, &o.credentialsFile} {
+		for _, path := range []*string{&o.iceFile, &o.turnAccounts, &o.accountsFile, &o.credentialsFile, &o.meshMembers, &o.meshCA, &o.meshCert, &o.meshKey} {
 			if *path != "" && !filepath.IsAbs(*path) {
 				*path = filepath.Join(filepath.Dir(configPath), *path)
 			}
@@ -115,7 +143,30 @@ func run(args []string) error {
 		return err
 	}
 	stats := &vpn.Stats{}
-	config := vpn.Config{RequireAccount: o.requireAccount, QueueMaxAge: o.queueMaxAge, UDPSendInterval: o.udpSendInterval, Noise: o.noise, Key: key, Network: network, ClientIP: clientIP, MTU: o.mtu, MaxClients: o.maxClients, AllowPrivate: o.private, AllowClientToClient: o.clientToClient, Stats: stats, Logf: log.Printf}
+	config := vpn.Config{PeerListen: o.peerListen, PeerMode: o.peerMode, PeerInterface: o.peerInterface, RequireAccount: o.requireAccount, QueueMaxAge: o.queueMaxAge, UDPSendInterval: o.udpSendInterval, Noise: o.noise, Key: key, Network: network, ClientIP: clientIP, MTU: o.mtu, MaxClients: o.maxClients, AllowPrivate: o.private, AllowClientToClient: o.clientToClient, Stats: stats, Logf: log.Printf}
+	if o.role == "client" {
+		config.ICE.Policy = o.icePolicy
+		config.ICE.Servers, err = vpn.LoadICEServers(o.iceFile)
+		if err != nil {
+			return err
+		}
+	}
+	if o.turnUDP != "" || o.turnTCP != "" || o.turnTLS != "" {
+		if o.role != "server" {
+			return errors.New("TURN listeners require server role")
+		}
+		if o.turnMin < 1 || o.turnMax > 65535 || o.turnMax < o.turnMin {
+			return errors.New("invalid TURN relay port range")
+		}
+		ip, e := netip.ParseAddr(o.turnIP)
+		if e != nil {
+			return e
+		}
+		config.TURN = &vpn.TURNConfig{Listen: o.turnUDP, TCPListen: o.turnTCP, TLSListen: o.turnTLS, PublicIP: ip, Realm: o.turnRealm, MinPort: uint16(o.turnMin), MaxPort: uint16(o.turnMax)}
+		if err = vpn.LoadTURNAccounts(config.TURN, o.turnAccounts); err != nil {
+			return err
+		}
+	}
 	accountPath := o.credentialsFile
 	if o.role == "server" {
 		accountPath = o.accountsFile
@@ -136,7 +187,7 @@ func run(args []string) error {
 		config.TCPNotSentLowat = o.tcpNotSentLowat
 		config.UDPListen = o.udpListen
 		config.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
-		if o.listen != "" || o.tcpListen != "" {
+		if o.listen != "" || o.tcpListen != "" || o.peerListen != "" || o.turnTLS != "" {
 			cert, err := tls.LoadX509KeyPair(o.cert, o.key)
 			if err != nil {
 				return err
@@ -175,7 +226,7 @@ func run(args []string) error {
 		if err != nil {
 			roots = x509.NewCertPool()
 		}
-		if o.ca != "" && config.Transport != "udp" {
+		if o.ca != "" && (config.Transport != "udp" || config.PeerMode == "auto") {
 			data, err := os.ReadFile(o.ca)
 			if err != nil {
 				return err
@@ -217,6 +268,22 @@ func run(args []string) error {
 			return err
 		}
 		netOptions.IPWhitelist = config.IPWhitelist
+	}
+	if o.meshID != "" {
+		if o.role != "server" {
+			return errors.New("mesh-node-id requires server role")
+		}
+		config.Mesh, err = vpn.LoadMesh(o.meshID, o.meshListen, o.meshMembers, o.meshCA, o.meshCert, o.meshKey, o.internetEgress)
+		if err != nil {
+			return err
+		}
+		config.Mesh.UDPListen, config.Mesh.TCPListen = o.meshUDPListen, o.meshTCPListen
+		for _, n := range config.Mesh.Members {
+			if n.ID == o.meshID {
+				netOptions.NodeIP = n.IP
+			}
+		}
+		netOptions.MeshOnly = !o.internetEgress
 	}
 	// All flags, credentials and certificates are validated before opening a device.
 	if err := vpn.ValidateConfig(config, o.role == "server"); err != nil {

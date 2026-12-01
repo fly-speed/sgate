@@ -11,6 +11,8 @@ import (
 
 type NetworkOptions struct {
 	recovery    *clientRecovery
+	NodeIP      netip.Addr
+	MeshOnly    bool
 	Server      bool
 	Interface   string
 	Network     netip.Prefix

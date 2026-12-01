@@ -13,6 +13,9 @@ import (
 
 func ApplyNetwork(o NetworkOptions) (cleanup func(), err error) { return applyNetwork(o, runCommand) }
 func applyNetwork(o NetworkOptions, run commandRunner) (cleanup func(), err error) {
+	if o.MeshOnly {
+		return applyMeshNetwork(o, run)
+	}
 	o, err = o.withIPWhitelist()
 	if err != nil {
 		return nil, err
@@ -26,6 +29,9 @@ func applyNetwork(o NetworkOptions, run commandRunner) (cleanup func(), err erro
 	ip := o.ClientIP
 	if o.Server {
 		ip = o.Network.Addr().Next()
+		if o.NodeIP.IsValid() {
+			ip = o.NodeIP
+		}
 	}
 	if o.Server {
 		existing, e := run("ip", "-4", "route", "show", o.Network.String())

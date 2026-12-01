@@ -67,6 +67,49 @@ func TestIntegratedVPNQuotedEmptyKeyFileUsesSharedKey(t *testing.T) {
 	}
 }
 
+func TestIntegratedUDPP2PLoadsCAWithPrimarySkipVerify(t *testing.T) {
+	fs := integratedSettings(t)
+	fs.Set("vpn-mode", "only")
+	fs.Set("vpn-server", "udp://vpn.invalid:8445/vpn")
+	path := filepath.Join(t.TempDir(), "p2p-ca.pem")
+	fs.Set("vpn-tls-ca", path)
+	if _, err := Prepare("client", fs); err != nil {
+		t.Fatal("relay-only UDP must retain its CA-independent behavior:", err)
+	}
+	fs.Set("vpn-peer-mode", "auto")
+	if _, err := Prepare("client", fs); err == nil {
+		t.Fatal("UDP P2P ignored missing CA with default primary skip-verify")
+	}
+	if err := os.WriteFile(path, []byte("invalid PEM"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Prepare("client", fs); err == nil {
+		t.Fatal("UDP P2P accepted malformed CA")
+	}
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := &x509.Certificate{SerialNumber: big.NewInt(99), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, ca, ca, pub, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Prepare("client", fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Config.Transport != "udp" || p.Config.TLS.RootCAs == nil || !p.Config.skipCertificateVerification {
+		t.Fatal("UDP P2P trust not loaded independently of the primary skip flag")
+	}
+	if normalized, err := p.Config.normalized(false); err != nil || normalized.TLS.InsecureSkipVerify {
+		t.Fatal("UDP auxiliary control certificate verification disabled:", err)
+	}
+}
+
 func TestIntegratedVPNDefaultsSkipCertificatesAndAllowsExplicitVerification(t *testing.T) {
 	for _, transport := range []string{"quic", "tcp", "wss", "udp"} {
 		t.Run(transport, func(t *testing.T) {

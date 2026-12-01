@@ -217,7 +217,7 @@ function renderConfigFields(fields, runtime, role) {
               ? t("（是）")
               : t("（否）")
             : field.key === "vpn-mode"
-              ? " · " + t(({disabled: "关闭", both: "代理与 VPN 共存", only: "仅 VPN"})[value] || value)
+              ? " · " + t(({disabled: "关闭", both: "代理与 VPN 共存", only: "仅 VPN",auto:"优先直连",relay:"通过服务端中转"})[value] || value)
               : field.key === "quic-mode"
                 ? " · " + t(value === "native" ? "原生多流" : "旧版单流")
                 : "")));
@@ -1612,6 +1612,11 @@ const vpnWizardLabels = {
   "vpn-mode": "运行模式",
   "vpn-server": "VPN 服务端地址",
   "vpn-ip-whitelist": "IP 直连白名单",
+  "vpn-peer-mode": "客户端互访路径",
+  "vpn-peer-interface": "P2P 物理网卡",
+ "vpn-ice-policy":"ICE 策略","vpn-ice-servers-file":"STUN/TURN 配置文件",
+ "vpn-turn-listen":"TURN UDP 监听","vpn-turn-tcp-listen":"TURN TCP 监听","vpn-turn-tls-listen":"TURN TLS 监听",
+ "vpn-turn-public-ip":"TURN 中继 IP","vpn-turn-realm":"TURN 认证域","vpn-turn-accounts-file":"TURN 账号文件","vpn-turn-min-port":"TURN 最小中继端口","vpn-turn-max-port":"TURN 最大中继端口",
   "vpn-tls-skip-verify": "信任服务端证书（跳过校验）",
   "vpn-key-file": "共享密钥文件",
   "vpn-tls-ca": "自定义 CA 证书文件",
@@ -1896,7 +1901,7 @@ function openVPNWizard() {
         if (key === "vpn-mode" && value === "disabled" && !entry.overridden) continue;
         const option = document.createElement("option");
         option.value = value;
-        localText(option, () => t(({disabled: "关闭", both: "代理与 VPN 共存", only: "仅 VPN"})[value] || value));
+        localText(option, () => t(({disabled: "关闭", both: "代理与 VPN 共存", only: "仅 VPN",auto:"优先直连",relay:"通过服务端中转"})[value] || value));
         input.append(option);
       }
     } else {
@@ -1983,24 +1988,29 @@ function openVPNWizard() {
     if (key === "vpn-tls-ca") {
       const address = vpnWizard.fields.get("vpn-server");
       const verification = vpnWizard.fields.get("vpn-tls-skip-verify");
+      const peerMode=vpnWizard.fields.get("vpn-peer-mode");
       const updateCAHelp = () => {
         const udp = !address?.entry.overridden && address?.input.value.trim().toLowerCase().startsWith("udp://");
         const skip = !verification?.entry.overridden && verification?.input.checked;
+        const peerAuto=peerMode?.input.value==="auto";
+        const peerInterface=vpnWizard.fields.get("vpn-peer-interface");if(peerInterface)peerInterface.row.hidden=!peerAuto;for(const key of ["vpn-ice-policy","vpn-ice-servers-file"]){const field=vpnWizard.fields.get(key);if(field)field.row.hidden=!peerAuto;}
         if (verification) verification.row.hidden = udp;
-        row.hidden = !udp && !!skip;
+        row.hidden = !udp && !!skip && !peerAuto;
         container.classList.toggle("vpn-wizard-ca-hidden", row.hidden);
         localText(help, () => t(udp
-          ? "纯 UDP 使用共享密钥认证，无需 CA 证书。"
+          ? (peerAuto ? "UDP P2P 的独立控制连接始终校验证书；私有 CA 或自签名证书需要可信 CA，验证失败时继续通过 UDP 中转。" : "纯 UDP 使用共享密钥认证，无需 CA 证书。")
           : "QUIC、TCP 和 WSS 使用 TLS。系统已信任服务端证书时无需上传；使用自签名或私有 CA 时，须提供可信的 PEM 证书，可上传、填写现有路径或复用已配置的 tls-ca。"));
         const caImport = vpnWizard.imports.get("ca");
         if (caImport) {
-          caImport.panel.hidden = udp || skip;
+          caImport.panel.hidden = (udp || skip) && !peerAuto;
           if (caImport.panel.hidden) caImport.file.value = "";
         }
       };
       if (!entry.overridden) row.append(renderVPNWizardImport("ca"));
       address?.input.addEventListener("input", updateCAHelp);
       verification?.input.addEventListener("input", updateCAHelp);
+      peerMode?.input.addEventListener("input",updateCAHelp);
+      peerMode?.input.addEventListener("change",updateCAHelp);
       updateCAHelp();
     }
     if (fileField) row.append(help);
@@ -2633,7 +2643,26 @@ function vpnObservationText(v) {
   (q.noise_skipped_ticks?" · "+t("噪音暂停/让行采样：")+q.noise_skipped_ticks:"")+
   (q.noise_unsupported_connections?" · "+t("对端不支持白噪音，请更新两端程序：")+q.noise_unsupported_connections:"")+(v.last_error?" · "+v.last_error:"");
 }
+function renderVPNOverlay(v) {
+ const container=$("vpn-overlay");if(!container)return;
+ container.replaceChildren();
+ const nodes=v?.mesh_nodes||[], paths=v?.peer_paths||[];
+ container.hidden=!v?.enabled||(!nodes.length&&!paths.length&&!v?.turn);
+ if(container.hidden)return;
+ const title=document.createElement("h3");localText(title,()=>t("虚拟内网连接"));container.append(title);
+ const table=document.createElement("table"),head=document.createElement("thead"),header=document.createElement("tr");
+ for(const label of ["节点 / VPN IP","连接状态","外层端点","链路质量"]){const th=document.createElement("th");localText(th,()=>t(label));header.append(th)}
+ head.append(header);table.append(head);const body=document.createElement("tbody");
+ const pathLabel=state=>state==="direct"?"直连":state==="turn"?"TURN 中继":"中转";
+ const rows=[...nodes.map(n=>[n.id+" / "+n.ip,n.online?"在线":"离线",(n.transport?n.transport.toUpperCase()+" · ":"")+n.endpoint,n.error,n.hops>1?n.next_hop+" → "+n.id:""]),...paths.map(p=>[p.ip,p.tcp_state&&p.tcp_state!==p.state?"TCP "+pathLabel(p.tcp_state)+" / UDP "+pathLabel(p.state):pathLabel(p.state),p.data_endpoint?"TCP "+p.data_endpoint+" · UDP "+(p.udp_data_endpoint||p.endpoint):p.endpoint,p.error,p.direct_rtt_ms?Number(p.direct_rtt_ms).toFixed(1)+" ms / "+Number(p.relay_rtt_ms||0).toFixed(1)+" ms · "+(100*Number(p.probe_loss||0)).toFixed(1)+"%":""] )];
+ for(const values of rows){const row=document.createElement("tr");for(let i=0;i<4;i++){const td=document.createElement("td");if(i===1)localText(td,()=>t(values[i]));else td.textContent=values[i===3?4:i]||"—";if(values[3])td.title=values[3];row.append(td)}body.append(row)}
+ table.append(body);container.append(table);
+ const q=v.stats||{},summary=document.createElement("p");summary.className="muted";
+ localText(summary,()=>t("服务端组网发送/接收：")+units(q.overlay_tx_ip_bytes||0)+" / "+units(q.overlay_rx_ip_bytes||0)+" · "+t("客户端直连发送/接收：")+units(q.direct_tx_ip_bytes||0)+" / "+units(q.direct_rx_ip_bytes||0)+" · "+t("换网恢复：")+(q.network_changes||0));container.append(summary);
+ if(v.turn){const turn=document.createElement("p");turn.className="muted";turn.textContent="TURN · "+[v.turn.udp,v.turn.tcp,v.turn.tls].filter(Boolean).join(" / ")+" · "+v.turn.allocations;container.append(turn)}
+}
 function renderVPNClients(v) {
+ renderVPNOverlay(v);
  const container=$("vpn-clients");if(!container)return;
  container.replaceChildren();container.hidden=v?.role!=="server"||!v?.enabled;
  if(container.hidden)return;

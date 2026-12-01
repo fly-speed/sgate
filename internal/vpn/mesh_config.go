@@ -1,0 +1,241 @@
+package vpn
+
+import (
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// MeshMember is an administratively authorized route owner. IDs must match a
+// DNS SAN in that node's certificate. Members include the local node.
+type MeshMember struct {
+	ID        string       `json:"id"`
+	Relay     bool         `json:"relay,omitempty"`
+	IP        netip.Addr   `json:"ip"`
+	Pool      netip.Prefix `json:"pool"`
+	Endpoint  string       `json:"endpoint"`
+	Endpoints []string     `json:"endpoints,omitempty"`
+}
+
+type MeshConfig struct {
+	ID             string
+	Listen         string
+	UDPListen      string
+	TCPListen      string
+	Members        []MeshMember
+	TLS            *tls.Config
+	revision       [32]byte
+	InternetEgress bool
+}
+
+func LoadMesh(id, listen, members, ca, cert, key string, egress bool) (*MeshConfig, error) {
+	f, err := os.Open(members)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var nodes []MeshMember
+	d := json.NewDecoder(io.LimitReader(f, 1<<20))
+	d.DisallowUnknownFields()
+	if err = d.Decode(&nodes); err != nil {
+		return nil, err
+	}
+	var trailing any
+	if err = d.Decode(&trailing); err != io.EOF {
+		return nil, errors.New("mesh members must contain one JSON array")
+	}
+	b, err := os.ReadFile(ca)
+	if err != nil {
+		return nil, err
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(b) {
+		return nil, errors.New("mesh CA contains no certificates")
+	}
+	pair, err := tls.LoadX509KeyPair(cert, key)
+	if err != nil {
+		return nil, err
+	}
+	revision := sha256.Sum256(b)
+	return &MeshConfig{revision: revision, ID: id, Listen: listen, Members: nodes, InternetEgress: egress,
+		TLS: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}, RootCAs: roots, ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert}}, nil
+}
+
+func (m *MeshConfig) local() MeshMember {
+	for _, n := range m.Members {
+		if n.ID == m.ID {
+			return n
+		}
+	}
+	return MeshMember{}
+}
+func (m *MeshConfig) owner(ip netip.Addr) (MeshMember, bool) {
+	for _, n := range m.Members {
+		if n.IP == ip || n.Pool.Contains(ip) {
+			return n, true
+		}
+	}
+	return MeshMember{}, false
+}
+func (m *MeshConfig) validate(network netip.Prefix) error {
+	if len(m.Members) == 0 || len(m.Members) > 64 || m.ID == "" {
+		return errors.New("mesh requires 1..64 static members and a node ID")
+	}
+	if m.Listen == "" && m.UDPListen == "" && m.TCPListen == "" {
+		return errors.New("mesh requires a QUIC, UDP or TCP/WSS listener")
+	}
+	for _, addr := range []string{m.Listen, m.UDPListen, m.TCPListen} {
+		if addr != "" {
+			_, port, err := net.SplitHostPort(addr)
+			n, parseErr := strconv.Atoi(port)
+			if err != nil || parseErr != nil || n < 0 || n > 65535 {
+				return errors.New("invalid mesh listener port")
+			}
+		}
+	}
+	if m.TLS == nil || m.TLS.InsecureSkipVerify || len(m.TLS.Certificates) != 1 || len(m.TLS.Certificates[0].Certificate) == 0 || m.TLS.Certificates[0].PrivateKey == nil || m.TLS.RootCAs == nil || m.TLS.ClientCAs == nil {
+		return errors.New("mesh requires a node certificate and trusted CA")
+	}
+	leaf, err := x509.ParseCertificate(m.TLS.Certificates[0].Certificate[0])
+	if err != nil {
+		return err
+	}
+	if err = leaf.VerifyHostname(m.ID); err != nil {
+		return fmt.Errorf("mesh node certificate: %w", err)
+	}
+	if len(leaf.DNSNames) != 1 || leaf.DNSNames[0] != m.ID {
+		return errors.New("mesh certificate must have exactly its node ID as DNS SAN")
+	}
+	intermediates := x509.NewCertPool()
+	for _, der := range m.TLS.Certificates[0].Certificate[1:] {
+		cert, e := x509.ParseCertificate(der)
+		if e != nil {
+			return e
+		}
+		intermediates.AddCert(cert)
+	}
+	for _, usage := range []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth} {
+		if _, err = leaf.Verify(x509.VerifyOptions{Roots: m.TLS.RootCAs, Intermediates: intermediates, KeyUsages: []x509.ExtKeyUsage{usage}}); err != nil {
+			return fmt.Errorf("mesh node certificate: %w", err)
+		}
+	}
+	ids := map[string]bool{}
+	for i, n := range m.Members {
+		if !regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`).MatchString(n.ID) || len(n.ID) > 253 || ids[n.ID] || !meshHost(network, n.IP) || !n.Pool.IsValid() || !n.Pool.Addr().Is4() || n.Pool != n.Pool.Masked() || n.Pool.Bits() < network.Bits() || n.Pool.Bits() > 30 || !network.Contains(n.Pool.Addr()) {
+			return errors.New("invalid or duplicate mesh member/address pool")
+		}
+		ids[n.ID] = true
+		endpoints := n.endpoints()
+		if len(endpoints) == 0 || len(endpoints) > 8 {
+			return errors.New("mesh member requires 1..8 endpoints")
+		}
+		seen := map[string]bool{}
+		for _, raw := range endpoints {
+			wire, address, err := meshEndpoint(raw)
+			endpoint, parseErr := netip.ParseAddrPort(address)
+			if err != nil || parseErr != nil || endpoint.Port() == 0 || !endpoint.Addr().Is4() || endpoint.Addr().IsUnspecified() || endpoint.Addr().IsMulticast() || network.Contains(endpoint.Addr()) || seen[wire+":"+address] {
+				return errors.New("mesh endpoints require unique QUIC/UDP/TCP/WSS IPv4 endpoints outside the overlay")
+			}
+			seen[wire+":"+address] = true
+		}
+		for _, other := range m.Members {
+			if n.Pool.Contains(other.IP) {
+				return errors.New("mesh node address overlaps a client pool")
+			}
+		}
+		for _, other := range m.Members[:i] {
+			if n.IP == other.IP || n.Pool.Overlaps(other.Pool) || meshEndpointsOverlap(n, other) {
+				return errors.New("overlapping mesh addresses, endpoints or pools")
+			}
+		}
+	}
+	if !ids[m.ID] {
+		return errors.New("local mesh node is absent from members")
+	}
+	return nil
+}
+
+func (n MeshMember) endpoints() []string {
+	if n.Endpoint == "" {
+		return n.Endpoints
+	}
+	return append([]string{n.Endpoint}, n.Endpoints...)
+}
+
+func meshEndpoint(raw string) (string, string, error) {
+	if !strings.Contains(raw, "://") {
+		return "quic", raw, nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", "", err
+	}
+	if (u.Scheme != "quic" && u.Scheme != "udp" && u.Scheme != "tcp" && u.Scheme != "wss") || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" || (u.Path != "" && !(u.Scheme == "wss" && u.Path == "/mesh")) {
+		return "", "", errors.New("invalid mesh endpoint scheme or path")
+	}
+	return u.Scheme, u.Host, nil
+}
+
+func meshEndpointsOverlap(a, b MeshMember) bool {
+	for _, x := range a.endpoints() {
+		xw, xa, _ := meshEndpoint(x)
+		for _, y := range b.endpoints() {
+			yw, ya, _ := meshEndpoint(y)
+			if (xw == yw || ((xw == "tcp" || xw == "wss") && (yw == "tcp" || yw == "wss")) || ((xw == "quic" || xw == "udp") && (yw == "quic" || yw == "udp"))) && xa == ya {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func meshHost(network netip.Prefix, ip netip.Addr) bool {
+	return ip.Is4() && network.Contains(ip) && ip != network.Addr() && ip != lastIP(network)
+}
+func lastIP(p netip.Prefix) netip.Addr {
+	b := p.Addr().As4()
+	n := uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
+	n |= uint32(1<<(32-p.Bits())) - 1
+	return netip.AddrFrom4([4]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)})
+}
+func (c Config) gateway() netip.Addr {
+	if c.Mesh != nil {
+		return c.Mesh.local().IP
+	}
+	return c.Network.Addr().Next()
+}
+func (c Config) clientIPValid(ip netip.Addr) bool {
+	if c.Mesh != nil {
+		n := c.Mesh.local()
+		return n.Pool.Contains(ip) && ip != n.Pool.Addr() && ip != lastIP(n.Pool)
+	}
+	return validClientIP(c.Network, ip)
+}
+
+func (c Config) meshNode(ip netip.Addr) bool {
+	if c.Mesh != nil {
+		n, ok := c.Mesh.owner(ip)
+		return ok && n.IP == ip
+	}
+	return false
+}
+
+func validGateway(network netip.Prefix, raw string) bool {
+	ip, e := netip.ParseAddr(raw)
+	return e == nil && meshHost(network, ip)
+}
+
+func validAssignment(network netip.Prefix, ip netip.Addr, gateway string) bool {
+	return meshHost(network, ip) && ip.String() != gateway
+}

@@ -18,6 +18,9 @@ const authInvalidHelloCode = 0x100
 const accountChallengePrefix = assignmentChallengePrefix + "account-v1:"
 
 type hello struct {
+	PeerICE      bool   `json:"peer_ice,omitempty"`
+	PeerAux      bool   `json:"peer_aux,omitempty"`
+	PeerKey      string `json:"peer_key,omitempty"`
 	Username     string `json:"username,omitempty"`
 	AccountProof string `json:"account_proof,omitempty"`
 	Padding      bool   `json:"padding,omitempty"`
@@ -29,6 +32,10 @@ type hello struct {
 	Proof        string `json:"proof"`
 }
 type welcome struct {
+	PeerICE            bool   `json:"peer_ice,omitempty"`
+	PeerAux            bool   `json:"peer_aux,omitempty"`
+	PeerToken          string `json:"peer_token,omitempty"`
+	PeerPort           string `json:"peer_port,omitempty"`
 	Padding            bool   `json:"padding,omitempty"`
 	Probe              bool   `json:"probe,omitempty"`
 	AddressInUse       bool   `json:"address_in_use,omitempty"`
@@ -52,6 +59,15 @@ func proof(key []byte, challenge string, h hello) string {
 	m := hmac.New(sha256.New, key)
 	// Fixed order and JSON encoding avoid ambiguous concatenation.
 	parts := []any{Protocol, challenge, h.ID, h.IP, h.Network, h.MTU}
+	if h.PeerKey != "" {
+		parts = append(parts, "peer-v1", h.PeerKey)
+	}
+	if h.PeerAux {
+		parts = append(parts, "peer-aux-v1")
+	}
+	if h.PeerICE {
+		parts = append(parts, "ice-v1")
+	}
 	if h.Probe {
 		parts = append(parts, "probe-v1")
 	}
@@ -126,6 +142,15 @@ func readJSON(r io.Reader, v any) error {
 func welcomeProof(key []byte, challenge string, h hello, w welcome) string {
 	m := hmac.New(sha256.New, key)
 	parts := []any{Protocol, "server", challenge, h.ID, w.IP, w.Gateway, w.Network, w.MTU}
+	if h.PeerKey != "" {
+		parts = append(parts, "peer-v1", h.PeerKey, w.PeerToken, w.PeerPort)
+	}
+	if h.PeerAux {
+		parts = append(parts, "peer-aux-v1", w.PeerAux)
+	}
+	if h.PeerICE {
+		parts = append(parts, "ice-v1", w.PeerICE)
+	}
 	if h.Probe {
 		parts = append(parts, "probe-v1", w.Probe, w.AddressInUse, w.ClientLimitReached)
 	}

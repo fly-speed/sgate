@@ -9,9 +9,11 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/pion/transport/v5"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/logging"
 )
@@ -27,6 +29,21 @@ type Device interface {
 	Close() error
 }
 type Config struct {
+	TURN                 *TURNConfig
+	peerLANTest          bool
+	peerLANUDPTest       bool
+	peerLANPreferTCPTest bool
+	peerLANMultiTCPTest  bool
+	peerNetwork          func() (peerNetworkState, error)
+	mobility             *clientMobility
+	ICE                  ICEConfig
+	iceNet               transport.Net
+	Mesh                 *MeshConfig
+	PeerListen           string
+	PeerMode             string
+	PeerInterface        string
+	// Injectable socket boundary for deterministic NAT/filter integration tests.
+	peerSocket                 func(context.Context) (net.PacketConn, error)
 	UDPListen                  string
 	ClientID                   string
 	Live                       *LiveSettings
@@ -65,6 +82,23 @@ type Config struct {
 }
 
 func (c Config) normalized(server bool) (Config, error) {
+	if _, err := iceURLs(c.ICE); err != nil {
+		return c, err
+	}
+	if c.TURN != nil {
+		if !server {
+			return c, errors.New("TURN hosting is server-only")
+		}
+		if e := c.TURN.validate(); e != nil {
+			return c, e
+		}
+	}
+	if c.PeerMode != "" && c.PeerMode != "auto" && c.PeerMode != "relay" {
+		return c, errors.New("VPN peer mode must be auto or relay")
+	}
+	if !server && c.PeerMode == "auto" && ((c.Transport != "udp" && c.skipCertificateVerification) || (c.TLS != nil && c.TLS.InsecureSkipVerify)) {
+		return c, errors.New("VPN P2P requires certificate verification of its server control channel")
+	}
 	if server && c.RequireAccount && c.VerifyAccount == nil {
 		return c, errors.New("VPN account authentication requires an account verifier")
 	}
@@ -113,6 +147,32 @@ func (c Config) normalized(server bool) (Config, error) {
 			return c, errors.New("VPN QUIC and UDP listeners must use separate UDP ports")
 		}
 	}
+	if server {
+		listeners := []string{c.Address, c.UDPListen, c.PeerListen}
+		if c.TURN != nil {
+			listeners = append(listeners, c.TURN.Listen)
+		}
+		if c.Mesh != nil {
+			listeners = append(listeners, c.Mesh.Listen, c.Mesh.UDPListen)
+		}
+		used := map[string]bool{}
+		for _, addr := range listeners {
+			if addr == "" {
+				continue
+			}
+			_, port, e := net.SplitHostPort(addr)
+			n, e2 := strconv.Atoi(port)
+			if e != nil || e2 != nil || n < 0 || n > 65535 {
+				return c, errors.New("invalid VPN UDP listener")
+			}
+			if n != 0 && used[port] {
+				return c, errors.New("VPN, mesh and P2P UDP listeners must use separate ports")
+			}
+			if n != 0 {
+				used[port] = true
+			}
+		}
+	}
 	if c.ClientID != "" {
 		id, err := hex.DecodeString(c.ClientID)
 		if err != nil || len(id) != 32 {
@@ -129,11 +189,53 @@ func (c Config) normalized(server bool) (Config, error) {
 			return c, errors.New("VPN requires TLS configuration")
 		}
 	}
+	if server && c.PeerListen != "" && len(c.TLS.Certificates) == 0 && c.TLS.GetCertificate == nil {
+		return c, errors.New("P2P rendezvous requires a VPN TLS certificate")
+	}
+	if c.TURN != nil {
+		if c.TURN.TLSListen != "" && len(c.TLS.Certificates) == 0 && c.TLS.GetCertificate == nil {
+			return c, errors.New("TURN TLS requires a VPN server certificate")
+		}
+	}
+	if server {
+		listeners := []string{c.TCPListen}
+		if c.TURN != nil {
+			listeners = append(listeners, c.TURN.TCPListen, c.TURN.TLSListen)
+		}
+		if c.Mesh != nil {
+			listeners = append(listeners, c.Mesh.TCPListen)
+		}
+		used := map[int]bool{}
+		for _, addr := range listeners {
+			if addr == "" {
+				continue
+			}
+			_, port, e := net.SplitHostPort(addr)
+			n, e2 := strconv.Atoi(port)
+			if e != nil || e2 != nil || n < 0 || n > 65535 {
+				return c, errors.New("invalid VPN/mesh/TURN TCP listener port")
+			}
+			if n != 0 && used[n] {
+				return c, errors.New("VPN, mesh and TURN TCP listeners must use separate ports")
+			}
+			if n != 0 {
+				used[n] = true
+			}
+		}
+	}
 	if !c.Network.IsValid() {
 		c.Network = netip.MustParsePrefix("10.77.0.0/24")
 	}
 	if !c.Network.Addr().Is4() || c.Network.Bits() < 16 || c.Network.Bits() > 30 || c.Network != c.Network.Masked() {
 		return c, errors.New("VPN network must be a canonical IPv4 /16../30 prefix")
+	}
+	if c.Mesh != nil {
+		if !server {
+			return c, errors.New("mesh configuration is server-only")
+		}
+		if err := c.Mesh.validate(c.Network); err != nil {
+			return c, err
+		}
 	}
 	if !server {
 		if err := validateIPWhitelist(c.IPWhitelist, c.Network); err != nil {
@@ -242,6 +344,11 @@ func quicConfig(stats ...*Stats) *quic.Config {
 }
 
 type Stats struct {
+	directQueueDrops, directQueuePeak, directWriteWait        atomic.Uint64
+	networkChanges                                            atomic.Uint64
+	peerPaths                                                 sync.Map
+	overlayTX, overlayRX, directTX, directRX                  atomic.Uint64
+	directActive                                              atomic.Int64
 	udpTX, udpRX, udpQueueDrops                               atomic.Uint64
 	mssClamped, fragmentExpired, fragmentEvicted              atomic.Uint64
 	cwnd, inflight                                            atomic.Int64
@@ -255,12 +362,21 @@ type Stats struct {
 	noiseUnsupported                                          atomic.Int64
 }
 type Snapshot struct {
-	UDPTX           uint64 `json:"udp_tx_datagrams"`
-	UDPRX           uint64 `json:"udp_rx_datagrams"`
-	UDPQueueDrops   uint64 `json:"udp_receive_queue_drops"`
-	MSSClamped      uint64 `json:"tcp_mss_clamped_packets"`
-	FragmentExpired uint64 `json:"fragment_reassembly_expired_packets"`
-	FragmentEvicted uint64 `json:"fragment_reassembly_evicted_packets"`
+	DirectQueueDrops  uint64  `json:"direct_send_queue_drops"`
+	DirectQueuePeak   uint64  `json:"direct_send_queue_peak_packets"`
+	DirectWriteWaitMS float64 `json:"direct_stream_max_write_wait_ms"`
+	NetworkChanges    uint64  `json:"network_changes"`
+	OverlayTX         uint64  `json:"overlay_tx_ip_bytes"`
+	OverlayRX         uint64  `json:"overlay_rx_ip_bytes"`
+	DirectTX          uint64  `json:"direct_tx_ip_bytes"`
+	DirectRX          uint64  `json:"direct_rx_ip_bytes"`
+	DirectActive      int64   `json:"direct_active_peers"`
+	UDPTX             uint64  `json:"udp_tx_datagrams"`
+	UDPRX             uint64  `json:"udp_rx_datagrams"`
+	UDPQueueDrops     uint64  `json:"udp_receive_queue_drops"`
+	MSSClamped        uint64  `json:"tcp_mss_clamped_packets"`
+	FragmentExpired   uint64  `json:"fragment_reassembly_expired_packets"`
+	FragmentEvicted   uint64  `json:"fragment_reassembly_evicted_packets"`
 
 	CongestionWindow int64   `json:"last_congestion_window_bytes"`
 	Inflight         int64   `json:"last_bytes_in_flight"`
@@ -290,7 +406,7 @@ type Snapshot struct {
 }
 
 func (s *Stats) Snapshot() Snapshot {
-	return Snapshot{UDPTX: s.udpTX.Load(), UDPRX: s.udpRX.Load(), UDPQueueDrops: s.udpQueueDrops.Load(), MSSClamped: s.mssClamped.Load(), FragmentExpired: s.fragmentExpired.Load(), FragmentEvicted: s.fragmentEvicted.Load(), CongestionWindow: s.cwnd.Load(), Inflight: s.inflight.Load(), TunWriteMaxMS: float64(s.tunWriteMax.Load()) / 1e6, AdmissionBlocked: s.admissionBlocked.Load(), QueuePeak: s.queuePeak.Load(), QueueWaitMaxMS: float64(s.queueWaitMax.Load()) / 1e6, QueueExpired: s.queueExpired.Load(), QueueOverflow: s.queueOverflow.Load(), SendWaitMaxMS: float64(s.sendWaitMax.Load()) / 1e6, AdmissionWaitMS: float64(s.admissionWait.Load()) / 1e6, NoiseTX: s.noiseTX.Load(), NoiseRX: s.noiseRX.Load(), NoiseSkipped: s.noiseSkipped.Load(), NoiseUnsupported: s.noiseUnsupported.Load(), RTT: float64(s.rtt.Load()) / 1e6, Lost: s.lost.Load(), PTO: s.pto.Load(), TX: s.tx.Load(), RX: s.rx.Load(), Drops: s.drops.Load(), AuthRejected: s.auth.Load(), Connections: s.connections.Load(), Active: s.active.Load()}
+	return Snapshot{DirectQueueDrops: s.directQueueDrops.Load(), DirectQueuePeak: s.directQueuePeak.Load(), DirectWriteWaitMS: float64(s.directWriteWait.Load()) / 1e6, NetworkChanges: s.networkChanges.Load(), OverlayTX: s.overlayTX.Load(), OverlayRX: s.overlayRX.Load(), DirectTX: s.directTX.Load(), DirectRX: s.directRX.Load(), DirectActive: s.directActive.Load(), UDPTX: s.udpTX.Load(), UDPRX: s.udpRX.Load(), UDPQueueDrops: s.udpQueueDrops.Load(), MSSClamped: s.mssClamped.Load(), FragmentExpired: s.fragmentExpired.Load(), FragmentEvicted: s.fragmentEvicted.Load(), CongestionWindow: s.cwnd.Load(), Inflight: s.inflight.Load(), TunWriteMaxMS: float64(s.tunWriteMax.Load()) / 1e6, AdmissionBlocked: s.admissionBlocked.Load(), QueuePeak: s.queuePeak.Load(), QueueWaitMaxMS: float64(s.queueWaitMax.Load()) / 1e6, QueueExpired: s.queueExpired.Load(), QueueOverflow: s.queueOverflow.Load(), SendWaitMaxMS: float64(s.sendWaitMax.Load()) / 1e6, AdmissionWaitMS: float64(s.admissionWait.Load()) / 1e6, NoiseTX: s.noiseTX.Load(), NoiseRX: s.noiseRX.Load(), NoiseSkipped: s.noiseSkipped.Load(), NoiseUnsupported: s.noiseUnsupported.Load(), RTT: float64(s.rtt.Load()) / 1e6, Lost: s.lost.Load(), PTO: s.pto.Load(), TX: s.tx.Load(), RX: s.rx.Load(), Drops: s.drops.Load(), AuthRejected: s.auth.Load(), Connections: s.connections.Load(), Active: s.active.Load()}
 }
 
 // ValidateConfig permits command entrypoints to reject unsafe input before TUN setup.

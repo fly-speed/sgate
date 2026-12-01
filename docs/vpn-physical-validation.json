@@ -1,0 +1,201 @@
+{
+  "date": "2026-11-30",
+  "timezone": "Asia/Shanghai",
+  "scope": "Two Linux cloud servers, Ubuntu and Windows clients; IPv4 L3 overlay; both clients use UDP primary transport.",
+  "fixes": [
+    {
+      "file": "internal/vpn/udp_idle.go",
+      "description": "Retain an authenticated batch and renew the idle timer when the batch also reports expiration of the previous deadline. Preserve actual idle expiration and remote EOF."
+    },
+    {
+      "file": "internal/vpn/transport.go",
+      "description": "Reset reconnect backoff after an authenticated, established session instead of accumulating delays across unrelated outages."
+    }
+  ],
+  "verification": {
+    "vpn_race": "PASS (132.246s)",
+    "focused_regressions": "PASS, five repeated race runs",
+    "cli_app_admin": "PASS",
+    "admin_form": "118 passed, 1 skipped",
+    "diff_check": "PASS"
+  },
+  "real_environment": {
+    "zero_client_mesh": {
+      "status": "PASS",
+      "server_active_clients": [
+        0,
+        0
+      ],
+      "ping_packets_each_direction": 5,
+      "ping_loss_percent": 0,
+      "rtt_average_ms": [
+        8.291,
+        8.54
+      ],
+      "default_routes_unchanged": true
+    },
+    "mesh_application_data": {
+      "bytes_each_direction": 1048576,
+      "download_mbps": 5.089827617448698,
+      "download_seconds": 1.6481123979999999,
+      "finished_utc": "2026-11-30T15:37:29Z",
+      "sha256": "cc2cffa7208256c3d2e7fc44bc928e2b18c4390920e90bf087c97fcc4bec1f23",
+      "target": "10.89.0.2:29101",
+      "upload_mbps": 4.636877042422069,
+      "upload_seconds": 1.8091072769999998,
+      "verified_both_directions": true
+    },
+    "stun": {
+      "status": "PASS",
+      "servers_tested": 2,
+      "binding_transaction_and_fingerprint_verified": true
+    },
+    "direct_after_address_change": {
+      "result": {
+        "bytes_each_direction": 8388608,
+        "download_mbps": 5.64677198342542,
+        "download_seconds": 11.884465,
+        "finished_utc": "2026-11-30T15:32:22Z",
+        "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+        "target": "10.89.16.1:29101",
+        "upload_mbps": 5.961234036662486,
+        "upload_seconds": 11.2575456,
+        "verified_both_directions": true
+      },
+      "underlay": "IPv6 host candidates",
+      "note": "Data mostly bypassed both servers; dynamic quality selection remained enabled, so some packets used primary relay."
+    },
+    "lan_baseline": {
+      "bytes_each_direction": 8388608,
+      "download_mbps": 12.430823362326606,
+      "download_seconds": 5.3985856,
+      "finished_utc": "2026-11-30T15:33:14Z",
+      "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+      "target": "192.168.1.5:29101",
+      "upload_mbps": 8.3970862230687,
+      "upload_seconds": 7.9919227,
+      "verified_both_directions": true
+    },
+    "turn_udp": {
+      "result": {
+        "bytes_each_direction": 1048576,
+        "download_mbps": 2.4006039422225554,
+        "download_seconds": 3.494374,
+        "finished_utc": "2026-11-30T14:03:13Z",
+        "sha256": "cc2cffa7208256c3d2e7fc44bc928e2b18c4390920e90bf087c97fcc4bec1f23",
+        "target": "10.89.16.1:29101",
+        "upload_mbps": 1.3413299672250238,
+        "upload_seconds": 6.2539481,
+        "verified_both_directions": true
+      },
+      "status": "Relay candidates selected on both clients in the earlier test session."
+    },
+    "turn_tcp": {
+      "result": {
+        "bytes_each_direction": 1048576,
+        "download_mbps": 1.4804897489163364,
+        "download_seconds": 5.6661034,
+        "finished_utc": "2026-11-30T15:19:01Z",
+        "sha256": "cc2cffa7208256c3d2e7fc44bc928e2b18c4390920e90bf087c97fcc4bec1f23",
+        "target": "10.89.16.1:29101",
+        "upload_mbps": 4.200697040826434,
+        "upload_seconds": 1.9969562,
+        "verified_both_directions": true
+      },
+      "note": "TURN candidates established and carried data; automatic quality selection also used the primary relay. This is not isolated TURN throughput."
+    },
+    "turn_tls": {
+      "result": {
+        "bytes_each_direction": 1048576,
+        "download_mbps": 2.335659180189032,
+        "download_seconds": 3.5915377,
+        "finished_utc": "2026-11-30T15:29:12Z",
+        "sha256": "cc2cffa7208256c3d2e7fc44bc928e2b18c4390920e90bf087c97fcc4bec1f23",
+        "target": "10.89.16.1:29101",
+        "upload_mbps": 1.116819447801302,
+        "upload_seconds": 7.5111586,
+        "verified_both_directions": true
+      },
+      "note": "Certificate validation enabled; real TCP connection to TURN TLS port observed. TURN and primary relay both carried data as quality changed."
+    },
+    "turn_tls_failure": {
+      "result": {
+        "bytes_each_direction": 262144,
+        "download_mbps": 7.505641349400039,
+        "download_seconds": 0.2794101,
+        "finished_utc": "2026-11-30T15:30:09Z",
+        "sha256": "06e887c79125f31b04ef2fa098dffd566cbe4cd34281771901febbb07e63817a",
+        "target": "10.89.16.1:29101",
+        "upload_mbps": 9.994895680773682,
+        "upload_seconds": 0.2098223,
+        "verified_both_directions": true
+      },
+      "status": "PASS",
+      "fault": "Drop only Ubuntu outbound TCP to TURN TLS port, leaving UDP VPN primary and management traffic available.",
+      "primary_connections_before_after": [
+        1,
+        1
+      ],
+      "active_primary_before_after": [
+        1,
+        1
+      ],
+      "direct_active_after_fault": 0,
+      "fault_rules_removed": true
+    },
+    "network_address_watcher": {
+      "status": "PASS",
+      "method": "Temporary secondary IPv4 /32 added and removed on the existing physical NIC; actual user-initiated primary address change was also detected before restart.",
+      "network_changes": 2,
+      "primary_connections_initial_final": [
+        1,
+        3
+      ],
+      "tun_ifindices": [
+        "23"
+      ],
+      "vpn_address_preserved": "10.89.16.1",
+      "temporary_address_removed": true
+    },
+    "final_stability": {
+      "status": "PASS",
+      "windows_rounds": 13,
+      "bytes_each_direction_per_round": 262144,
+      "all_sha256_verified": true,
+      "first_transfer_finished_utc": "2026-11-30T15:37:14Z",
+      "last_transfer_finished_utc": "2026-11-30T15:40:22Z",
+      "ubuntu_observation_start_utc": "2026-11-30T15:37:07Z",
+      "ubuntu_observation_end_utc": "2026-11-30T15:41:07Z",
+      "ubuntu_connections_observed": [
+        1
+      ],
+      "ubuntu_active_observed": [
+        1
+      ],
+      "server_final_connections": {
+        "server-a": 1,
+        "server-b": 1
+      },
+      "note": "Four-minute sampling; not a long-duration soak test."
+    }
+  },
+  "limits": [
+    "No second physical network was available. Wi-Fi to Ethernet switching remains untested.",
+    "Both clients shared a LAN. Independent NATs, symmetric NAT combinations and CGNAT traversal are not fully validated by this environment.",
+    "LAN and VPN samples were sequential, with different underlay address families and variable link quality. They do not establish production throughput or a precise encryption overhead.",
+    "Short repeat testing does not establish long-duration stability. The batch deadline defect is reproducible and fixed; not every earlier disconnect has been attributed to it.",
+    "Overlay is routed IPv4 L3, not an Ethernet VLAN with broadcast/ARP/DHCP.",
+    "UDP ICE and TURN UDP/TCP/TLS are implemented; optional ICE-TCP and TCP relay allocations are not claimed."
+  ],
+  "lab_state": {
+    "vpn_processes": "Left running on four test nodes, isolated test network only.",
+    "temporary_transfer_and_benchmark_helpers": "Stopped; owned fault rules and temporary secondary address removed; test nginx public files removed.",
+    "production_services": "Not replaced.",
+    "temporary_credentials": "Existing approved test credentials retained only in private lab directories; no credentials included in this report."
+  },
+  "private_raw_evidence_directory": "/private/tmp/sgate-physical-20261130/artifacts",
+  "binary_sha256": {
+    "linux_amd64": "5a7be1a2d180857373fd1b5a9ec6112edd8e7f2c25970975e67bfbb61f89672c",
+    "windows_amd64": "1d6f6b0bc4237bbf6fe229a2e7e9756d7dd002db1251080690353897c3faf3c0"
+  }
+}

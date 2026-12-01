@@ -6,6 +6,8 @@ VPN 客户端支持 macOS、Linux 和 Windows，服务端支持 macOS 和 Linux�
 
 服务端实时概览的「在线 VPN 客户端」表格显示连接源地址、虚拟 IPv4 地址和传输协议。经 NAT 的连接显示出口地址，经中继的连接显示中继地址。连通测试不计入在线列表，连接关闭后自动移除。
 
+多服务端固定内网 IP、跨节点客户端互通及按需直连见 [服务端组网与客户端 P2P](vpn-mesh.md)。组网专用模式保留服务器原有公网默认路由。
+
 ## Windows 客户端
 
 Windows 10/11 的客户端使用 [Wintun 官方签名驱动](https://www.wintun.net/)，需要匹配 CPU 架构的 `wintun.dll` 与 `sgate-client.exe` 放在同一 `bin` 目录。普通代理不加载该驱动；启用 VPN 需要以管理员身份启动程序。服务端仍运行在 Linux/macOS。
@@ -56,7 +58,7 @@ package\build-windows.bat -Architecture arm64 -Destination "D:\sgate builds\arm6
 
 VPN 默认不自动启动，在网页配置启用模式后手动启动。Windows 创建独立 Wintun 网卡；认证分配地址后，先保留服务器外层 IP 的物理出口路由，再安装虚拟地址、隧道路由及 DNS。IPv6 阻断使用隧道黑洞路由。停止、重启或配置失败会逆序清理本次创建的设置，保留已有外层主机路由，物理网卡地址和 DNS 不作修改。`vpn-dns-service` 仅用于 macOS，Windows 自动使用新建的 Wintun 网卡。正常退出请先停止 VPN，再使用 Ctrl+C；强制终止无法保证执行清理。
 
-验证情况：已在 macOS 进行 Windows amd64/arm64 交叉编译，以及 Windows 路由计划、出口保留、已有路由保护、DNS 失败回滚、命令参数编码和 IPv6 阻断测试。控制进程的启动、正常停止、等待清理、重复启动保护、重启、控制管道 EOF 和取消流程有进程级测试。已在 Windows AMD64 上验证安装、GUI 启动和卸载。Wintun 实际组网和系统网络转发仍待验证。原有 macOS/Linux 客户端继续支持独立启动。
+验证情况：已在 macOS 进行 Windows amd64/arm64 交叉编译，以及 Windows 路由计划、出口保留、已有路由保护、DNS 失败回滚、命令参数编码和 IPv6 阻断测试。控制进程的启动、正常停止、等待清理、重复启动保护、重启、控制管道 EOF 和取消流程有进程级测试。已在 Windows AMD64 上验证安装、GUI 启动和卸载。Windows Wintun 在真实四节点环境中的虚拟网段通信、UDP 接入、P2P/TURN 和地址变化重连已验证，记录见 [物理验证报告](vpn-physical-validation.json)。本次客户端仅接管测试网段，双物理网卡切换及全量互联网出口转发未在该环境实测。原有 macOS/Linux 客户端继续支持独立启动。
 
 ## 在原客户端、服务端及网页中使用（推荐）
 

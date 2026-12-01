@@ -14,10 +14,14 @@ func bindDiagnosticInterface(dialer *net.Dialer, name string) error {
 	if err != nil {
 		return err
 	}
-	dialer.Control = func(_, _ string, conn syscall.RawConn) error {
+	dialer.Control = func(network, _ string, conn syscall.RawConn) error {
 		var bindErr error
 		if err := conn.Control(func(fd uintptr) {
-			bindErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_BOUND_IF, iface.Index)
+			if network == "udp6" || network == "tcp6" {
+				bindErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_BOUND_IF, iface.Index)
+			} else {
+				bindErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_BOUND_IF, iface.Index)
+			}
 		}); err != nil {
 			return err
 		}

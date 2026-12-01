@@ -5,7 +5,32 @@ import (
 	"net"
 	"net/netip"
 	"testing"
+	"time"
 )
+
+func TestReconnectBackoffResetsAfterEstablishedSession(t *testing.T) {
+	s, c, remote := fixtureWire(t, 4, NoiseConfig{}, "udp")
+	c.RetryMin, c.RetryMax = 100*time.Millisecond, 2*time.Second
+	local, _, _ := startClient(t, c)
+	await(t, "initial connection", func() bool { return c.Stats.Snapshot().Active == 1 })
+	for i := uint64(1); i <= 5; i++ {
+		s.mu.Lock()
+		p := s.peers[c.ClientIP]
+		s.mu.Unlock()
+		if p == nil {
+			t.Fatal("missing authenticated peer")
+		}
+		start := time.Now()
+		p.conn.CloseWithError(0, "test independent outage")
+		await(t, "reconnected", func() bool { return c.Stats.Snapshot().Connections > i && c.Stats.Snapshot().Active == 1 })
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("established sessions accumulated reconnect backoff: %s", elapsed)
+		}
+		packet := ipPacket(c.ClientIP.String(), "8.8.8.8", 80)
+		local.out <- packet
+		receivePacket(t, remote, packet)
+	}
+}
 
 func TestServerClientsReflectAuthenticatedAddressesAndDisconnect(t *testing.T) {
 	for _, wire := range []string{"quic", "tcp", "wss", "udp"} {

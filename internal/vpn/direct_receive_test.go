@@ -2,6 +2,7 @@ package vpn
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net"
 	"testing"
@@ -149,6 +150,41 @@ func TestServerCloseUnblocksDirectDeviceWrite(t *testing.T) {
 	c.packetHandler <- func(packets [][]byte) error { close(entered); _, err := dev.Write(packets[0][2:]); return err }
 	s := &Server{dev: dev, closed: make(chan struct{})}
 	s.reliableConns.Store(c, true)
+	go func() { b.Write(appendRecord(nil, recordIP, queuePacket(1000, 60))) }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("device write not reached")
+	}
+	done := make(chan struct{})
+	go func() { s.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		dev.Close()
+		t.Fatal("server waited for device write before closing device")
+	}
+}
+
+func TestServerCloseUnblocksMeshDeviceWrite(t *testing.T) {
+	a, b := net.Pipe()
+	c := newServerRecordConnection(a)
+	defer b.Close()
+	dev := newMemoryDevice()
+	// Saturate the device so delivery cannot finish until Close releases it.
+	for i := 0; i < cap(dev.in); i++ {
+		dev.in <- []byte{1}
+	}
+	entered := make(chan struct{})
+	c.packetHandler <- func(packets [][]byte) error { close(entered); _, err := dev.Write(packets[0][2:]); return err }
+	s := &Server{dev: dev, closed: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st, err := c.OpenStreamSync(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mesh = &meshNetwork{listener: &meshListener{ctx: ctx, cancel: cancel}, links: map[string]*overlayLink{"peer": newOverlayTransportLink(c, st, &Stats{})}}
 	go func() { b.Write(appendRecord(nil, recordIP, queuePacket(1000, 60))) }()
 	select {
 	case <-entered:

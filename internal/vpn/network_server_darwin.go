@@ -90,6 +90,9 @@ func applyMacServerNetwork(o NetworkOptions, run commandRunner) (cleanup func(),
 		return nil, fmt.Errorf("VPN PF rules failed syntax validation: %w", err)
 	}
 	gateway := o.Network.Addr().Next().String()
+	if o.NodeIP.IsValid() {
+		gateway = o.NodeIP.String()
+	}
 	if err = t.step("ifconfig", []string{o.Interface, "inet", gateway, gateway, "netmask", "255.255.255.255", "mtu", strconv.Itoa(o.MTU), "up"}, t.reverse("ifconfig", o.Interface, "inet", gateway, "-alias")); err != nil {
 		return nil, err
 	}

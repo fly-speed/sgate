@@ -17,29 +17,32 @@ import (
 )
 
 type vpnHealth struct {
-	CanStart        bool                 `json:"can_start"`
-	StartError      string               `json:"start_error,omitempty"`
-	Clients         []vpn.ClientSnapshot `json:"clients,omitempty"`
-	Generation      string               `json:"generation,omitempty"`
-	RecoveryPending bool                 `json:"recovery_pending,omitempty"`
-	Enabled         bool                 `json:"enabled"`
-	Healthy         bool                 `json:"healthy"`
-	State           string               `json:"state"`
-	Role            string               `json:"role,omitempty"`
-	Mode            string               `json:"mode,omitempty"`
-	Device          string               `json:"device,omitempty"`
-	Address         string               `json:"address,omitempty"`
-	Transport       string               `json:"transport,omitempty"`
-	UDPAddress      string               `json:"udp_address,omitempty"`
-	TCPAddress      string               `json:"tcp_address,omitempty"`
-	Network         string               `json:"network,omitempty"`
-	ClientIP        string               `json:"client_ip,omitempty"`
-	LastError       string               `json:"last_error,omitempty"`
-	QueueMaxAge     string               `json:"queue_max_age"`
-	NoiseRate       int                  `json:"noise_rate"`
-	NoiseTraffic    bool                 `json:"noise_traffic"`
-	NoiseIdle       bool                 `json:"noise_idle"`
-	Stats           vpn.Snapshot         `json:"stats"`
+	TURN            *vpn.TURNSnapshot      `json:"turn,omitempty"`
+	CanStart        bool                   `json:"can_start"`
+	StartError      string                 `json:"start_error,omitempty"`
+	PeerPaths       []vpn.PeerPathSnapshot `json:"peer_paths,omitempty"`
+	MeshNodes       []vpn.MeshSnapshot     `json:"mesh_nodes,omitempty"`
+	Clients         []vpn.ClientSnapshot   `json:"clients,omitempty"`
+	Generation      string                 `json:"generation,omitempty"`
+	RecoveryPending bool                   `json:"recovery_pending,omitempty"`
+	Enabled         bool                   `json:"enabled"`
+	Healthy         bool                   `json:"healthy"`
+	State           string                 `json:"state"`
+	Role            string                 `json:"role,omitempty"`
+	Mode            string                 `json:"mode,omitempty"`
+	Device          string                 `json:"device,omitempty"`
+	Address         string                 `json:"address,omitempty"`
+	Transport       string                 `json:"transport,omitempty"`
+	UDPAddress      string                 `json:"udp_address,omitempty"`
+	TCPAddress      string                 `json:"tcp_address,omitempty"`
+	Network         string                 `json:"network,omitempty"`
+	ClientIP        string                 `json:"client_ip,omitempty"`
+	LastError       string                 `json:"last_error,omitempty"`
+	QueueMaxAge     string                 `json:"queue_max_age"`
+	NoiseRate       int                    `json:"noise_rate"`
+	NoiseTraffic    bool                   `json:"noise_traffic"`
+	NoiseIdle       bool                   `json:"noise_idle"`
+	Stats           vpn.Snapshot           `json:"stats"`
 }
 type vpnDevice interface {
 	vpn.Device
@@ -66,8 +69,11 @@ func (v *vpnWorker) snapshot() vpnHealth {
 	defer v.mu.Unlock()
 	h := v.health
 	h.Stats = v.stats.Snapshot()
+	h.PeerPaths = v.stats.PeerPaths()
 	if v.server != nil {
 		h.Clients = v.server.Clients()
+		h.MeshNodes = v.server.MeshNodes()
+		h.TURN = v.server.TURNStatus()
 	}
 	if v.live != nil {
 		live := v.live.Snapshot()
