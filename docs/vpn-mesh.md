@@ -45,11 +45,41 @@ ICE 策略在尝试 P2P 时使用，不能替代 `vpn-peer-mode = auto`。`all` 
 | `vpn-mesh-listen` | `0.0.0.0:8447` | QUIC 监听 |
 | `vpn-mesh-udp-listen` | 未设置 | 默认关闭 UDP/DTLS 监听，示例 `0.0.0.0:8448` |
 | `vpn-mesh-tcp-listen` | 未设置 | 默认关闭 TCP/WSS 监听，示例 `0.0.0.0:8447` |
-| `vpn-mesh-ca` | 未设置 | 组网可信 CA，例如 `mesh-ca.pem` |
-| `vpn-mesh-cert` | 未设置 | 本节点组网证书，例如 `server-a.pem` |
-| `vpn-mesh-key` | 未设置 | 本节点证书私钥，例如 `server-a.key` |
+| `vpn-mesh-ca` | `mesh-default/mesh-ca.pem` | 内置测试 CA；正式部署替换为自己的 CA |
+| `vpn-mesh-cert` | `mesh-default/server-a.pem` | 默认 server-a 测试证书，必须匹配节点 ID |
+| `vpn-mesh-key` | `mesh-default/server-a.key` | 默认公开测试私钥，正式部署须替换 |
 
 新模板显式设置 `vpn-mesh-enabled = false`。升级旧配置时，不会自动写入关闭开关；原来通过节点 ID 启用的组网保持原有行为。显式设置开关后以开关为准；命令行同名选项仍优先于文件。启用时须配置有效成员表和匹配的证书文件，且至少保留一种组网监听。
+
+### 文件上传与在线管理
+
+成员表 `vpn-mesh-members-file` 和 TURN 账号文件 `vpn-turn-accounts-file` 都支持「上传文件」和「在线创建 / 编辑」。成员编辑器可添加、删除和修改节点 ID、VPN IP、客户端地址池、多个外层端点及中继开关；TURN 编辑器可添加、删除账号、更新密码。原 TURN 密码不返回浏览器，已有账号留空保留原密码，新增密码须为 12～1024 字节。
+
+上传和「保存文件」立即写入文件；未配置文件时会在配置目录创建随机名称、权限受限的新文件，并把新路径填入参数草稿，之后还需保存路径并应用或重启 VPN。已经修改但未保存的路径须先保存再在线编辑。保存使用文件版本校验，遇到并发修改会拒绝覆盖；错误不会清空当前编辑内容。成员表只写当前节点，不会自动同步到其它节点。启用时仍会检查证书身份、VPN 网段和成员表是否一致。
+
+`vpn-mesh-ca`、`vpn-mesh-cert`、`vpn-mesh-key` 支持上传替换和填写自定义路径。Unix 安装包附带一套共用测试 CA 证书和 server-a/server-b/server-c 三套独立的 ECDSA P-256 节点证书、私钥，不包含 CA 私钥。安装到 `conf/mesh-default`，升级时若此目录已存在则完整保留，避免混入不匹配的 CA/私钥。默认指向 server-a；其它节点应分别使用 `mesh-default/server-b.pem` / `server-b.key` 等路径并设置匹配的节点 ID。
+
+这套测试私钥随源码和安装包公开，只适合临时测试。正式部署须替换为自己的 CA 和各节点独立私钥。组网仍默认关闭，安装程序不自动启动服务或打开组网。
+
+### TURN 默认值与示例
+
+| 配置项 | 真实默认值 | 可填写示例 |
+|---|---|---|
+| `vpn-turn-listen` | 未设置，关闭 UDP 监听 | `0.0.0.0:3478` |
+| `vpn-turn-tcp-listen` | 未设置，关闭 TCP 监听 | `0.0.0.0:3478` |
+| `vpn-turn-tls-listen` | 未设置，关闭 TLS 监听 | `0.0.0.0:5349` |
+| `vpn-turn-public-ip` | 未设置 | 本节点可达公网 IPv4；`203.0.113.10` 仅为文档示例 |
+| `vpn-turn-realm` | `sgate` | 认证域 |
+| `vpn-turn-accounts-file` | 未设置 | `turn-accounts.json`，可上传或在线创建 |
+| `vpn-turn-min-port` / `vpn-turn-max-port` | `49152` / `65535` | 放行相应 UDP 中继端口 |
+
+界面会显示这些默认值和示例；示例不会自动启用 TURN，也不会猜测本机公网 IP。启用任意 TURN 监听前，需配置实际公网 IP、有效账号文件；TLS 监听还需可用的 VPN 证书和私钥。
+
+TURN 账号文件格式如下，示例密码必须替换：
+
+```json
+{"users":{"alice":"replace-with-your-password"}}
+```
 
 所有节点配置一致的 `vpn-network` 和成员表，各节点使用独立证书及固定内网 IP。客户端池不能互相重叠，也不能包含任意服务器的节点 IP。
 

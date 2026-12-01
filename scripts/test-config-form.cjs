@@ -3542,3 +3542,36 @@ test("mesh switch saves a boolean while preserving node settings and default exa
   vm.runInContext('sgateI18n.setLanguage("en")',context);
   assert.match(idRow.children[0].children[1].textContent,/Default: Not set.*Example: server-a/);
 });
+
+test("TURN online editor keeps existing passwords on the server and saves added accounts", async () => {
+ const {context,elements}=await page();
+ vm.runInContext('renderConfigFields([{key:"vpn-turn-accounts-file",value:"turn.json",group:"独立 VPN"}],{},"server")',context);
+ const dialog=vm.runInContext('$("vpn-managed-file")',context);dialog.showModal=()=>{dialog.open=true};dialog.close=()=>{dialog.open=false;dialog.listeners.close()};
+ const calls=[];context.api=async(path,options)=>{if(!options)return {path:"turn.json",revision:"v1",users:[{username:"alice",has_password:true}]};calls.push(JSON.parse(options.body));return {path:"turn.json",revision:"v2"}};
+ await vm.runInContext('openVPNManagedFile(configInputs.find(e=>e.key==="vpn-turn-accounts-file"))',context);
+ const model=vm.runInContext('vpnManagedEditor',context);
+ assert.equal(model.rows[0].inputs.password.value,"");assert.equal(model.rows[0].inputs.username.readOnly,true);
+ elements.get("vpn-managed-file-add").listeners.click();
+ model.rows[1].inputs.username.value="bob";model.rows[1].inputs.password.value="temporary-test-password";
+ await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
+ assert.deepEqual(calls[0],{field:"vpn-turn-accounts-file",revision:"v1",users:[{username:"alice",password:"",keep_password:true},{username:"bob",password:"temporary-test-password",keep_password:false}]});
+ assert.equal(dialog.open,false);assert.equal(elements.get("vpn-managed-file-rows").children.length,0);
+});
+
+test("mesh editor creates JSON and requires saving the returned path before reopening", async () => {
+ const {context,elements}=await page();
+ vm.runInContext('renderConfigFields([{key:"vpn-mesh-members-file",value:"",group:"独立 VPN"}],{},"server")',context);
+ const dialog=vm.runInContext('$("vpn-managed-file")',context);dialog.showModal=()=>{dialog.open=true};dialog.close=()=>{dialog.open=false;dialog.listeners.close()};
+ let saved;context.api=async(path,options)=>{if(!options)return {path:""};saved=JSON.parse(options.body);return {path:"/config/members-1.json",revision:"v1"}};
+ await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
+ const row=vm.runInContext('vpnManagedEditor.rows[0]',context);
+ for(const [key,value] of Object.entries({id:"server-a",ip:"10.77.0.1",pool:"10.77.0.64/26",endpoints:"quic://192.0.2.10:8447, tcp://192.0.2.10:8447"}))row.inputs[key].value=value;
+ row.inputs.relay.checked=true;
+ await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
+ assert.equal(saved.create,true);assert.deepEqual(JSON.parse(saved.content),[{id:"server-a",ip:"10.77.0.1",pool:"10.77.0.64/26",endpoints:["quic://192.0.2.10:8447","tcp://192.0.2.10:8447"],relay:true}]);
+ assert.equal(vm.runInContext('configInputs[0].input.value',context),"/config/members-1.json");
+ context.api=()=>{throw new Error("must save pending path first")};
+ await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
+ assert.match(vm.runInContext('configInputs[0].error.textContent',context),/先保存文件路径/);
+ assert.equal(vm.runInContext('configInputs[0].uploadFile.accept',context),".json,application/json");
+});

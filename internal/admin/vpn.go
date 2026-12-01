@@ -11,13 +11,18 @@ import (
 )
 
 var meshConfigExamples = map[string]string{
-	"vpn-mesh-node-id":      "server-a",
-	"vpn-mesh-members-file": "mesh-members.json",
-	"vpn-mesh-udp-listen":   "0.0.0.0:8448",
-	"vpn-mesh-tcp-listen":   "0.0.0.0:8447",
-	"vpn-mesh-ca":           "mesh-ca.pem",
-	"vpn-mesh-cert":         "server-a.pem",
-	"vpn-mesh-key":          "server-a.key",
+	"vpn-mesh-node-id":       "server-a",
+	"vpn-mesh-members-file":  "mesh-members.json",
+	"vpn-turn-listen":        "0.0.0.0:3478",
+	"vpn-turn-tcp-listen":    "0.0.0.0:3478",
+	"vpn-turn-tls-listen":    "0.0.0.0:5349",
+	"vpn-turn-public-ip":     "203.0.113.10",
+	"vpn-turn-accounts-file": "turn-accounts.json",
+	"vpn-mesh-udp-listen":    "0.0.0.0:8448",
+	"vpn-mesh-tcp-listen":    "0.0.0.0:8447",
+	"vpn-mesh-ca":            "mesh-ca.pem",
+	"vpn-mesh-cert":          "server-a.pem",
+	"vpn-mesh-key":           "server-a.key",
 }
 
 func vpnConfigFields(fields []configField, role string) []configField {
@@ -40,7 +45,7 @@ func vpnConfigFields(fields []configField, role string) []configField {
 			}
 			fields = append(fields, configField{Key: s.Key, Value: value, Description: s.Description, Group: "独立 VPN", Validation: ruleForConfig(s.Key)})
 		}
-		if strings.HasPrefix(s.Key, "vpn-mesh-") {
+		if strings.HasPrefix(s.Key, "vpn-mesh-") || strings.HasPrefix(s.Key, "vpn-turn-") {
 			for i := range fields {
 				if fields[i].Key == s.Key {
 					value := s.Default

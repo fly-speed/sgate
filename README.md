@@ -101,6 +101,8 @@ curl --noproxy '*' http://127.0.0.1:9000/
 
 ![客户端 VPN 参数页。VPN 地址右侧是保存和连接测试图标](docs/images/vpn-settings.png)
 
+组网成员表和 TURN 账号文件支持上传及在线创建、添加和删除条目；组网 CA、节点证书及私钥支持上传替换。Unix 安装包提供 `conf/mesh-default` 测试证书套件（server-a、server-b、server-c，不含 CA 私钥），已有目录升级时保留。测试私钥是公开的，正式部署须替换。TURN 参数显示真实默认值及建议示例，公网 IP 需填写实际地址。操作及文件格式见 [组网文件管理和 TURN 默认值](docs/vpn-mesh.md#文件上传与在线管理)。
+
 ## ICE、STUN 与 TURN
 
 在「VPN 参数 → P2P 与 ICE」或 TURN 分类中点击「了解 ICE / STUN / TURN」，可在当前页面打开说明；客户端 VPN 配置向导的 ICE 策略旁也有入口。说明可离线阅读，支持中英文，关闭后继续编辑原表单。

@@ -1,6 +1,7 @@
 package vpn
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
@@ -43,14 +44,12 @@ func LoadTURNAccounts(c *TURNConfig, path string) error {
 	if len(b) > 64*1024 {
 		return errors.New("TURN accounts file too large")
 	}
-	var file struct {
-		Users map[string]string `json:"users"`
-	}
-	if json.Unmarshal(b, &file) != nil || len(file.Users) == 0 || len(file.Users) > 256 {
-		return errors.New("TURN accounts require 1..256 users")
+	users, e := DecodeTURNAccounts(b)
+	if e != nil {
+		return e
 	}
 	c.keys = map[string][]byte{}
-	for username, password := range file.Users {
+	for username, password := range users {
 		if username == "" || len(username) > 128 || len(password) < 12 || len(password) > 1024 {
 			return errors.New("TURN usernames must be 1..128 bytes and passwords 12..1024 bytes")
 		}
@@ -59,6 +58,49 @@ func LoadTURNAccounts(c *TURNConfig, path string) error {
 	c.revision = sha256.Sum256(b)
 	return nil
 }
+
+// DecodeTURNAccounts is shared by the runtime loader and the authenticated editor.
+func DecodeTURNAccounts(data []byte) (map[string]string, error) {
+	var file struct {
+		Users json.RawMessage `json:"users"`
+	}
+	invalid := errors.New("TURN accounts require 1..256 unique users and a file below 64 KiB")
+	if len(data) > 64*1024 || json.Unmarshal(data, &file) != nil {
+		return nil, invalid
+	}
+	d := json.NewDecoder(bytes.NewReader(file.Users))
+	token, err := d.Token()
+	if err != nil || token != json.Delim('{') {
+		return nil, invalid
+	}
+	users := map[string]string{}
+	for d.More() {
+		token, err = d.Token()
+		if err != nil {
+			return nil, invalid
+		}
+		name, ok := token.(string)
+		if !ok {
+			return nil, invalid
+		}
+		if _, ok = users[name]; ok {
+			return nil, invalid
+		}
+		var password string
+		if d.Decode(&password) != nil {
+			return nil, invalid
+		}
+		if name == "" || len(name) > 128 || len(password) < 12 || len(password) > 1024 {
+			return nil, errors.New("TURN usernames must be 1..128 bytes and passwords 12..1024 bytes")
+		}
+		users[name] = password
+	}
+	if _, err = d.Token(); err != nil || len(users) < 1 || len(users) > 256 {
+		return nil, invalid
+	}
+	return users, nil
+}
+
 func (c *TURNConfig) validate() error {
 	if c.Listen == "" && c.TCPListen == "" && c.TLSListen == "" {
 		return errors.New("TURN requires a listener")

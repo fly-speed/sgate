@@ -20,6 +20,7 @@ class InstallTests(unittest.TestCase):
         names = ["Makefile", "LICENSE", "scripts/install.sh", "samples/README.md", "docs/vpn.md", "docs/vpn-udp.md", "scripts/test-vpn-linux.py"]
         names += ["third_party/licenses/" + name + ".LICENSE" for name in ["pion-dtls", "pion-logging", "pion-transport"]]
         names += ["samples/test-tls/" + name for name in ["README.md", "tls-cert.pem", "tls-key.pem"]]
+        names += [str(p.relative_to(ROOT)) for p in (ROOT / "samples/mesh-default").iterdir() if p.is_file()]
         names += [str(p.relative_to(ROOT)) for p in (ROOT / "web/admin").iterdir() if p.is_file()]
         names += [str(p.relative_to(ROOT)) for p in ROOT.glob("sgate-*.cf")]
         names += [str(p.relative_to(ROOT)) for p in ROOT.glob("sgate-*-*.sh")]
@@ -58,6 +59,12 @@ class InstallTests(unittest.TestCase):
             self.assertEqual((self.target / "web/admin" / name).read_bytes(),
                              (self.root / "web/admin" / name).read_bytes())
         self.assertTrue((self.target / "conf/sgate.key").is_file())
+        for node in ["server-a", "server-b", "server-c"]:
+            key = self.target / "conf/mesh-default" / (node + ".key")
+            self.assertEqual(key.read_bytes(), (self.root / "samples/mesh-default" / (node + ".key")).read_bytes())
+            self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+        self.assertTrue((self.target / "conf/mesh-default/mesh-ca.pem").is_file())
+        self.assertFalse((self.target / "conf/mesh-default/mesh-ca.key").exists())
         for name in ["tls-cert.pem", "tls-key.pem"]:
             self.assertTrue((self.target / "conf" / name).is_file())
             self.assertFalse((self.target / "samples/test-tls" / name).exists())
@@ -193,6 +200,16 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0)
             for role in ["client", "server"]:
                 self.assertEqual("./cmd/sgate-" + role in result.stdout, goal in [role, "build"])
+
+
+    def test_mesh_defaults_preserve_customized_directory(self):
+        self.install("install", "server")
+        target = self.target / "conf/mesh-default/server-a.key"
+        target.write_text("customized private key")
+        (self.target / "conf/mesh-default/server-b.key").unlink()
+        self.install("install", "server")
+        self.assertEqual(target.read_text(), "customized private key")
+        self.assertFalse((self.target / "conf/mesh-default/server-b.key").exists())
 
 
 if __name__ == "__main__":

@@ -5,21 +5,27 @@ import (
 	"crypto"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"sgate/internal/configfile"
 	"sgate/internal/tunnel"
+	"sgate/internal/vpn"
 )
 
 const maxVPNServerFile = 256 << 10
 
 type vpnServerFile struct {
-	Path     string `json:"path"`
-	Revision string `json:"revision,omitempty"`
+	Path     string           `json:"path"`
+	Revision string           `json:"revision,omitempty"`
+	Members  []vpn.MeshMember `json:"members,omitempty"`
+	Users    []turnFileUser   `json:"users,omitempty"`
 }
 
 func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
@@ -28,10 +34,11 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Field    string `json:"field"`
-		Revision string `json:"revision"`
-		Content  string `json:"content"`
-		Create   bool   `json:"create"`
+		Field    string          `json:"field"`
+		Revision string          `json:"revision"`
+		Content  string          `json:"content"`
+		Create   bool            `json:"create"`
+		Users    *[]turnFileUser `json:"users,omitempty"`
 	}
 	if r.Method == http.MethodPut && !decode(w, r, &input, 2*maxVPNServerFile+1024) {
 		return
@@ -49,6 +56,47 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodGet {
+		if field := r.URL.Query().Get("field"); field != "" {
+			if field != "vpn-mesh-members-file" && field != "vpn-turn-accounts-file" {
+				problem(w, 400, "无效的 VPN 文件类型")
+				return
+			}
+			path, ok := paths[field]
+			if !ok {
+				problem(w, 400, "无效的 VPN 文件类型")
+				return
+			}
+			file := vpnServerFile{Path: path, Revision: vpnServerFileRevision(path)}
+			if file.Revision != "" {
+				raw, e := regularRead(path, maxVPNServerFile)
+				if e != nil {
+					problem(w, 400, "无法读取 VPN 配置文件")
+					return
+				}
+				defer clear(raw)
+				if field == "vpn-mesh-members-file" {
+					file.Members, e = vpn.DecodeMeshMembers(raw)
+				} else {
+					var users map[string]string
+					users, e = vpn.DecodeTURNAccounts(raw)
+					for name := range users {
+						file.Users = append(file.Users, turnFileUser{Username: name, HasPassword: true})
+					}
+					sort.Slice(file.Users, func(i, j int) bool { return file.Users[i].Username < file.Users[j].Username })
+				}
+				if e != nil {
+					problem(w, 400, "VPN JSON 文件格式或条目无效")
+					return
+				}
+			} else if path != "" {
+				if _, e := os.Lstat(path); !os.IsNotExist(e) {
+					problem(w, 400, "无法读取 VPN 配置文件")
+					return
+				}
+			}
+			reply(w, 200, file)
+			return
+		}
 		files := make(map[string]vpnServerFile, len(paths))
 		for field, path := range paths {
 			revision := vpnServerFileRevision(path)
@@ -64,10 +112,27 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	path := paths[input.Field]
 	current := vpnServerFileRevision(path)
-	creating := input.Create && (input.Field == "vpn-tls-cert" || input.Field == "vpn-tls-key")
+	creating := input.Create && (input.Field == "vpn-tls-cert" || input.Field == "vpn-tls-key" || managedVPNFile(input.Field))
 	if (creating && current != "") || (!creating && current == "") || current != input.Revision {
-		problem(w, 409, "VPN 文件或路径已变化，或文件不可覆盖，请重新打开向导")
+		if managedVPNFile(input.Field) {
+			problem(w, 409, "VPN 文件或路径已变化，请关闭后重新打开文件管理。")
+		} else {
+			problem(w, 409, "VPN 文件或路径已变化，或文件不可覆盖，请重新打开向导")
+		}
 		return
+	}
+	if input.Users != nil {
+		if input.Field != "vpn-turn-accounts-file" || input.Content != "" {
+			problem(w, 400, "无效的 VPN 文件类型")
+			return
+		}
+		content, e := encodeTURNFileUsers(*input.Users, path, current != "")
+		if e != nil {
+			problem(w, 400, "TURN 账号无效：账号不可重复，密码须为 12～1024 字节")
+			return
+		}
+		input.Content = string(content)
+		defer clear(content)
 	}
 	data, message := validateVPNServerFile(input.Field, input.Content)
 	if message != "" {
@@ -95,7 +160,7 @@ func (h *Handler) createVPNServerFile(field string, data []byte) (string, error)
 	if err != nil {
 		return "", err
 	}
-	f, err := os.CreateTemp(dir, field+"-*.pem")
+	f, err := os.CreateTemp(dir, field+"-*"+vpnFileExtension(field))
 	if err != nil {
 		return "", err
 	}
@@ -139,23 +204,29 @@ func validateVPNServerFile(field, content string) ([]byte, string) {
 		}
 		defer clear(key)
 		return append(hex.AppendEncode(nil, key), '\n'), ""
-	case "vpn-tls-cert":
+	case "vpn-tls-cert", "vpn-mesh-ca", "vpn-mesh-cert":
 		data := []byte(content)
 		chain := bytes.TrimSpace(data)
 		if len(chain) == 0 {
 			return nil, "请上传有效的 PEM 证书"
 		}
+		hasCA := false
 		for len(chain) != 0 {
 			block, rest := pem.Decode(chain)
 			if !bytes.HasPrefix(chain, []byte("-----BEGIN CERTIFICATE-----")) || block == nil || block.Type != "CERTIFICATE" {
 				return nil, "请上传有效的 PEM 证书"
 			}
-			if _, err := x509.ParseCertificate(block.Bytes); err != nil {
+			cert, err := x509.ParseCertificate(block.Bytes)
+			if err != nil {
 				return nil, "请上传有效的 PEM 证书"
 			}
+			hasCA = hasCA || cert.IsCA
 			chain = bytes.TrimSpace(rest)
 		}
-	case "vpn-tls-key":
+		if field == "vpn-mesh-ca" && !hasCA {
+			return nil, "请上传有效的 CA 证书"
+		}
+	case "vpn-tls-key", "vpn-mesh-key":
 		raw := []byte(content)
 		defer clear(raw)
 		block, rest := pem.Decode(raw)
@@ -180,8 +251,76 @@ func validateVPNServerFile(field, content string) ([]byte, string) {
 			}
 		}
 		return nil, "请上传有效的未加密 PEM 私钥"
+	case "vpn-mesh-members-file":
+		if _, err := vpn.DecodeMeshMembers([]byte(content)); err != nil {
+			return nil, "成员表无效：请检查节点身份、IPv4 地址、地址池和外层端点"
+		}
+	case "vpn-turn-accounts-file":
+		if _, err := vpn.DecodeTURNAccounts([]byte(content)); err != nil {
+			return nil, "TURN 账号无效：账号不可重复，密码须为 12～1024 字节"
+		}
 	default:
 		return nil, "无效的 VPN 文件类型"
 	}
 	return []byte(content), ""
+}
+
+type turnFileUser struct {
+	Username     string `json:"username"`
+	Password     string `json:"password,omitempty"`
+	KeepPassword bool   `json:"keep_password,omitempty"`
+	HasPassword  bool   `json:"has_password,omitempty"`
+}
+
+func managedVPNFile(field string) bool {
+	switch field {
+	case "vpn-mesh-members-file", "vpn-turn-accounts-file", "vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key":
+		return true
+	}
+	return false
+}
+func vpnFileExtension(field string) string {
+	if field == "vpn-mesh-members-file" || field == "vpn-turn-accounts-file" {
+		return ".json"
+	}
+	return ".pem"
+}
+func encodeTURNFileUsers(rows []turnFileUser, path string, existing bool) ([]byte, error) {
+	old := map[string]string{}
+	if existing {
+		raw, e := regularRead(path, maxVPNServerFile)
+		if e != nil {
+			return nil, e
+		}
+		defer clear(raw)
+		old, e = vpn.DecodeTURNAccounts(raw)
+		if e != nil {
+			return nil, e
+		}
+	}
+	users := map[string]string{}
+	for _, row := range rows {
+		if _, ok := users[row.Username]; ok {
+			return nil, errors.New("duplicate username")
+		}
+		password := row.Password
+		if row.KeepPassword {
+			if password != "" || old[row.Username] == "" {
+				return nil, errors.New("missing retained password")
+			}
+			password = old[row.Username]
+		}
+		users[row.Username] = password
+	}
+	data, e := json.Marshal(struct {
+		Users map[string]string `json:"users"`
+	}{users})
+	if e != nil {
+		return nil, e
+	}
+	if _, e = vpn.DecodeTURNAccounts(data); e != nil {
+		clear(data)
+		return nil, e
+	}
+	return data, nil
 }

@@ -275,7 +275,7 @@ function renderConfigFields(fields, runtime, role) {
     const description = document.createElement("small");
     description.id = id + "-help";
     localText(description, () => (configDescription(field, configRole) +
-      (field.key.startsWith("vpn-mesh-") && field.default !== undefined
+      ((field.key.startsWith("vpn-mesh-") || field.key.startsWith("vpn-turn-")) && field.default !== undefined
         ? " · " + t("默认值：") + (field.default === "" ? t("未设置") : field.default) + (field.example ? " · " + t("示例：") + field.example : "") : "") +
       (field.validation?.hint ? " · " + t(field.validation.hint) : "") +
       (["noise-min-bytes", "noise-max-bytes"].includes(field.key)
@@ -345,7 +345,7 @@ function renderConfigFields(fields, runtime, role) {
     }
     input.id = id;
     input.name = field.key;
-    if (field.key.startsWith("vpn-mesh-") && field.example) input.placeholder = field.example;
+    if ((field.key.startsWith("vpn-mesh-") || field.key.startsWith("vpn-turn-")) && field.example) input.placeholder = field.example;
     if (field.key === "vpn-ip-whitelist") {
       localAttr(input, "placeholder", () => t("例如：192.0.2.10,198.51.100.0/24,203.0.113.10-203.0.113.20"));
     }
@@ -395,7 +395,7 @@ function renderConfigFields(fields, runtime, role) {
     saveButton.addEventListener("click", () => saveConfigField(entry));
     configInputs.push(entry);
     if (configRole === "client" && field.key === "key-file") renderClientKeyEditor(editor);
-    if (configRole === "server" && ["vpn-tls-cert", "vpn-tls-key"].includes(field.key)) {
+    if (configRole === "server" && ["vpn-tls-cert", "vpn-tls-key", "vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key", "vpn-mesh-members-file", "vpn-turn-accounts-file"].includes(field.key)) {
       row.classList.toggle("vpn-config-file-row", true);
       renderVPNConfigFileControl(entry, editor);
     }
@@ -1346,13 +1346,79 @@ async function importVPNConfigKey(entry) {
   }
 }
 
+let vpnManagedEditor = null;
+function addVPNManagedRow(model, data = {}) {
+  const row = {element:document.createElement("article"),inputs:{}};
+  row.element.className="vpn-managed-row";
+  const fields=model.mesh?[["id","节点 ID"],["ip","VPN IP"],["pool","客户端地址池"],["endpoints","外层端点（逗号分隔）"],["relay","允许作为中继"]]:[["username","用户名"],["password","密码"]];
+  for(const [key,title] of fields){
+    const label=document.createElement("label"),name=document.createElement("span"),input=document.createElement("input");
+    localText(name,()=>t(title));input.type=key==="relay"?"checkbox":key==="password"?"password":"text";
+    input.autocomplete=key==="password"?"new-password":"off";input.spellcheck=false;
+    if(key==="relay")input.checked=!!data.relay;
+    else input.value=key==="endpoints"?(data.endpoints?.length?data.endpoints.join(", "):data.endpoint||""):data[key]||"";
+    if(key!=="relay")input.required=key!=="password"||!data.has_password;
+    if(key==="password"){input.maxLength=1024;if(data.has_password)localAttr(input,"placeholder",()=>t("留空保留原密码"))}
+    if(key==="username"){input.maxLength=128;input.readOnly=!!data.has_password}
+    if(key==="pool")input.placeholder="10.77.0.64/26";
+    if(key==="endpoints")input.placeholder="quic://192.0.2.10:8447, tcp://192.0.2.10:8447";
+    label.append(name,input);row.inputs[key]=input;row.element.append(label);
+  }
+  row.hasPassword=!!data.has_password;
+  const remove=document.createElement("button");remove.type="button";remove.className="secondary";localText(remove,()=>t("删除"));
+  remove.addEventListener("click",()=>{row.element.remove();model.rows=model.rows.filter(item=>item!==row)});row.element.append(remove);
+  row.removeButton=remove;model.rows.push(row);$("vpn-managed-file-rows").append(row.element);
+}
+async function openVPNManagedFile(entry){
+  if(configSaving||serviceRestarting)return;
+  if(entry.dirty){setConfigError(entry.input,t("请先保存文件路径，再打开在线编辑。"),entry.error);return}
+  const run=epoch;configSaving=true;setConfigBusy(true);
+  try{
+    const file=await api("vpn-server-files?field="+encodeURIComponent(entry.key));
+    if(run!==epoch||!configInputs.includes(entry))return;
+    if(entry.overridden&&!file.revision)throw new Error(t("VPN 文件或路径已变化，或文件不可覆盖，请重新打开向导"));
+    const model={entry,file,mesh:entry.key==="vpn-mesh-members-file",rows:[],busy:false,run};vpnManagedEditor=model;
+    $("vpn-managed-file-rows").replaceChildren();
+    localText($("vpn-managed-file-title"),()=>t(model.mesh?"在线管理组网成员":"在线管理 TURN 账号"));
+    localText($("vpn-managed-file-help"),()=>t(model.mesh?"保存只更新当前服务节点的文件；其它服务节点需同步成员表。应用或重启 VPN 后生效。":"原密码不会返回浏览器；已有账号留空保留密码。密码至少 12 字节，保存后应用或重启 VPN 生效。"));
+    localText($("vpn-managed-file-add"),()=>t(model.mesh?"添加成员":"添加账号"));
+    localText($("vpn-managed-file-status"),()=>file.revision?t("正在编辑已配置文件"):t("保存后创建独立文件；请再保存新路径并应用配置。"));
+    const rows=model.mesh?file.members:file.users;
+    for(const data of rows?.length?rows:[{}])addVPNManagedRow(model,data);
+    $("vpn-managed-file").showModal();
+  }catch(error){if(run===epoch){setConfigError(entry.input,errorText(error),entry.error);notice(()=>errorText(error),true)}}
+  finally{configSaving=false;setConfigBusy(serviceRestarting)}
+}
+$("vpn-managed-file-add").addEventListener("click",()=>{if(vpnManagedEditor&&!vpnManagedEditor.busy)addVPNManagedRow(vpnManagedEditor)});
+$("vpn-managed-file-close").addEventListener("click",()=>{if(!vpnManagedEditor?.busy)$("vpn-managed-file").close()});
+$("vpn-managed-file").addEventListener("cancel",event=>{if(vpnManagedEditor?.busy)event.preventDefault()});
+$("vpn-managed-file").addEventListener("close",()=>{for(const row of vpnManagedEditor?.rows||[])if(row.inputs.password)row.inputs.password.value="";vpnManagedEditor=null;$("vpn-managed-file-rows").replaceChildren()});
+$("vpn-managed-file-form").addEventListener("submit",async event=>{
+  event.preventDefault();const model=vpnManagedEditor;if(!model||model.busy)return;
+  if(!model.rows.length){localText($("vpn-managed-file-status"),()=>t("至少保留一个条目。"));return}
+  model.busy=configSaving=true;setConfigBusy(true);
+  for(const row of model.rows){for(const input of Object.values(row.inputs))input.disabled=true;row.removeButton.disabled=true}
+  for(const id of ["vpn-managed-file-add","vpn-managed-file-save","vpn-managed-file-close"])$(id).disabled=true;
+  try{
+    const payload={field:model.entry.key,revision:model.file.revision||"",...(!model.file.revision?{create:true}:{})};
+    if(model.mesh)payload.content=JSON.stringify(model.rows.map(({inputs:i})=>({id:i.id.value.trim(),ip:i.ip.value.trim(),pool:i.pool.value.trim(),endpoints:i.endpoints.value.split(/[,\n]/).map(v=>v.trim()).filter(Boolean),relay:i.relay.checked})));
+    else payload.users=model.rows.map(({inputs:i,hasPassword})=>({username:i.username.value,password:i.password.value,keep_password:hasPassword&&!i.password.value}));
+    const result=await api("vpn-server-files",{method:"PUT",body:JSON.stringify(payload)});
+    if(model.run!==epoch||!configInputs.includes(model.entry))return;
+    const entry=model.entry;entry.input.value=entry.uploadedPath=result.path;entry.dirty=entry.input.value!==entry.original;
+    invalidateVPNProbe();localText($("pending-label"),()=>entry.dirty?t("有未保存修改"):t("已保存 · 待应用"));
+    notice(()=>t("文件已保存，请保存路径并应用配置。"));$("vpn-managed-file").close();
+  }catch(error){if(model===vpnManagedEditor)localText($("vpn-managed-file-status"),()=>errorText(error))}
+  finally{model.busy=configSaving=false;setConfigBusy(serviceRestarting);for(const row of model.rows){for(const input of Object.values(row.inputs))input.disabled=false;row.removeButton.disabled=false}for(const id of ["vpn-managed-file-add","vpn-managed-file-save","vpn-managed-file-close"])$(id).disabled=false}
+});
+
 function renderVPNConfigFileControl(entry, editor) {
   const controls = document.createElement("div");
   controls.className = "vpn-config-server-file";
   const file = document.createElement("input");
   file.type = "file";
   file.hidden = true;
-  file.accept = ".pem,.crt,.cer,.key";
+  file.accept = ["vpn-mesh-members-file","vpn-turn-accounts-file"].includes(entry.key) ? ".json,application/json" : ".pem,.crt,.cer,.key";
   const upload = document.createElement("button");
   upload.type = "button";
   upload.className = "secondary";
@@ -1370,6 +1436,10 @@ function renderVPNConfigFileControl(entry, editor) {
   entry.uploadFile = file;
   editor.replaceChildren();
   controls.append(entry.input, upload, file);
+  if (["vpn-mesh-members-file","vpn-turn-accounts-file"].includes(entry.key)) {
+    const manage=document.createElement("button");manage.type="button";manage.className="secondary";localText(manage,()=>t("在线创建 / 编辑"));
+    manage.addEventListener("click",()=>openVPNManagedFile(entry));controls.append(manage);
+  }
   editor.append(controls, help, entry.error);
 }
 

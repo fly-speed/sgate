@@ -115,9 +115,20 @@ else
     replace_file "$source_dir/samples/test-tls/tls-key.pem" "$destination/conf/tls-key.pem" 0600
     replace_file "$source_dir/samples/test-tls/tls-cert.pem" "$destination/conf/tls-cert.pem" 0644
 fi
+# Install a coherent test mesh kit only on a fresh path; preserve customized files.
+if [ -d "$source_dir/samples/mesh-default" ] && [ ! -e "$destination/conf/mesh-default" ] && [ ! -L "$destination/conf/mesh-default" ]; then
+    ensure_directory conf/mesh-default 0700
+    for name in mesh-ca.pem server-a.pem server-b.pem server-c.pem README.md; do
+        replace_file "$source_dir/samples/mesh-default/$name" "$destination/conf/mesh-default/$name" 0644
+    done
+    for name in server-a.key server-b.key server-c.key; do
+        replace_file "$source_dir/samples/mesh-default/$name" "$destination/conf/mesh-default/$name" 0600
+    done
+fi
 # Integrated client/server builds also include VPN, so ship its guide and Linux verifier in every role.
 replace_file "$source_dir/docs/vpn.md" "$destination/docs/vpn.md" 0644
 replace_file "$source_dir/docs/vpn-udp.md" "$destination/docs/vpn-udp.md" 0644
+if [ -f "$source_dir/docs/vpn-mesh.md" ]; then replace_file "$source_dir/docs/vpn-mesh.md" "$destination/docs/vpn-mesh.md" 0644; fi
 for name in pion-dtls pion-logging pion-transport; do replace_file "$source_dir/third_party/licenses/$name.LICENSE" "$destination/share/licenses/$name.LICENSE" 0644; done
 replace_file "$source_dir/scripts/test-vpn-linux.py" "$destination/bin/test-vpn-linux.py" 0755
 for name in $assets; do replace_file "$source_dir/web/admin/$name" "$destination/web/admin/$name" 0644; done

@@ -1,6 +1,7 @@
 package vpn
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -130,9 +131,16 @@ func (m *MeshConfig) validate(network netip.Prefix) error {
 			return fmt.Errorf("mesh node certificate: %w", err)
 		}
 	}
+	return m.validateMembers(network)
+}
+
+func (m *MeshConfig) validateMembers(network netip.Prefix) error {
+	if len(m.Members) < 1 || len(m.Members) > 64 {
+		return errors.New("mesh requires 1..64 members")
+	}
 	ids := map[string]bool{}
 	for i, n := range m.Members {
-		if !regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`).MatchString(n.ID) || len(n.ID) > 253 || ids[n.ID] || !meshHost(network, n.IP) || !n.Pool.IsValid() || !n.Pool.Addr().Is4() || n.Pool != n.Pool.Masked() || n.Pool.Bits() < network.Bits() || n.Pool.Bits() > 30 || !network.Contains(n.Pool.Addr()) {
+		if !regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`).MatchString(n.ID) || len(n.ID) > 253 || ids[n.ID] || (!n.IP.Is4() || n.IP.IsUnspecified() || n.IP.IsMulticast() || (network.IsValid() && !meshHost(network, n.IP))) || !n.Pool.IsValid() || !n.Pool.Addr().Is4() || n.Pool != n.Pool.Masked() || (network.IsValid() && n.Pool.Bits() < network.Bits()) || n.Pool.Bits() > 30 || (network.IsValid() && !network.Contains(n.Pool.Addr())) {
 			return errors.New("invalid or duplicate mesh member/address pool")
 		}
 		ids[n.ID] = true
@@ -160,10 +168,30 @@ func (m *MeshConfig) validate(network netip.Prefix) error {
 			}
 		}
 	}
-	if !ids[m.ID] {
+	if m.ID != "" && !ids[m.ID] {
 		return errors.New("local mesh node is absent from members")
 	}
 	return nil
+}
+
+// DecodeMeshMembers validates file structure independently of a node's pending
+// network and certificate settings. Full cross-file checks happen on VPN apply.
+func DecodeMeshMembers(data []byte) ([]MeshMember, error) {
+	var members []MeshMember
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&members); err != nil {
+		return nil, err
+	}
+	var trailing any
+	if err := d.Decode(&trailing); err != io.EOF {
+		return nil, errors.New("mesh members must contain one JSON array")
+	}
+	m := &MeshConfig{Members: members}
+	if err := m.validateMembers(netip.Prefix{}); err != nil {
+		return nil, err
+	}
+	return members, nil
 }
 
 func (n MeshMember) endpoints() []string {

@@ -57,7 +57,7 @@ trap 'rm -rf "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
 package=$stage/$name
 mkdir -p "$package/bin" "$package/scripts" "$package/docs" "$package/web/admin" \
-    "$package/third_party/go-service" "$package/third_party/gin-service" "$package/third_party/licenses" "$package/samples/test-tls"
+    "$package/third_party/go-service" "$package/third_party/gin-service" "$package/third_party/licenses" "$package/samples/test-tls" "$package/samples/mesh-default"
 
 GOOS=$goos GOARCH=$arch CGO_ENABLED=0 make -C "$root" client server \
     BINDIR="$package/bin" MOD="${MOD:-readonly}"
@@ -65,14 +65,18 @@ GOOS=$goos GOARCH=$arch CGO_ENABLED=0 make -C "$root" client server \
 for file in LICENSE sgate-client.cf sgate-server.cf sgate-proxies.json \
     sgate-client-start.sh sgate-client-stop.sh sgate-server-start.sh sgate-server-stop.sh \
     client-alone.sh server-alone.sh \
-    scripts/install.sh scripts/test-vpn-linux.py sgate-server-reset-admin.sh sgate-client-reset-admin.sh docs/vpn.md docs/vpn-udp.md \
+    scripts/install.sh scripts/test-vpn-linux.py sgate-server-reset-admin.sh sgate-client-reset-admin.sh docs/vpn.md docs/vpn-udp.md docs/vpn-mesh.md \
     web/admin/index.html web/admin/app.css web/admin/i18n.js web/admin/app.js \
     third_party/go-service/LICENSE third_party/gin-service/LICENSE \
     third_party/licenses/pion-dtls.LICENSE third_party/licenses/pion-logging.LICENSE third_party/licenses/pion-transport.LICENSE \
     samples/README.md samples/ssh-client.cf samples/ssh-server.cf samples/vpn-client.cf samples/vpn-server.cf \
     samples/web-client.cf samples/sgate-proxies.json samples/sgate-accounts.json samples/sgate-reverse-accounts.json \
     samples/sshc-start.sh samples/sshc-stop.sh samples/sshd-start.sh samples/sshd-stop.sh \
-    samples/test-tls/README.md samples/test-tls/tls-cert.pem samples/test-tls/tls-key.pem; do
+    samples/test-tls/README.md samples/test-tls/tls-cert.pem samples/test-tls/tls-key.pem \
+    samples/mesh-default/README.md samples/mesh-default/mesh-ca.pem \
+    samples/mesh-default/server-a.pem samples/mesh-default/server-a.key \
+    samples/mesh-default/server-b.pem samples/mesh-default/server-b.key \
+    samples/mesh-default/server-c.pem samples/mesh-default/server-c.key; do
     cp "$root/$file" "$package/$file"
 done
 

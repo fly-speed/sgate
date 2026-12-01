@@ -3,6 +3,8 @@ package vpn
 import (
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -105,5 +107,28 @@ func TestMeshSnapshotLocalTopologyAndExpiry(t *testing.T) {
 	}
 	if n := find("a"); len(n.Neighbors) != 0 {
 		t.Fatalf("closed local neighbor: %+v", n)
+	}
+}
+
+func TestBundledMeshCertificatesUseDistinctIdentities(t *testing.T) {
+	dir := t.TempDir()
+	members := filepath.Join(dir, "members.json")
+	content := `[{"id":"server-a","ip":"10.77.0.1","pool":"10.77.16.0/24","endpoint":"192.0.2.10:8447"},{"id":"server-b","ip":"10.77.0.2","pool":"10.77.17.0/24","endpoint":"198.51.100.10:8447"},{"id":"server-c","ip":"10.77.0.3","pool":"10.77.18.0/24","endpoint":"203.0.113.10:8447"}]`
+	if err := os.WriteFile(members, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	base := "../../samples/mesh-default"
+	for _, id := range []string{"server-a", "server-b", "server-c"} {
+		m, err := LoadMesh(id, "127.0.0.1:8447", members, filepath.Join(base, "mesh-ca.pem"), filepath.Join(base, id+".pem"), filepath.Join(base, id+".key"), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = m.validate(netip.MustParsePrefix("10.77.0.0/16")); err != nil {
+			t.Fatal(id, err)
+		}
+		m.ID = "other-node"
+		if m.validate(netip.MustParsePrefix("10.77.0.0/16")) == nil {
+			t.Fatal("certificate identity bypass")
+		}
 	}
 }
