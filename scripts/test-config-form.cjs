@@ -5,12 +5,21 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
+function configRows(group) {
+  return group.children.flatMap(child => child.className === "config-row" ? [child] : configRows(child));
+}
+function configRow(group, key) {
+  return configRows(group).find(row => row.children[1]?.children.some(child => child.name === key));
+}
+
 async function page() {
   const elements = new Map();
   const allElements = [];
   function element() {
     const item = {
       children: [],
+      style: {},
+      dataset: {},
       disabled: false,
       setCustomValidity(message) {
         this.validationMessage = message;
@@ -44,6 +53,7 @@ async function page() {
   const context = vm.createContext({
     document: {
       createElement: element,
+      createElementNS: element,
       getElementById(id) {
         if (!elements.has(id)) elements.set(id, element());
         return elements.get(id);
@@ -1986,7 +1996,7 @@ async function vpnProbePage() {
 test("VPN connection button tests unsaved values and displays results without saving", async () => {
   const {context,elements}=await vpnProbePage();
   const vpnGroup = elements.get("config-fields").children.find(group => group.configSection === "vpn");
-  const [,modeRow,serverRow] = vpnGroup.children;
+  const modeRow = configRow(vpnGroup,"vpn-mode"), serverRow = configRow(vpnGroup,"vpn-server");
   assert.equal(modeRow.children[1].children[0],vm.runInContext('vpnModeRow.input',context));
   assert.equal(serverRow.children[1].children[0],vm.runInContext('vpnServerRow.input',context));
   const [save, probe] = serverRow.children[2].children;
@@ -2139,8 +2149,8 @@ test("VPN fields distinguish live saves from apply-required settings", async () 
  ];
  vm.runInContext('renderConfigFields(fields,{cli_overrides:[]},"server")',context);
  const group=elements.get("config-fields").children[0];
- assert.match(group.children[1].children[0].children.at(-1).textContent,/保存后立即生效/);
- assert.match(group.children[2].children[0].children.at(-1).textContent,/应用后生效/);
+ assert.match(configRow(group,"vpn-noise-rate").children[0].children.at(-1).textContent,/保存后立即生效/);
+ assert.match(configRow(group,"vpn-mtu").children[0].children.at(-1).textContent,/应用后生效/);
 });
 
 for (const role of ["client", "server"]) test(`${role} VPN rows show scoped restart icons and preserve unsaved drafts`, async () => {
@@ -2153,13 +2163,13 @@ for (const role of ["client", "server"]) test(`${role} VPN rows show scoped rest
  vm.runInContext(`revision="saved-version";renderConfigFields(fields,{vpn_restart_supported:true,cli_overrides:["vpn-network"]},${JSON.stringify(role)});
    var mtuEntry=configInputs.find(entry=>entry.key==="vpn-mtu"); mtuEntry.input.value="1200";mtuEntry.dirty=true`,context);
  const group=elements.get("config-fields").children.find(group => group.configSection === "vpn");
- assert.match(group.children[1].children[0].children.at(-1).textContent,/保存后自动重连/);
+ assert.match(configRow(group,"vpn-server").children[0].children.at(-1).textContent,/保存后自动重连/);
  assert.equal(group.children[0].children.length,0);
- assert.equal(group.children[1].children.at(-1).type,"button");
- assert.equal(group.children[4].children.at(-1).type,"button");
+ assert.equal(configRow(group,"vpn-server").children.at(-1).type,"button");
+ assert.equal(configRow(group,"vpn-network").children.at(-1).type,"button");
  assert.equal(vm.runInContext('vpnRestartButtons.length',context),2);
- const restart = group.children[2].children.at(-1).children[1];
- const otherRestart = group.children[3].children.at(-1).children[1];
+ const restart = configRow(group,"vpn-mtu").children.at(-1).children[1];
+ const otherRestart = configRow(group,"vpn-key-file").children.at(-1).children[1];
  assert.match(restart["aria-label"],/vpn-mtu/);
  assert.equal(restart.className,"secondary config-save");
  assert.match(restart.innerHTML,/<svg/);
@@ -3295,7 +3305,7 @@ test("client/server parameter descriptions and VPN wizard help switch languages 
     for (const lang of ["zh-CN","en","zh-CN"]) {
       vm.runInContext(`sgateI18n.setLanguage(${JSON.stringify(lang)})`,context);
       const group = elements.get("config-fields").children.find(item=>item.configSection==="vpn");
-      for (const row of group.children.slice(1).filter(row=>row.className==="config-row")) {
+      for (const row of configRows(group)) {
         const description = row.children[0].children[1].textContent;
         assert.doesNotMatch(description,/English file comment/);
         if(lang==="en") assert.doesNotMatch(description,/\p{Script=Han}/u);
@@ -3332,7 +3342,7 @@ test("client whitelist is prominent, editable and saved through VPN settings", a
   assert.equal(order.indexOf("vpn-ip-whitelist"),order.indexOf("vpn-server")+1);
   const entry = vm.runInContext('configInputs.find(entry=>entry.key==="vpn-ip-whitelist")',context);
   const group = elements.get("config-fields").children.find(item=>item.configSection==="vpn");
-  const label = group.children.find(row=>row.children?.[1]?.children?.includes(entry.input)).children[0].children[0];
+  const label = configRow(group,"vpn-ip-whitelist").children[0].children[0];
   assert.equal(label.textContent,"IP 直连白名单");
   assert.match(entry.input.placeholder,/192\.0\.2\.10.*198\.51\.100\.0\/24.*203\.0\.113\.10-203\.0\.113\.20/);
   vm.runInContext('sgateI18n.setLanguage("en")',context);
@@ -3352,4 +3362,114 @@ test("client whitelist is prominent, editable and saved through VPN settings", a
   entry.input.listeners.input();
   await vm.runInContext('saveConfigField(configInputs.find(entry=>entry.key==="vpn-ip-whitelist"))',context);
   assert.deepEqual(requests[1].fields,{"vpn-ip-whitelist":""});
+});
+
+test("mesh topology distinguishes live routes, relay hops and advertised links", async () => {
+  const { context } = await page();
+  context.nodes = [
+    {id:"a",self:true,online:true},
+    {id:"b",online:true,hops:2,next_hop:"c"},
+    {id:"c",online:true,hops:1,relay:true,transport:"udp",topology_known:true,neighbors:["a","b","d","missing","c"]},
+    {id:"d",online:false},
+    {id:"c",online:false},
+  ];
+  const model = JSON.parse(vm.runInContext("JSON.stringify(meshTopologyModel(nodes))", context));
+  assert.equal(model.nodes.length,4);
+  assert.equal(model.self.id,"a");
+  assert.deepEqual(model.edges.slice().sort((a,b)=>a.kind.localeCompare(b.kind)),[
+    {from:"a",to:"c",kind:"direct",transport:"udp"},
+    {from:"c",to:"b",kind:"relay",transport:""},
+    {from:"c",to:"d",kind:"reported",transport:""},
+  ].sort((a,b)=>a.kind.localeCompare(b.kind)));
+  assert.equal(model.nodes.find(n=>n.id==="d").online,false);
+});
+
+test("mesh diagram preserves selection across polling and handles unavailable mesh", async () => {
+  const { context, elements } = await page();
+  context.view = {enabled:true,role:"server",mesh_nodes:[{id:"<a>",self:true,online:true,ip:"10.89.0.1"},{id:"b",online:true,hops:1,transport:"wss"}]};
+  vm.runInContext("renderVPNMeshTopology(view)",context);
+  const container=elements.get("vpn-mesh-topology");
+  assert.equal(container.hidden,false);
+  const canvas=container.children[2].children[0];
+  const button=canvas.children.find(n=>n.dataset.meshNode==="b");
+  button.listeners.click();
+  vm.runInContext("renderVPNMeshTopology(view)",context);
+  assert.equal(container.children[2].children[0],canvas);
+  assert.equal(vm.runInContext("vpnMeshView.selected",context),"b");
+  vm.runInContext("view.mesh_nodes[1].online=false; renderVPNMeshTopology(view)",context);
+  assert.equal(vm.runInContext("vpnMeshView.selected",context),"b");
+  const details=container.children[3].children[1];
+  assert.equal(details.children[3].textContent,"本节点不可达");
+  vm.runInContext("drawChart = () => {}",context);
+  vm.runInContext('sgateI18n.setLanguage("en")',context);
+  assert.equal(details.children[3].textContent,"Unreachable from here");
+  assert.equal(details.children[11].textContent,"Disabled");
+  vm.runInContext('sgateI18n.setLanguage("zh-CN")',context);
+  assert.equal(container.children[2].children[0].children[1].children[0].textContent,"<a>");
+  vm.runInContext('renderVPNMeshTopology({enabled:true,role:"server",mesh_nodes:[{id:"legacy",online:true}]})',context);
+  assert.equal(container.children[1].textContent,"服务端未提供本节点标识，请更新服务端。");
+  vm.runInContext('renderVPNMeshTopology({enabled:true,role:"server"})',context);
+  assert.equal(container.children[1].textContent,"服务节点组网尚未运行或未配置。");
+  vm.runInContext('renderVPNMeshTopology({enabled:true,role:"client"})',context);
+  assert.equal(container.hidden,true);
+});
+
+test("mesh layout keeps the local node visible as the membership grows to 64", async () => {
+  const {context} = await page();
+  vm.runInContext(`
+    const local = {id:"self",self:true,online:true};
+    renderVPNMeshTopology({enabled:true,role:"server",mesh_nodes:[local]});
+    const oldY = vpnMeshView.positions.get("self").y;
+    const oldScroll = vpnMeshView.scroll.scrollTop;
+    renderVPNMeshTopology({enabled:true,role:"server",mesh_nodes:[local,...Array.from({length:63},(_,i)=>({id:"node-"+i,online:true,hops:1}))]});
+    if(vpnMeshView.positions.size !== 64 || vpnMeshView.positions.get("self").y-vpnMeshView.scroll.scrollTop !== oldY-oldScroll) throw new Error("local node lost its viewport position");
+  `,context);
+});
+
+for (const role of ["client", "server"]) test(`${role} VPN categories cover current options in small, translated groups`, async () => {
+  const {context,elements} = await page();
+  const source = fs.readFileSync(path.join(__dirname,"../internal/vpn/settings.go"),"utf8").split("var legacyServerFileOptions")[0];
+  const [common, rest] = source.split('if role == "server"');
+  const split = rest.indexOf('\n\treturn append(s,');
+  const roleSource = common + (role === "server" ? rest.slice(0,split) : rest.slice(split));
+  const keys = [...roleSource.matchAll(/(?:Setting)?\{\s*"(vpn-[\w-]+)"/g)].map(match=>match[1]);
+  assert.ok(keys.length>20);
+  context.options = keys.map(key=>({key,value:"",group:"独立 VPN"}));
+  vm.runInContext(`renderConfigFields(options,{},${JSON.stringify(role)}); drawChart=()=>{}`,context);
+  const group=elements.get("config-fields").children.find(item=>item.configSection==="vpn");
+  const categories=group.children.filter(item=>item.className==="config-subgroup");
+  assert.equal(configRows(group).length,keys.length);
+  assert.equal(categories[0].dataset.vpnCategory,"basic");
+  for(const category of categories){
+    assert.ok(category.children.length>=2 && category.children.length<=6,category.children[0].textContent);
+    assert.notEqual(category.dataset.vpnCategory,"other");
+    assert.equal(category.open,category.dataset.vpnCategory==="basic");
+  }
+  vm.runInContext('sgateI18n.setLanguage("en")',context);
+  for(const category of categories) assert.doesNotMatch(category.children[0].textContent,/\p{Script=Han}/u);
+  assert.equal(vm.runInContext('configEdits && Object.keys(configEdits()).length',context),0);
+});
+
+test("VPN categories retain role-specific expansion, expose unknown fields and reveal invalid drafts", async () => {
+  const {context,elements} = await page();
+  context.options=[{key:"vpn-mode",value:"only",group:"独立 VPN"},{key:"vpn-mtu",value:"1280",group:"独立 VPN",validation:{type:"integer",min:576,max:1500}},{key:"vpn-future-setting",value:"keep",group:"独立 VPN"}];
+  vm.runInContext('renderConfigFields(options,{},"client")',context);
+  const getCategories=()=>elements.get("config-fields").children.find(item=>item.configSection==="vpn").children.slice(1);
+  let categories=getCategories();
+  assert.equal(categories.at(-1).dataset.vpnCategory,"other");
+  categories[1].open=true;categories[1].listeners.toggle();
+  vm.runInContext('renderConfigFields(options,{},"server")',context);
+  assert.equal(getCategories()[1].open,false);
+  vm.runInContext('renderConfigFields(options,{},"client")',context);
+  assert.equal(getCategories()[1].open,true);
+  const entry=vm.runInContext('configInputs.find(e=>e.key==="vpn-mtu")',context);
+  entry.groups.forEach(group=>group.open=false);
+  entry.input.value="invalid";entry.dirty=true;
+  vm.runInContext('validateConfigForm()',context);
+  assert.ok(entry.groups.every(group=>group.open));
+  assert.equal(entry.input.focused,true);
+  entry.groups.forEach(group=>group.open=false);
+  vm.runInContext('showConfigSaveError({message:"invalid",fieldErrors:{"vpn-mtu":"无效参数"}})',context);
+  assert.ok(entry.groups.every(group=>group.open));
+  assert.equal(entry.input.value,"invalid");
 });

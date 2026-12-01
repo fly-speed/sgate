@@ -23,6 +23,8 @@ type meshRoute struct {
 }
 type meshRouteTable struct{ routes map[string]meshRoute }
 
+const meshTopologyTTL = 15 * time.Second
+
 func (m *MeshConfig) routingMembers() []MeshMember {
 	nodes := append([]MeshMember(nil), m.Members...)
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID < nodes[j].ID })
@@ -71,7 +73,7 @@ func (m *meshNetwork) rebuildRoutesLocked() {
 		}
 		for _, via := range nodes {
 			l := m.links[via.ID]
-			if !via.Relay || l == nil || !l.routing || l.conn.Context().Err() != nil || now.Sub(l.topologyAt) > 15*time.Second || l.topology&(uint64(1)<<index) == 0 {
+			if !via.Relay || l == nil || !l.routing || l.conn.Context().Err() != nil || now.Sub(l.topologyAt) > meshTopologyTTL || l.topology&(uint64(1)<<index) == 0 {
 				continue
 			}
 			table.routes[dst.ID] = meshRoute{l, via.ID, 2}

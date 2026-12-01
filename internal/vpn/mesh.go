@@ -30,14 +30,18 @@ type meshNetwork struct {
 	dialTransport meshDialFunc
 }
 type MeshSnapshot struct {
-	ID        string `json:"id"`
-	IP        string `json:"ip"`
-	Endpoint  string `json:"endpoint"`
-	Online    bool   `json:"online"`
-	Error     string `json:"error,omitempty"`
-	Transport string `json:"transport,omitempty"`
-	NextHop   string `json:"next_hop,omitempty"`
-	Hops      int    `json:"hops,omitempty"`
+	Self          bool     `json:"self,omitempty"`
+	Relay         bool     `json:"relay,omitempty"`
+	TopologyKnown bool     `json:"topology_known,omitempty"`
+	Neighbors     []string `json:"neighbors,omitempty"`
+	ID            string   `json:"id"`
+	IP            string   `json:"ip"`
+	Endpoint      string   `json:"endpoint"`
+	Online        bool     `json:"online"`
+	Error         string   `json:"error,omitempty"`
+	Transport     string   `json:"transport,omitempty"`
+	NextHop       string   `json:"next_hop,omitempty"`
+	Hops          int      `json:"hops,omitempty"`
 }
 
 func (m *meshNetwork) close() {
@@ -63,9 +67,26 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []MeshSnapshot
+	nodes := s.cfg.Mesh.routingMembers()
+	now := time.Now()
 	for _, n := range s.cfg.Mesh.Members {
-		snapshot := MeshSnapshot{ID: n.ID, IP: n.IP.String(), Endpoint: n.endpoints()[0], Online: n.ID == s.cfg.Mesh.ID || m.links[n.ID] != nil, Error: m.lastError[n.ID]}
-		if route, ok := m.route(n.ID); ok {
+		snapshot := MeshSnapshot{ID: n.ID, IP: n.IP.String(), Endpoint: n.endpoints()[0], Self: n.ID == s.cfg.Mesh.ID, Relay: n.Relay, Online: n.ID == s.cfg.Mesh.ID, Error: m.lastError[n.ID]}
+		if snapshot.Self {
+			snapshot.TopologyKnown = true
+			for _, peer := range nodes {
+				if l := m.links[peer.ID]; peer.ID != n.ID && l != nil && l.conn.Context().Err() == nil {
+					snapshot.Neighbors = append(snapshot.Neighbors, peer.ID)
+				}
+			}
+		} else if l := m.links[n.ID]; l != nil && l.routing && l.conn.Context().Err() == nil && !l.topologyAt.IsZero() && now.Sub(l.topologyAt) <= meshTopologyTTL {
+			snapshot.TopologyKnown = true
+			for index, peer := range nodes {
+				if peer.ID != n.ID && l.topology&(uint64(1)<<index) != 0 {
+					snapshot.Neighbors = append(snapshot.Neighbors, peer.ID)
+				}
+			}
+		}
+		if route, ok := m.route(n.ID); ok && (route.hops == 1 || (!route.link.topologyAt.IsZero() && now.Sub(route.link.topologyAt) <= meshTopologyTTL)) {
 			snapshot.Online = true
 			snapshot.NextHop = route.next
 			snapshot.Hops = route.hops

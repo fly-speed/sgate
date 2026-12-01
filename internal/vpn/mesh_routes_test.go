@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/netip"
 	"testing"
+	"time"
 )
 
 func TestMeshTransitRejectsUntrustedRouterAndNestedControl(t *testing.T) {
@@ -57,5 +58,52 @@ func TestMeshTopologyDoesNotOfferUnnegotiatedTransit(t *testing.T) {
 	}
 	if r, ok := m.route("b"); !ok || r.hops != 1 {
 		t.Fatal("direct legacy connectivity was lost")
+	}
+}
+
+func TestMeshSnapshotLocalTopologyAndExpiry(t *testing.T) {
+	members := []MeshMember{{ID: "b", Endpoint: "quic://b:443"}, {ID: "c", Relay: true, Endpoint: "quic://c:443"}, {ID: "a", Endpoint: "quic://a:443"}}
+	s := &Server{cfg: Config{Mesh: &MeshConfig{ID: "a", Members: members}}}
+	m := &meshNetwork{s: s, links: map[string]*overlayLink{}}
+	s.mesh = m
+	a, b := net.Pipe()
+	conn := newRecordConnection(a)
+	t.Cleanup(func() { b.Close(); conn.CloseWithError(0, "test") })
+	link := newOverlayTransportLink(conn, conn.control, &Stats{})
+	link.routing, link.topology, link.topologyAt = true, 3, time.Now() // Sorted IDs a,b,c: C advertises A and B.
+	m.links["c"] = link
+	m.rebuildRoutesLocked()
+	find := func(id string) MeshSnapshot {
+		t.Helper()
+		for _, n := range s.MeshNodes() {
+			if n.ID == id {
+				return n
+			}
+		}
+		t.Fatalf("missing node %s", id)
+		return MeshSnapshot{}
+	}
+	if n := find("a"); !n.Self || !n.Online || !n.TopologyKnown || len(n.Neighbors) != 1 || n.Neighbors[0] != "c" {
+		t.Fatalf("local snapshot: %+v", n)
+	}
+	if n := find("b"); !n.Online || n.Hops != 2 || n.NextHop != "c" || n.TopologyKnown {
+		t.Fatalf("relay snapshot: %+v", n)
+	}
+	if n := find("c"); !n.Relay || !n.Online || n.Hops != 1 || !n.TopologyKnown || len(n.Neighbors) != 2 || n.Neighbors[0] != "a" || n.Neighbors[1] != "b" {
+		t.Fatalf("neighbor snapshot: %+v", n)
+	}
+	link.topologyAt = time.Now().Add(-meshTopologyTTL - time.Second)
+	if n := find("c"); !n.Online || n.TopologyKnown || len(n.Neighbors) != 0 {
+		t.Fatalf("expired direct snapshot: %+v", n)
+	}
+	if n := find("b"); n.Online || n.Hops != 0 {
+		t.Fatalf("expired relay snapshot: %+v", n)
+	}
+	conn.CloseWithError(0, "test")
+	if n := find("c"); n.Online {
+		t.Fatalf("closed link snapshot: %+v", n)
+	}
+	if n := find("a"); len(n.Neighbors) != 0 {
+		t.Fatalf("closed local neighbor: %+v", n)
 	}
 }

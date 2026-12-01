@@ -52,6 +52,33 @@ function configSectionForField(field) {
   return "connection";
 }
 
+// Keep VPN editors small without changing option names or save behavior.
+const vpnParameterSections = [
+  {id:"basic", title:"基础连接与设备", keys:["vpn-mode","vpn-server","vpn-network","vpn-tun-name","vpn-manage-network"]},
+  {id:"listeners", title:"客户端接入监听", keys:["vpn-quic-listen","vpn-udp-listen","vpn-tcp-listen"]},
+  {id:"identity", title:"VPN 身份认证", keys:["vpn-key-file","vpn-require-account","vpn-accounts-file","vpn-credentials-file"]},
+  {id:"certificates", title:"VPN 证书与校验", keys:["vpn-tls-cert","vpn-tls-key","vpn-tls-ca","vpn-tls-skip-verify"]},
+  {id:"routing", title:"路由与 DNS", keys:["vpn-routes","vpn-ip-whitelist","vpn-dns","vpn-dns-service","vpn-block-ipv6"]},
+  {id:"access", title:"访问控制与出口", keys:["vpn-max-clients","vpn-egress-interface","vpn-allow-private","vpn-allow-client-to-client","vpn-internet-egress"]},
+  {id:"peers", title:"P2P 与 ICE", keys:["vpn-peer-mode","vpn-peer-interface","vpn-peer-listen","vpn-ice-policy","vpn-ice-servers-file"]},
+  {id:"mesh", title:"服务节点组网", keys:["vpn-mesh-node-id","vpn-mesh-members-file","vpn-mesh-listen","vpn-mesh-udp-listen","vpn-mesh-tcp-listen"]},
+  {id:"mesh-certificates", title:"组网证书", keys:["vpn-mesh-ca","vpn-mesh-cert","vpn-mesh-key"]},
+  {id:"turn-listeners", title:"TURN 监听与地址", keys:["vpn-turn-listen","vpn-turn-tcp-listen","vpn-turn-tls-listen","vpn-turn-public-ip"]},
+  {id:"turn-auth", title:"TURN 认证与端口", keys:["vpn-turn-realm","vpn-turn-accounts-file","vpn-turn-min-port","vpn-turn-max-port"]},
+  {id:"performance", title:"传输与性能", keys:["vpn-mtu","vpn-queue-max-age","vpn-udp-send-interval","vpn-tcp-notsent-lowat"]},
+  {id:"noise", title:"VPN 白噪音", keys:["vpn-noise-rate","vpn-noise-traffic","vpn-noise-idle","vpn-noise-idle-after"]},
+  {id:"other", title:"其它 VPN 参数", keys:[]},
+];
+function vpnParameterSection(key) {
+  return vpnParameterSections.find(section => section.keys.includes(key)) || vpnParameterSections.at(-1);
+}
+function revealConfigField(entry) {
+  for (const group of entry.groups || []) group.open = true;
+  const control = entry.input || entry.controls?.[0];
+  const group = control?.closest?.("details.config-group");
+  if (group) group.open = true;
+}
+
 function updateNavigationRole(role) {
   const configured = role === "client" || role === "server";
   $("admin-nav").classList.toggle("sectioned-nav", configured);
@@ -128,7 +155,7 @@ function renderConfigFields(fields, runtime, role) {
   container.replaceChildren();
   configInputs = [];
   vpnRestartButtons=[];
-  const groups = new Map();
+  const groups = new Map(), subgroups = new Map();
   const overrides = new Set(runtime.cli_overrides || []);
   for (const field of fields) {
     const section = configRole ? configSectionForField(field) : "";
@@ -146,7 +173,26 @@ function renderConfigFields(fields, runtime, role) {
       group.append(summary);
       container.append(group);
       groups.set(groupKey, group);
+      if (section === "vpn") {
+        const members = fields.filter(candidate => candidate.group === field.group && configSectionForField(candidate) === "vpn");
+        for (const category of vpnParameterSections) {
+          const count = members.filter(candidate => vpnParameterSection(candidate.key) === category).length;
+          if (!count) continue;
+          const subgroup = document.createElement("details");
+          subgroup.className = "config-subgroup";
+          subgroup.dataset.vpnCategory = category.id;
+          const key = groupKey + ":" + category.id;
+          subgroup.open = configGroupOpen.get(key) ?? category.id === "basic";
+          subgroup.addEventListener("toggle", () => configGroupOpen.set(key, subgroup.open));
+          const heading = document.createElement("summary");
+          localText(heading, () => t(category.title) + " (" + count + ")");
+          subgroup.append(heading);
+          group.append(subgroup);
+          subgroups.set(key, subgroup);
+        }
+      }
     }
+    const subgroup = section === "vpn" ? subgroups.get(groupKey + ":" + vpnParameterSection(field.key).id) : null;
     if (field.kind === "proxies") {
       renderProxyMappings(group, field, overrides.has("proxies") || overrides.has("proxies-file"), configRole === "client" && vpnOnly);
       configInputs.at(-1).section = section;
@@ -251,6 +297,7 @@ function renderConfigFields(fields, runtime, role) {
     editor.className = "config-editor";
     editor.append(input, error);
     const entry = {
+      groups: subgroup ? [group, subgroup] : [group],
       rule: field.validation || {},
       error,
       key: field.key,
@@ -299,7 +346,7 @@ function renderConfigFields(fields, runtime, role) {
       if (canRestart) actions.append(vpnRestartButton(field.key));
     }
     row.append(label, editor, actions);
-    group.append(row);
+    (subgroup || group).append(row);
   }
   updateConfigSections();
   updateProxyMappingMode();
@@ -709,9 +756,7 @@ function validateConfigForm(single = null, report = true) {
   if (first && report) {
     // Validation must reveal a collapsed section before focusing its control.
     revealConfigSection(first.section || configInputs.find(entry => entry.key === first.key)?.section);
-    const control = first.input || first.controls?.[0];
-    const group = control?.closest?.("details.config-group");
-    if (group) group.open = true;
+    revealConfigField(first);
     notice(() => first.key + t("：") + t(first.error), true);
     first.input?.focus?.();
     first.input?.reportValidity?.();
@@ -2348,8 +2393,7 @@ function showConfigSaveError(error, selected = null) {
   for (const row of configInputs) {
     if (!row.input || !errors[row.key]) continue;
     setConfigError(row.input,t(errors[row.key]),row.error);
-    const group = row.input.closest?.("details.config-group");
-    if (group) group.open = true;
+    revealConfigField(row);
   }
   notice(() => errorText(error),true);
 }
@@ -2643,7 +2687,114 @@ function vpnObservationText(v) {
   (q.noise_skipped_ticks?" · "+t("噪音暂停/让行采样：")+q.noise_skipped_ticks:"")+
   (q.noise_unsupported_connections?" · "+t("对端不支持白噪音，请更新两端程序：")+q.noise_unsupported_connections:"")+(v.last_error?" · "+v.last_error:"");
 }
+// The diagram is a local view: live routes plus fresh neighbor advertisements.
+// Peer advertisements never turn an unreachable node into a reachable one.
+function meshTopologyModel(input) {
+ const byID=new Map();
+ for(const node of Array.isArray(input)?input:[]){
+  if(node&&typeof node.id==="string"&&node.id&&!byID.has(node.id)&&byID.size<64)byID.set(node.id,node);
+ }
+ const nodes=[...byID.values()].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+ const self=nodes.find(n=>n.self);
+ const edges=new Map(), rank={reported:0,relay:1,direct:2};
+ const add=(from,to,kind,transport="")=>{
+  if(from===to||!byID.has(from)||!byID.has(to))return;
+  const key=JSON.stringify([from,to].sort());
+  if(!edges.has(key)||rank[kind]>rank[edges.get(key).kind])edges.set(key,{from,to,kind,transport});
+ };
+ if(self){
+  for(const n of nodes){
+   if(n.self)continue;
+   if(n.online&&n.hops===1)add(self.id,n.id,"direct",n.transport||"");
+   if(n.online&&n.hops===2){
+    const via=byID.get(n.next_hop);
+    if(via?.online&&via.hops===1&&via.relay)add(via.id,n.id,"relay");
+   }
+   if(n.topology_known&&Array.isArray(n.neighbors))for(const peer of n.neighbors){
+    if(peer!==self.id)add(n.id,peer,"reported");
+   }
+  }
+ }
+ return {nodes,self,edges:[...edges.values()]};
+}
+let vpnMeshView=null;
+function renderVPNMeshTopology(v) {
+ const container=$("vpn-mesh-topology");if(!container)return;
+ const enabled=v?.enabled&&v.role==="server";
+ container.hidden=!enabled;
+ if(!enabled){container.replaceChildren();vpnMeshView=null;return}
+ const model=meshTopologyModel(v.mesh_nodes),key=JSON.stringify([v.generation,model.nodes]);
+ if(vpnMeshView?.key===key)return;
+ const previousSelection=vpnMeshView?.selected,focused=document.activeElement?.dataset?.meshNode;
+ const scrollTop=vpnMeshView?.scroll?.scrollTop;
+ const previousPositions=vpnMeshView?.positions;
+ container.replaceChildren();
+ const heading=document.createElement("div");heading.className="mesh-topology-heading";
+ const title=document.createElement("h3");localText(title,()=>t("服务节点拓扑"));heading.append(title);
+ const count=document.createElement("span");count.className="muted";
+ localText(count,()=>t("节点数：")+model.nodes.length+" · "+t("本节点可达：")+model.nodes.filter(n=>!n.self&&n.online).length);heading.append(count);container.append(heading);
+ if(!model.self){
+  const empty=document.createElement("p");empty.className="muted";
+  localText(empty,()=>t(model.nodes.length?"服务端未提供本节点标识，请更新服务端。":"服务节点组网尚未运行或未配置。"));container.append(empty);
+  vpnMeshView={key};return;
+ }
+ const legend=document.createElement("div");legend.className="mesh-topology-legend";
+ for(const [kind,label] of [["direct","本节点直连"],["relay","中继路径"],["reported","对端通告链路"]]){
+  const item=document.createElement("span"),line=document.createElement("i"),text=document.createElement("span");line.className="mesh-line-key "+kind;line.setAttribute("aria-hidden","true");localText(text,()=>t(label));item.append(line,text);legend.append(item);
+ }
+ container.append(legend);
+ const scroll=document.createElement("div");scroll.className="mesh-map-scroll";scroll.tabIndex=0;
+ localAttr(scroll,"aria-label",()=>t("服务节点拓扑，可滚动查看并选择节点"));
+ const canvas=document.createElement("div");canvas.className="mesh-map";
+ const direct=model.nodes.filter(n=>!n.self&&n.online&&n.hops===1);
+ const far=model.nodes.filter(n=>!n.self&&!direct.includes(n));
+ const height=Math.max(250,Math.max(direct.length,far.length)*94+64),positions=new Map();
+ canvas.style.height=height+"px";
+ for(const [column,nodes] of [[0,[model.self]],[1,direct],[2,far]])nodes.forEach((n,i)=>positions.set(n.id,{x:24+column*324,y:32+(height-64-nodes.length*94)/2+i*94}));
+ const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox",`0 0 960 ${height}`);svg.setAttribute("preserveAspectRatio","none");svg.setAttribute("aria-hidden","true");svg.setAttribute("focusable","false");
+ for(const edge of model.edges){
+  let a=positions.get(edge.from),b=positions.get(edge.to);if(!a||!b)continue;
+  if(a.x>b.x)[a,b]=[b,a];
+  const x1=a.x+256,y1=a.y+37,x2=b.x,y2=b.y+37;
+  const path=document.createElementNS("http://www.w3.org/2000/svg","path");
+  path.setAttribute("d",a.x===b.x?`M ${x1} ${y1} C ${x1+28} ${y1}, ${x1+28} ${y2}, ${x1} ${y2}`:`M ${x1} ${y1} C ${(x1+x2)/2} ${y1}, ${(x1+x2)/2} ${y2}, ${x2} ${y2}`);
+  path.setAttribute("class","mesh-edge "+edge.kind);svg.append(path);
+ }
+ canvas.append(svg);
+ const details=document.createElement("div");details.className="mesh-node-details";details.setAttribute("aria-live","polite");
+ const buttons=new Map();
+ const stateLabel=n=>n.self?t("本节点"):!n.online?t("本节点不可达"):n.hops>1?t("中继可达"):t("直连");
+ const view={key,scroll,positions,selected:model.nodes.some(n=>n.id===previousSelection)?previousSelection:model.self.id};vpnMeshView=view;
+ const select=id=>{
+  view.selected=id;const n=model.nodes.find(n=>n.id===id);if(!n)return;
+  for(const [nodeID,button] of buttons){button.setAttribute("aria-pressed",String(nodeID===id));button.classList.toggle("selected",nodeID===id)}
+  details.replaceChildren();
+  const name=document.createElement("h4");name.textContent=n.id;details.append(name);
+  const list=document.createElement("dl");
+  const route=n.self?()=>t("本节点"):!n.online?()=>t("当前没有可用路径"):()=>[model.self.id,...(n.hops>1?[n.next_hop]:[]),n.id].join(" → ");
+  const fields=[["VPN IP",()=>n.ip||"—"],["连接状态",()=>stateLabel(n)],["当前路径",route],["本节点使用协议",()=>n.self?"—":(n.transport||"—").toUpperCase()],["外层端点",()=>n.endpoint||"—"],["中继能力",()=>t(n.relay?"已启用":"未启用")],["已知相邻节点",()=>n.topology_known?(Array.isArray(n.neighbors)&&n.neighbors.length?n.neighbors.join(", "):t("无")):t("邻接信息暂不可用")]];
+  if(n.error)fields.push(["连接信息",()=>n.error]);
+  for(const [label,value] of fields){const dt=document.createElement("dt"),dd=document.createElement("dd");localText(dt,()=>t(label));localText(dd,value);list.append(dt,dd)}
+  details.append(list);
+ };
+ for(const n of model.nodes){
+  const pos=positions.get(n.id),button=document.createElement("button");button.type="button";button.className="mesh-node"+(n.self?" self":!n.online?" unreachable":n.hops>1?" relayed":"");button.dataset.meshNode=n.id;button.style.left=(pos.x/960*100)+"%";button.style.top=pos.y+"px";
+  localAttr(button,"aria-label",()=>n.id+" · "+(n.ip||"")+" · "+stateLabel(n));button.title=n.id;
+  const name=document.createElement("strong"),ip=document.createElement("span"),status=document.createElement("small");name.textContent=n.id;ip.textContent=n.ip||"—";
+  localText(status,()=>stateLabel(n)+(n.self?"":n.online&&n.hops===1&&n.transport?" · "+n.transport.toUpperCase():n.online&&n.next_hop?" · "+n.next_hop:"")+(n.relay?" · "+t("可中继"):""));
+  button.append(name,ip,status);button.addEventListener("click",()=>select(n.id));buttons.set(n.id,button);canvas.append(button);
+ }
+ scroll.append(canvas);container.append(scroll,details);
+ const note=document.createElement("p");note.className="muted mesh-topology-note";
+ localText(note,()=>t("本节点视角。灰色节点表示当前不可达；对端通告不代表完整集群视图。")+(model.nodes.length===1?" "+t("尚未配置其它服务节点。"):""));container.append(note);
+ select(view.selected);
+ const anchor=previousPositions?.has(view.selected)?view.selected:model.self.id;
+ scroll.scrollTop=scrollTop===undefined?Math.max(0,positions.get(model.self.id).y-160):scrollTop+(previousPositions?.has(anchor)?positions.get(anchor).y-previousPositions.get(anchor).y:0);
+ if(focused&&buttons.has(focused))buttons.get(focused).focus({preventScroll:true});
+}
+
 function renderVPNOverlay(v) {
+ renderVPNMeshTopology(v);
  const container=$("vpn-overlay");if(!container)return;
  container.replaceChildren();
  const nodes=v?.mesh_nodes||[], paths=v?.peer_paths||[];
