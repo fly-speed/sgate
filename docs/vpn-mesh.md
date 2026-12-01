@@ -35,6 +35,22 @@ ICE 策略在尝试 P2P 时使用，不能替代 `vpn-peer-mode = auto`。`all` 
 
 ## 服务端配置
 
+在「VPN 参数 → 服务节点组网」打开「开启服务节点组网」，填写节点 ID 和成员表；监听地址位于「组网监听」，认证文件位于「组网证书」。每项显示真实默认值，未设置的部署信息提供示例占位，示例不会自动写入配置或创建证书。保存后应用配置或重启 VPN 生效；关闭开关会保留已有节点、成员表和证书路径。
+
+| 配置项 | 默认值 | 说明 / 示例 |
+|---|---|---|
+| `vpn-mesh-enabled` | `false` | 显式开启或关闭组网；旧配置省略此项时仍按节点 ID 是否非空决定 |
+| `vpn-mesh-node-id` | 未设置 | 启用时必填且节点间唯一，例如 `server-a`，必须匹配证书 DNS SAN |
+| `vpn-mesh-members-file` | 未设置 | 必须提供真实成员表，例如 `mesh-members.json` |
+| `vpn-mesh-listen` | `0.0.0.0:8447` | QUIC 监听 |
+| `vpn-mesh-udp-listen` | 未设置 | 默认关闭 UDP/DTLS 监听，示例 `0.0.0.0:8448` |
+| `vpn-mesh-tcp-listen` | 未设置 | 默认关闭 TCP/WSS 监听，示例 `0.0.0.0:8447` |
+| `vpn-mesh-ca` | 未设置 | 组网可信 CA，例如 `mesh-ca.pem` |
+| `vpn-mesh-cert` | 未设置 | 本节点组网证书，例如 `server-a.pem` |
+| `vpn-mesh-key` | 未设置 | 本节点证书私钥，例如 `server-a.key` |
+
+新模板显式设置 `vpn-mesh-enabled = false`。升级旧配置时，不会自动写入关闭开关；原来通过节点 ID 启用的组网保持原有行为。显式设置开关后以开关为准；命令行同名选项仍优先于文件。启用时须配置有效成员表和匹配的证书文件，且至少保留一种组网监听。
+
 所有节点配置一致的 `vpn-network` 和成员表，各节点使用独立证书及固定内网 IP。客户端池不能互相重叠，也不能包含任意服务器的节点 IP。
 
 ```json
@@ -58,6 +74,7 @@ vpn-tls-cert = /etc/sgate/vpn-server.pem
 vpn-tls-key = /etc/sgate/vpn-server.key
 vpn-key-file = /etc/sgate/vpn.key
 
+vpn-mesh-enabled = true
 vpn-mesh-node-id = server-a
 vpn-mesh-listen = 0.0.0.0:8447
 vpn-mesh-members-file = mesh-members.json

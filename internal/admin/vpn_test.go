@@ -236,3 +236,38 @@ func TestLegacyServerVPNConfigCanEnableBothModesFromWeb(t *testing.T) {
 		}
 	}
 }
+
+func TestMeshConfigDefaultsAndLegacySwitchView(t *testing.T) {
+	for _, tc := range []struct{ text, enabled string }{
+		{"vpn-mode = only\n", "false"},
+		{"vpn-mesh-node-id = node-a\n", "true"},
+		{"vpn-mesh-node-id = node-a\nvpn-mesh-enabled = false\n", "false"},
+	} {
+		fields, err := configFields(tc.text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields = vpnConfigFields(fields, "server")
+		found := false
+		for _, field := range fields {
+			if strings.HasPrefix(field.Key, "vpn-mesh-") && field.Default == nil {
+				t.Fatalf("no default for %s", field.Key)
+			}
+			if field.Key == "vpn-mesh-enabled" {
+				found = true
+				if field.Value != tc.enabled || *field.Default != "false" || field.Validation.Type != "boolean" {
+					t.Fatalf("switch view: %+v", field)
+				}
+			}
+			if field.Key == "vpn-mesh-listen" && *field.Default != "0.0.0.0:8447" {
+				t.Fatalf("unexpected QUIC default: %+v", field)
+			}
+			if field.Key == "vpn-mesh-node-id" && (*field.Default != "" || field.Example != "server-a") {
+				t.Fatalf("node ID must be a deployment value: %+v", field)
+			}
+		}
+		if !found {
+			t.Fatal("missing mesh switch")
+		}
+	}
+}

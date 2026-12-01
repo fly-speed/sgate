@@ -61,7 +61,8 @@ const vpnParameterSections = [
   {id:"routing", title:"路由与 DNS", keys:["vpn-routes","vpn-ip-whitelist","vpn-dns","vpn-dns-service","vpn-block-ipv6"]},
   {id:"access", title:"访问控制与出口", keys:["vpn-max-clients","vpn-egress-interface","vpn-allow-private","vpn-allow-client-to-client","vpn-internet-egress"]},
   {id:"peers", title:"P2P 与 ICE", keys:["vpn-peer-mode","vpn-peer-interface","vpn-peer-listen","vpn-ice-policy","vpn-ice-servers-file"]},
-  {id:"mesh", title:"服务节点组网", keys:["vpn-mesh-node-id","vpn-mesh-members-file","vpn-mesh-listen","vpn-mesh-udp-listen","vpn-mesh-tcp-listen"]},
+  {id:"mesh", title:"服务节点组网", keys:["vpn-mesh-enabled","vpn-mesh-node-id","vpn-mesh-members-file"]},
+  {id:"mesh-listeners", title:"组网监听", keys:["vpn-mesh-listen","vpn-mesh-udp-listen","vpn-mesh-tcp-listen"]},
   {id:"mesh-certificates", title:"组网证书", keys:["vpn-mesh-ca","vpn-mesh-cert","vpn-mesh-key"]},
   {id:"turn-listeners", title:"TURN 监听与地址", keys:["vpn-turn-listen","vpn-turn-tcp-listen","vpn-turn-tls-listen","vpn-turn-public-ip"]},
   {id:"turn-auth", title:"TURN 认证与端口", keys:["vpn-turn-realm","vpn-turn-accounts-file","vpn-turn-min-port","vpn-turn-max-port"]},
@@ -265,7 +266,7 @@ function renderConfigFields(fields, runtime, role) {
     label.htmlFor = id;
     const name = document.createElement("span");
     name.className = "config-key";
-    localText(name, () => field.key === "vpn-ip-whitelist"
+    localText(name, () => field.key === "vpn-mesh-enabled" ? t("开启服务节点组网") + " (vpn-mesh-enabled)" : field.key === "vpn-ip-whitelist"
       ? t("IP 直连白名单")
       : configRole === "client" && field.key === "username"
       ? t("服务端账号") + " (username)"
@@ -274,6 +275,8 @@ function renderConfigFields(fields, runtime, role) {
     const description = document.createElement("small");
     description.id = id + "-help";
     localText(description, () => (configDescription(field, configRole) +
+      (field.key.startsWith("vpn-mesh-") && field.default !== undefined
+        ? " · " + t("默认值：") + (field.default === "" ? t("未设置") : field.default) + (field.example ? " · " + t("示例：") + field.example : "") : "") +
       (field.validation?.hint ? " · " + t(field.validation.hint) : "") +
       (["noise-min-bytes", "noise-max-bytes"].includes(field.key)
         ? t(" · WS/WSS 为每批负载字节；QUIC 为每秒噪音负载字节，小帧平滑发送，每条隧道独立计速。")
@@ -305,8 +308,14 @@ function renderConfigFields(fields, runtime, role) {
         !field.secret &&
         /^(admin_enabled|master_|app_)/.test(field.key) &&
         ["true", "false", "yes", "no", "y", "n"].includes(field.value));
-    const input = document.createElement(boolean || field.validation?.choices ? "select" : "input");
-    if (boolean || field.validation?.choices) {
+    const meshSwitch = field.key === "vpn-mesh-enabled";
+    const input = document.createElement(!meshSwitch && (boolean || field.validation?.choices) ? "select" : "input");
+    if (meshSwitch) {
+      input.type = "checkbox";
+      input.className = "vpn-mesh-switch";
+      input.setAttribute("role", "switch");
+      input.checked = /^(true|1|t)$/i.test(field.value);
+    } else if (boolean || field.validation?.choices) {
       const values =
         field.validation?.choices ||
         (["true", "false"].includes(field.value)
@@ -336,6 +345,7 @@ function renderConfigFields(fields, runtime, role) {
     }
     input.id = id;
     input.name = field.key;
+    if (field.key.startsWith("vpn-mesh-") && field.example) input.placeholder = field.example;
     if (field.key === "vpn-ip-whitelist") {
       localAttr(input, "placeholder", () => t("例如：192.0.2.10,198.51.100.0/24,203.0.113.10-203.0.113.20"));
     }
@@ -371,6 +381,7 @@ function renderConfigFields(fields, runtime, role) {
       dirty: false,
     };
     input.addEventListener("input", () => {
+      if (meshSwitch) input.value = String(input.checked);
       entry.dirty = input.value !== entry.original;
       if (entry.key === "vpn-mode") updateProxyMappingMode();
       if (entry.key.startsWith("vpn-") || ["key-file","tls-ca"].includes(entry.key)) invalidateVPNProbe();
@@ -1682,7 +1693,10 @@ function syncSavedVPNFields(fields, pending) {
   for (const entry of configInputs) {
     if (!Object.hasOwn(fields, entry.key)) continue;
     entry.original = fields[entry.key];
-    if (!entry.dirty) entry.input.value = entry.original;
+    if (!entry.dirty) {
+      entry.input.value = entry.original;
+      if (entry.key === "vpn-mesh-enabled") entry.input.checked = /^(true|1|t)$/i.test(entry.original);
+    }
     entry.dirty = entry.input.value !== entry.original;
     updateConfigSaveButton(entry, configSaving || serviceRestarting);
   }

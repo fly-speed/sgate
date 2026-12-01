@@ -44,7 +44,8 @@ func Settings(role string) []Setting {
 	}
 	if role == "server" {
 		return append(s,
-			Setting{"vpn-mesh-node-id", "", "集群节点身份，必须匹配证书 DNS SAN；留空关闭组网。", "mesh node ID matching its certificate DNS SAN; empty disables mesh"},
+			Setting{"vpn-mesh-enabled", "false", "开启服务节点组网；关闭后保留节点配置，应用或重启 VPN 后生效。旧配置未设置此项时，仍按节点 ID 是否填写判断。", "enable server mesh; when omitted, legacy configurations use the node ID to determine whether mesh is enabled"},
+			Setting{"vpn-mesh-node-id", "", "本服务节点的唯一身份，必须匹配组网证书 DNS SAN；启用组网时必填。", "unique mesh node ID matching its certificate DNS SAN; required when mesh is enabled"},
 			Setting{"vpn-mesh-listen", "0.0.0.0:8447", "服务端组网 QUIC 独立监听。", "separate QUIC mesh listener"},
 			Setting{"vpn-mesh-udp-listen", "", "服务端组网 UDP/DTLS 双向证书认证监听。", "certificate-authenticated UDP/DTLS mesh listener"},
 			Setting{"vpn-mesh-tcp-listen", "", "服务端组网 TCP/WSS 共用双向 TLS 监听。", "shared mutual TLS TCP/WSS mesh listener"},
@@ -90,6 +91,22 @@ func Settings(role string) []Setting {
 		Setting{"vpn-block-ipv6", "true", "首版不转发 IPv6；将公网 IPv6 导入 TUN 后丢弃，避免绕过 VPN。", "route public IPv6 traffic to the TUN device and drop it to prevent bypass; IPv6 forwarding is not supported"})
 }
 
+// MeshEnabled preserves legacy configurations that enabled mesh by setting an
+// ID. A saved or command-line switch always takes precedence over that fallback.
+func MeshEnabled(fs *flag.FlagSet) bool {
+	explicit := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "vpn-mesh-enabled" {
+			explicit = true
+		}
+	})
+	if explicit {
+		return fs.Lookup("vpn-mesh-enabled").Value.String() == "true"
+	}
+	id := fs.Lookup("vpn-mesh-node-id")
+	return id != nil && id.Value.String() != ""
+}
+
 var legacyServerFileOptions = []string{
 	"vpn-server", "vpn-client-ip", "vpn-tls-ca", "vpn-routes",
 	"vpn-dns", "vpn-dns-service", "vpn-block-ipv6",
@@ -110,7 +127,7 @@ func RegisterFlags(fs *flag.FlagSet, role string) {
 	}
 	for _, s := range Settings(role) {
 		switch s.Key {
-		case "vpn-internet-egress", "vpn-require-account", "vpn-manage-network", "vpn-allow-private", "vpn-allow-client-to-client", "vpn-block-ipv6", "vpn-noise-traffic", "vpn-noise-idle", "vpn-tls-skip-verify":
+		case "vpn-mesh-enabled", "vpn-internet-egress", "vpn-require-account", "vpn-manage-network", "vpn-allow-private", "vpn-allow-client-to-client", "vpn-block-ipv6", "vpn-noise-traffic", "vpn-noise-idle", "vpn-tls-skip-verify":
 			fs.Bool(s.Key, s.Default == "true", s.Usage)
 		case "vpn-noise-rate", "vpn-tcp-notsent-lowat":
 			cli.ByteSizeVar(fs, new(int), s.Key, 0, s.Usage)
@@ -311,7 +328,11 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 		p.Config.MaxClients = fs.Lookup("vpn-max-clients").Value.(flag.Getter).Get().(int)
 		p.Config.AllowPrivate = get("vpn-allow-private") == "true"
 		p.Config.AllowClientToClient = get("vpn-allow-client-to-client") == "true"
-		if id := get("vpn-mesh-node-id"); id != "" {
+		if MeshEnabled(fs) {
+			id := get("vpn-mesh-node-id")
+			if id == "" {
+				return nil, invalidFields("开启服务节点组网需要填写节点 ID。", "vpn-mesh-enabled", "vpn-mesh-node-id")
+			}
 			path := func(k string) string {
 				v := get(k)
 				if v != "" && !filepath.IsAbs(v) && get("config") != "" {

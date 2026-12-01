@@ -42,6 +42,7 @@ func TestEveryApplicationConfigFieldHasValidationAndRoundTrips(t *testing.T) {
 		if strings.Contains(filepath.Base(path), "client") {
 			role = "client"
 		}
+		visible = vpnConfigFields(visible, role)
 		for i := range visible {
 			if visible[i].Key == "master_args" {
 				visible[i].Validation.Options = argumentOptions(role)

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"sgate/internal/cli"
 )
 
 func integratedSettings(t *testing.T) *flag.FlagSet {
@@ -276,5 +278,89 @@ func TestServerParameterPreflightChecksFilesBeforeAccountStep(t *testing.T) {
 	os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600)
 	if err := ValidateServerParameters(fs); err == nil || !strings.Contains(err.Error(), "过期") {
 		t.Fatalf("expired certificate accepted: %v", err)
+	}
+}
+
+func TestMeshSwitchPreservesLegacyAndHonorsExplicitValues(t *testing.T) {
+	for _, tc := range []struct {
+		name, id, setting string
+		want              bool
+	}{
+		{"default", "", "", false}, {"legacy", "node-a", "", true},
+		{"disabled", "node-a", "false", false}, {"enabled", "node-a", "true", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := flag.NewFlagSet("server", flag.ContinueOnError)
+			RegisterFlags(fs, "server")
+			fs.Set("vpn-mesh-node-id", tc.id)
+			if tc.setting != "" {
+				fs.Set("vpn-mesh-enabled", tc.setting)
+			}
+			if MeshEnabled(fs) != tc.want {
+				t.Fatalf("mesh enabled = %v", MeshEnabled(fs))
+			}
+		})
+	}
+}
+
+func TestMeshSwitchDisabledSkipsFilesAndEnabledRequiresIdentity(t *testing.T) {
+	fs := flag.NewFlagSet("server", flag.ContinueOnError)
+	RegisterFlags(fs, "server")
+	key := filepath.Join(t.TempDir(), "shared.key")
+	if err := os.WriteFile(key, []byte(strings.Repeat("ab", 32)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fs.String("key-file", key, "")
+	fs.Set("vpn-mode", "only")
+	fs.Set("vpn-quic-listen", "")
+	fs.Set("vpn-udp-listen", "127.0.0.1:8445")
+	fs.Set("vpn-mesh-node-id", "node-a")
+	fs.Set("vpn-mesh-members-file", filepath.Join(t.TempDir(), "missing.json"))
+	fs.Set("vpn-mesh-enabled", "false")
+	p, err := Prepare("server", fs)
+	if err != nil || p.Config.Mesh != nil {
+		t.Fatalf("disabled mesh loaded files: %v", err)
+	}
+	fs.Set("vpn-mesh-enabled", "true")
+	if _, err = Prepare("server", fs); err == nil {
+		t.Fatal("enabled mesh ignored missing members file")
+	}
+	fs.Set("vpn-mesh-node-id", "")
+	_, err = Prepare("server", fs)
+	var invalid *ValidationError
+	if !errors.As(err, &invalid) || !strings.Contains(err.Error(), "节点 ID") {
+		t.Fatalf("missing identity not reported: %v", err)
+	}
+	fs.Set("vpn-mesh-enabled", "false")
+	if _, err = Prepare("server", fs); err != nil {
+		t.Fatal("disabling mesh did not recover", err)
+	}
+}
+
+func TestMeshSwitchConfigFileAndCommandLinePrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		file, argument string
+		want           bool
+	}{
+		{"", "", true}, {"vpn-mesh-enabled = false\n", "", false},
+		{"vpn-mesh-enabled = true\n", "-vpn-mesh-enabled=false", false},
+		{"vpn-mesh-enabled = false\n", "-vpn-mesh-enabled=true", true},
+	} {
+		fs := flag.NewFlagSet("server", flag.ContinueOnError)
+		RegisterFlags(fs, "server")
+		path := filepath.Join(t.TempDir(), "server.cf")
+		if err := os.WriteFile(path, []byte("vpn-mode = only\nvpn-mesh-node-id = node-a\n"+tc.file), 0600); err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"-config", path}
+		if tc.argument != "" {
+			args = append(args, tc.argument)
+		}
+		if err := cli.Parse(fs, args); err != nil {
+			t.Fatal(err)
+		}
+		if MeshEnabled(fs) != tc.want {
+			t.Fatalf("file %q argument %q: enabled = %v", tc.file, tc.argument, MeshEnabled(fs))
+		}
 	}
 }

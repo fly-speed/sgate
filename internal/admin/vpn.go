@@ -10,17 +10,44 @@ import (
 	"strings"
 )
 
+var meshConfigExamples = map[string]string{
+	"vpn-mesh-node-id":      "server-a",
+	"vpn-mesh-members-file": "mesh-members.json",
+	"vpn-mesh-udp-listen":   "0.0.0.0:8448",
+	"vpn-mesh-tcp-listen":   "0.0.0.0:8447",
+	"vpn-mesh-ca":           "mesh-ca.pem",
+	"vpn-mesh-cert":         "server-a.pem",
+	"vpn-mesh-key":          "server-a.key",
+}
+
 func vpnConfigFields(fields []configField, role string) []configField {
 	fields = slices.DeleteFunc(fields, func(f configField) bool {
 		return f.Key == "vpn-client-ip" || (role == "server" && vpn.IsLegacyServerFileOption(f.Key))
 	})
 	known := map[string]bool{}
+	legacyMesh := false
 	for _, f := range fields {
 		known[f.Key] = true
+		if f.Key == "vpn-mesh-node-id" && f.Value != "" {
+			legacyMesh = true
+		}
 	}
 	for _, s := range vpn.Settings(role) {
 		if !known[s.Key] {
-			fields = append(fields, configField{Key: s.Key, Value: s.Default, Description: s.Description, Group: "独立 VPN", Validation: ruleForConfig(s.Key)})
+			value := s.Default
+			if s.Key == "vpn-mesh-enabled" && legacyMesh {
+				value = "true"
+			}
+			fields = append(fields, configField{Key: s.Key, Value: value, Description: s.Description, Group: "独立 VPN", Validation: ruleForConfig(s.Key)})
+		}
+		if strings.HasPrefix(s.Key, "vpn-mesh-") {
+			for i := range fields {
+				if fields[i].Key == s.Key {
+					value := s.Default
+					fields[i].Default = &value
+					fields[i].Example = meshConfigExamples[s.Key]
+				}
+			}
 		}
 	}
 	return fields

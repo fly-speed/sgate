@@ -3513,3 +3513,32 @@ test("client wizard links ICE strategy to the shared explanation", async () => {
   const row=vm.runInContext('vpnWizard.fields.get("vpn-ice-policy").row',context);
   assert.ok(row.children.some(child=>child.className==="vpn-ice-help-link"));
 });
+
+test("mesh switch saves a boolean while preserving node settings and default examples", async () => {
+  const {context,elements}=await page();
+  context.options=[
+    {key:"vpn-mesh-enabled",value:"false",default:"false",group:"独立 VPN",validation:{type:"boolean",choices:["true","false"]}},
+    {key:"vpn-mesh-node-id",value:"",default:"",example:"server-a",group:"独立 VPN"},
+    {key:"vpn-mesh-listen",value:"0.0.0.0:8447",default:"0.0.0.0:8447",group:"独立 VPN"},
+    {key:"vpn-mesh-members-file",value:"my-members.json",default:"",example:"mesh-members.json",group:"独立 VPN"}
+  ];
+  vm.runInContext('state={role:"server"};revision="r1";renderConfigFields(options,{},"server");drawChart=()=>{}',context);
+  const toggle=vm.runInContext('configInputs.find(e=>e.key==="vpn-mesh-enabled")',context);
+  assert.equal(toggle.input.type,"checkbox");assert.equal(toggle.input.role,"switch");assert.equal(toggle.input.checked,false);
+  const group=elements.get("config-fields").children.find(item=>item.configSection==="vpn");
+  const idRow=configRow(group,"vpn-mesh-node-id"), listenRow=configRow(group,"vpn-mesh-listen");
+  assert.match(idRow.children[0].children[1].textContent,/默认值：未设置.*示例：server-a/);
+  assert.match(listenRow.children[0].children[1].textContent,/默认值：0.0.0.0:8447/);
+  assert.equal(idRow.children[1].children[0].value,"");assert.equal(idRow.children[1].children[0].placeholder,"server-a");
+  toggle.input.checked=true;toggle.input.listeners.input();
+  assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(configEdits())',context)),{"vpn-mesh-enabled":"true"});
+  const calls=[];context.api=async(_,options)=>{calls.push(JSON.parse(options.body));return {revision:"r2"}};
+  await vm.runInContext('saveConfigField(configInputs.find(e=>e.key==="vpn-mesh-enabled"))',context);
+  assert.deepEqual(calls[0].fields,{"vpn-mesh-enabled":"true"});
+  assert.equal(toggle.input.checked,true);assert.equal(toggle.dirty,false);
+  toggle.input.checked=false;toggle.input.listeners.input();
+  assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(configEdits())',context)),{"vpn-mesh-enabled":"false"});
+  assert.equal(vm.runInContext('configInputs.find(e=>e.key==="vpn-mesh-members-file").input.value',context),"my-members.json");
+  vm.runInContext('sgateI18n.setLanguage("en")',context);
+  assert.match(idRow.children[0].children[1].textContent,/Default: Not set.*Example: server-a/);
+});

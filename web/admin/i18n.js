@@ -3,6 +3,12 @@
 // UI translations only: editable values and protocol/configuration keys are never translated.
 const sgateI18n = (() => {
   const messages = {
+    "开启服务节点组网需要填写节点 ID。": "A node ID is required to enable the server mesh.",
+    "示例：": "Example: ",
+    "未设置": "Not set",
+    "默认值：": "Default: ",
+    "开启服务节点组网": "Enable server mesh",
+    "组网监听": "Mesh listeners",
     "RFC 8445 协议标准原文（新窗口）": "RFC 8445 protocol specification (opens in a new window)",
     "交互式连接建立：协调双方收集候选地址、交换地址、双向探测并选定可用路径。标准 ICE 遵循 RFC 8445，不保证一定能直连。": "Interactive Connectivity Establishment coordinates candidate gathering and exchange, two-way checks, and path selection. Standard ICE follows RFC 8445 and does not guarantee a direct connection.",
     "帮助发现 NAT 映射后的公网 IP 和端口，并用于连通性探测。直连成功后，业务数据不经过 STUN 服务器。": "Discovers the public IP and port mapped by NAT and supports connectivity checks. Once a direct connection succeeds, application data does not pass through the STUN server.",
@@ -1180,7 +1186,8 @@ const sgateI18n = (() => {
     "vpn-max-clients": ["最多同时认证客户端数，1～254；降低上限不踢现有客户端，仅限制新连接；各客户端虚拟 IP 唯一。", "maximum authenticated VPN clients (1..254); lowering the limit does not disconnect existing clients"],
     "vpn-egress-interface": ["macOS/Linux 物理出口网卡；留空按当前路由识别。", "macOS/Linux outbound network interface; empty detects it from the current route"],
     "vpn-allow-private": ["允许访问服务器侧私网；客户端互访由 vpn-allow-client-to-client 单独控制。", "allow access to server-side private networks; VPN client communication is controlled separately by vpn-allow-client-to-client"],
-    "vpn-mesh-node-id": ["集群节点身份，必须匹配证书 DNS SAN；留空关闭组网。", "mesh node ID matching its certificate DNS SAN; empty disables mesh"],
+    "vpn-mesh-enabled": ["开启服务节点组网；关闭后保留节点配置，应用或重启 VPN 后生效。旧配置未设置此项时，仍按节点 ID 是否填写判断。", "Enable the server mesh. Turning it off retains node settings; apply or restart VPN to take effect. Legacy configurations without this option use the node ID to determine whether mesh is enabled."],
+    "vpn-mesh-node-id": ["本服务节点的唯一身份，必须匹配组网证书 DNS SAN；启用组网时必填。", "Unique node identity matching the mesh certificate DNS SAN; required when mesh is enabled."],
     "vpn-mesh-listen": ["服务端组网 QUIC 独立监听。", "separate QUIC mesh listener"],
     "vpn-mesh-udp-listen": ["服务端组网 UDP/DTLS 双向证书认证监听。", "certificate-authenticated UDP/DTLS mesh listener"],
     "vpn-mesh-tcp-listen": ["服务端组网 TCP/WSS 共用双向 TLS 监听。", "shared mutual TLS TCP/WSS mesh listener"],

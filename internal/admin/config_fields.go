@@ -11,6 +11,8 @@ import (
 // configField 是表单视图；保存时仅替换修改项，保留原文件的注释和布局。
 type configField struct {
 	Key         string         `json:"key"`
+	Default     *string        `json:"default,omitempty"`
+	Example     string         `json:"example,omitempty"`
 	Value       string         `json:"value"`
 	Description string         `json:"description"`
 	Secret      bool           `json:"secret"`

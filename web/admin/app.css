@@ -1629,3 +1629,10 @@ main:has(> #overview:not([hidden])) > footer {
 #vpn-ice-help-body dl { display: grid; grid-template-columns: 60px minmax(0,1fr); gap: 10px 14px; margin: 8px 0; font-size: inherit; }
 #vpn-ice-help-body dt { margin: 0; font-weight: 600; color: var(--ink); }
 #vpn-ice-help-body dd { margin: 0; font-size: inherit; }
+
+.config-row input.vpn-mesh-switch { appearance: none; width: 44px; min-width: 44px; height: 24px; padding: 3px; margin: 0; border: 0; border-radius: 20px; background: #8a989f; cursor: pointer; }
+.config-row input.vpn-mesh-switch::before { content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.config-row input.vpn-mesh-switch:checked { background: var(--green); }
+.config-row input.vpn-mesh-switch:checked::before { transform: translateX(20px); }
+.config-row input.vpn-mesh-switch:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+.config-row input.vpn-mesh-switch:disabled { opacity: .5; cursor: not-allowed; }
