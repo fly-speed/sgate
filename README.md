@@ -101,6 +101,24 @@ curl --noproxy '*' http://127.0.0.1:9000/
 
 ![客户端 VPN 参数页。VPN 地址右侧是保存和连接测试图标](docs/images/vpn-settings.png)
 
+## ICE、STUN 与 TURN
+
+在「VPN 参数 → P2P 与 ICE」或 TURN 分类中点击「了解 ICE / STUN / TURN」，可在当前页面打开说明；客户端 VPN 配置向导的 ICE 策略旁也有入口。说明可离线阅读，支持中英文，关闭后继续编辑原表单。
+
+- **ICE**（交互式连接建立）：收集、交换候选地址，执行双向连通性检查并选定可用路径。标准 ICE 遵循 [RFC 8445](https://www.rfc-editor.org/rfc/rfc8445)，不保证一定能够直连，也不表示已经完成带宽测速。
+- **STUN**：帮助发现 NAT 映射后的公网 IP/端口，并用于连通性探测。直连建立后，业务数据无需经过 STUN 服务器。
+- **TURN**：提供中继地址并转发业务数据，需要配置可用服务和认证信息；TURN 中继与原 VPN 服务端中转是不同路径。
+
+`vpn-peer-mode = auto` 才会尝试客户端 P2P；`vpn-peer-mode = relay` 保持 VPN 服务端中转。`vpn-ice-policy` 的选项如下：
+
+| ICE 策略 | 含义 |
+|---|---|
+| `all` | 标准 ICE，允许本机地址、公网映射和已配置的 TURN 中继候选 |
+| `relay` | 仅使用 TURN 中继候选，不尝试客户端直连 |
+| `legacy` | 旧版打洞机制，用于兼容旧版部署 |
+
+`all` 不会自动提供 TURN 服务，应通过 `vpn-ice-servers-file` 配置所需的 STUN/TURN 地址及 TURN 凭据。P2P 路径建立失败或失效时，sgate 自动回退到原 VPN 服务端中转，前提是原 VPN 会话及转发路径仍可用。客户端互访还须在服务端启用 `vpn-allow-client-to-client`；它与服务节点之间的 `vpn-mesh-*` 组网属于不同配置。详见 [ICE 路径、候选地址与配置说明](docs/vpn-mesh.md#ice-stun-turn)。
+
 ## Web 配置向导
 
 先配置服务端，再配置客户端。登录各自的 Web 管理页后，在侧栏选择「VPN 配置向导」。以下以 QUIC 为例。

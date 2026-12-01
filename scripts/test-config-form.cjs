@@ -3441,7 +3441,7 @@ for (const role of ["client", "server"]) test(`${role} VPN categories cover curr
   assert.equal(configRows(group).length,keys.length);
   assert.equal(categories[0].dataset.vpnCategory,"basic");
   for(const category of categories){
-    assert.ok(category.children.length>=2 && category.children.length<=6,category.children[0].textContent);
+    assert.ok(configRows(category).length>=1 && configRows(category).length<=5,category.children[0].textContent);
     assert.notEqual(category.dataset.vpnCategory,"other");
     assert.equal(category.open,category.dataset.vpnCategory==="basic");
   }
@@ -3472,4 +3472,44 @@ test("VPN categories retain role-specific expansion, expose unknown fields and r
   vm.runInContext('showConfigSaveError({message:"invalid",fieldErrors:{"vpn-mtu":"无效参数"}})',context);
   assert.ok(entry.groups.every(group=>group.open));
   assert.equal(entry.input.value,"invalid");
+});
+
+for (const role of ["client","server"]) test(`${role} ICE help opens locally without altering drafts and translates its concepts`, async () => {
+  const {context,elements}=await page();
+  context.options=[{key:"vpn-peer-mode",value:"auto",group:"独立 VPN"},{key:"vpn-ice-policy",value:"all",group:"独立 VPN"},{key:"vpn-turn-listen",value:"",group:"独立 VPN"}];
+  vm.runInContext(`renderConfigFields(options,{},${JSON.stringify(role)}); drawChart=()=>{}`,context);
+  const group=elements.get("config-fields").children.find(item=>item.configSection==="vpn");
+  const peers=group.children.find(item=>item.dataset.vpnCategory==="peers");
+  const link=peers.children.find(item=>item.className==="vpn-ice-help-link");
+  assert.equal(link.href,"#vpn-ice-help");
+  assert.equal(link["aria-haspopup"],"dialog");
+  const dialog=vm.runInContext('$("vpn-ice-help")',context);let opens=0,prevented=0;
+  dialog.showModal=()=>{dialog.open=true;opens++};dialog.close=()=>{dialog.open=false};
+  vm.runInContext('const edited=configInputs.find(e=>e.key==="vpn-peer-mode");edited.input.value="relay";edited.dirty=true',context);
+  const edits=vm.runInContext('JSON.stringify(configEdits())',context);
+  context.api=()=>{throw new Error("help must not call the backend")};
+  link.listeners.click({preventDefault(){prevented++}});
+  link.listeners.click({preventDefault(){prevented++}});
+  assert.equal(opens,1);assert.equal(prevented,2);
+  const body=elements.get("vpn-ice-help-body");
+  const texts=item=>[item.textContent||"",...item.children.flatMap(texts)];
+  assert.match(texts(body).join(" "),/RFC 8445.*STUN.*TURN/s);
+  assert.match(texts(body).join(" "),/vpn-peer-mode = auto/);
+  assert.match(texts(body).join(" "),/回退到原 VPN 服务端中转/);
+  vm.runInContext('sgateI18n.setLanguage("en")',context);
+  assert.doesNotMatch(texts(body).join(" "),/\p{Script=Han}/u);
+  assert.equal(vm.runInContext('JSON.stringify(configEdits())',context),edits);
+  elements.get("vpn-ice-help-close").listeners.click();
+  assert.equal(dialog.open,false);
+});
+
+test("client wizard links ICE strategy to the shared explanation", async () => {
+  const {context}=await page();
+  vm.runInContext(`state={role:"client"};renderConfigFields([
+    {key:"vpn-mode",value:"only",group:"独立 VPN"},
+    {key:"vpn-server",value:"quic://example.com:8444/vpn",group:"独立 VPN"},
+    {key:"vpn-ice-policy",value:"all",group:"独立 VPN"}
+  ],{},"client");openVPNWizard()`,context);
+  const row=vm.runInContext('vpnWizard.fields.get("vpn-ice-policy").row',context);
+  assert.ok(row.children.some(child=>child.className==="vpn-ice-help-link"));
 });

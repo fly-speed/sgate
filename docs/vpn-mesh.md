@@ -2,6 +2,37 @@
 
 sgate 支持静态服务端全互联、跨服务端客户端转发、按需客户端加密直连。默认关闭这些扩展，旧配置继续使用原有单服务器中转。这是基于 TUN 的 IPv4 三层虚拟内网，支持 ICMP/TCP/UDP，不承载 ARP、DHCP、以太网广播或 VLAN 标签。服务端支持 Linux/macOS。
 
+<a id="ice-stun-turn"></a>
+
+## ICE、STUN、TURN 与路径选择
+
+Web 管理页的「VPN 参数 → P2P 与 ICE」、TURN 分类以及客户端向导的 ICE 策略旁提供「了解 ICE / STUN / TURN」链接。点击打开本地说明弹窗，使用「关闭说明」或 Escape 返回原表单；阅读不保存配置、不发起网络探测。
+
+**ICE**（Interactive Connectivity Establishment，交互式连接建立）协调双方寻找可通信路径。标准 ICE 依据 [RFC 8445](https://www.rfc-editor.org/rfc/rfc8445) 收集候选地址、通过控制连接交换候选、执行带认证的 STUN 双向检查，然后按优先级和检查结果选定候选对。连通性通过不等于带宽最优，也不保证 NAT 一定能够穿透。
+
+| 候选类型 | 地址来源及用途 |
+|---|---|
+| host | 本机物理网卡地址，可用于同局域网或公网直接可达场景 |
+| server-reflexive（srflx） | 通过 STUN 得到的 NAT 公网映射地址 |
+| peer-reflexive（prflx） | 在双方连通性检查过程中发现的映射地址 |
+| relay | TURN 分配的中继地址；选中后由 TURN 转发业务数据 |
+
+**STUN** 负责地址发现和连通性探测，直连后的业务流量不经过 STUN 服务。**TURN** 提供实际中继，需要可用服务、凭据和正确放行的中继端口；当前 sgate 的 TURN 中继路径中，业务仍经端到端 QUIC 加密，TURN 无法解密其业务内容。VPN 虚拟 IP 属于覆盖网，不能作为外层公网候选。
+
+先区分两个配置项：
+
+| 配置项和值 | 行为 |
+|---|---|
+| `vpn-peer-mode = relay` | 不尝试客户端 P2P，使用 VPN 服务端中转 |
+| `vpn-peer-mode = auto` | 尝试客户端 P2P；路径失败或失效时回退原 VPN 服务端中转 |
+| `vpn-ice-policy = all` | 使用标准 ICE，允许 host、srflx、prflx 和已配置的 TURN relay 候选 |
+| `vpn-ice-policy = relay` | ICE 仅使用 TURN relay 候选，不尝试客户端直连 |
+| `vpn-ice-policy = legacy` | 使用旧版打洞机制，供兼容旧版部署 |
+
+ICE 策略在尝试 P2P 时使用，不能替代 `vpn-peer-mode = auto`。`all` 不自动创建 TURN 服务，候选收集结果取决于网络和实际服务配置；通过 `vpn-ice-servers-file` 配置可访问的 STUN/TURN 地址、TURN 用户名和凭据。两端在同一局域网时，也可以只依靠可达的 host 候选建立直连。
+
+数据路径可能是「客户端 A → 客户端 B」的直连、「客户端 A → TURN → 客户端 B」的 TURN 中继，或原有「客户端 A → VPN 服务端 → 客户端 B」的服务端中转。跨服务端时，最后一种路径还包括服务节点间的组网链路。自动回退要求原 VPN 会话和转发路径仍然可用；客户端互访须由 `vpn-allow-client-to-client` 授权。服务节点之间的 `vpn-mesh-*` 直接连接和 A → C → B 中继不由客户端 ICE 策略控制。
+
 ## 服务端配置
 
 所有节点配置一致的 `vpn-network` 和成员表，各节点使用独立证书及固定内网 IP。客户端池不能互相重叠，也不能包含任意服务器的节点 IP。

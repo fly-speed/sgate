@@ -3,6 +3,24 @@
 // UI translations only: editable values and protocol/configuration keys are never translated.
 const sgateI18n = (() => {
   const messages = {
+    "RFC 8445 协议标准原文（新窗口）": "RFC 8445 protocol specification (opens in a new window)",
+    "交互式连接建立：协调双方收集候选地址、交换地址、双向探测并选定可用路径。标准 ICE 遵循 RFC 8445，不保证一定能直连。": "Interactive Connectivity Establishment coordinates candidate gathering and exchange, two-way checks, and path selection. Standard ICE follows RFC 8445 and does not guarantee a direct connection.",
+    "帮助发现 NAT 映射后的公网 IP 和端口，并用于连通性探测。直连成功后，业务数据不经过 STUN 服务器。": "Discovers the public IP and port mapped by NAT and supports connectivity checks. Once a direct connection succeeds, application data does not pass through the STUN server.",
+    "提供中继地址并转发业务数据，供无法直接互通的客户端使用；需要配置可用的 TURN 服务及认证信息。": "Provides relay addresses and forwards application data when clients cannot connect directly. A working TURN service and authentication details must be configured.",
+    "标准 ICE：允许探测本机地址、公网映射地址及已配置的 TURN 中继地址，按候选优先级和探测结果选择路径。": "Standard ICE: checks local addresses, public mapped addresses, and configured TURN relay addresses, selecting a path using candidate priorities and check results.",
+    "仅使用 TURN 中继候选，不尝试客户端直连；需要可用的 TURN 配置。": "Uses only TURN relay candidates and does not attempt direct client connections. Requires working TURN configuration.",
+    "使用旧版打洞机制，供兼容旧版部署时选择。": "Uses the previous hole-punching mechanism for compatibility with older deployments.",
+    "了解 ICE / STUN / TURN": "Learn about ICE / STUN / TURN",
+    "ICE、STUN、TURN 的分工": "Roles of ICE, STUN, and TURN",
+    "标准 ICE 如何建立连接": "How standard ICE establishes a connection",
+    "先收集物理网卡地址、STUN 公网映射地址和 TURN 中继地址，通过控制连接交换候选地址，再实际探测候选地址组合并选定可用路径。STUN/TURN 候选取决于当前网络及服务配置。ICE 选择可用路径，不代表完成了带宽测速。请勿将 VPN 虚拟 IP 当作公网候选地址。": "Collects physical interface addresses, STUN public mapped addresses, and TURN relay addresses; exchanges candidates over the control connection; then checks candidate pairs and selects a usable path. STUN/TURN candidates depend on the network and service configuration. ICE selects a usable path; it does not measure bandwidth. Do not use VPN virtual IPs as public candidate addresses.",
+    "sgate 中的策略": "Policies in sgate",
+    "需要设置 vpn-peer-mode = auto 才会尝试客户端 P2P；vpn-peer-mode = relay 使用 VPN 服务端中转。vpn-ice-policy 控制 ICE 候选策略，名称相同的 relay 含义不同。": "Set vpn-peer-mode = auto to attempt client P2P. vpn-peer-mode = relay forwards through the VPN server. vpn-ice-policy controls ICE candidates; its relay value has a different meaning.",
+    "直连失败后的路径": "Paths when direct connectivity fails",
+    "直连可用时，业务数据在客户端间传输；选中 TURN 时，业务数据经 TURN 转发。P2P 路径建立失败或失效时，sgate 自动回退到原 VPN 服务端中转路径。TURN 中继与 VPN 服务端中转是两种不同的路径；all 不会自动提供 TURN 服务，需要通过 vpn-ice-servers-file 配置。回退仍要求原 VPN 会话及转发路径可用。": "With a working direct path, application data travels between clients. If TURN is selected, TURN forwards the data. If a P2P path cannot be established or fails, sgate automatically falls back to the original VPN server forwarding path. TURN relay and VPN server forwarding are different paths. all does not provide a TURN service automatically; configure one using vpn-ice-servers-file. Fallback requires the original VPN session and forwarding path to remain available.",
+    "ICE / STUN / TURN 说明": "ICE / STUN / TURN explained",
+    "关闭说明": "Close explanation",
+
     "其它 VPN 参数": "Other VPN settings",
     "传输与性能": "Transport and performance",
     "TURN 认证与端口": "TURN authentication and ports",

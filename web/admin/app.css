@@ -1615,3 +1615,17 @@ main:has(> #overview:not([hidden])) > footer {
 #config-fields .config-subgroup > summary:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 #config-fields .config-subgroup[open] > summary { border-bottom: 1px solid var(--border); margin-bottom: 4px; }
 @media (max-width: 600px) { #config-fields .config-subgroup { padding: 0 10px; } }
+
+.vpn-ice-help-link { display: inline-block; margin: 10px 0; font-size: 13px; color: var(--green); text-underline-offset: 3px; }
+.vpn-ice-help-link:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+.vpn-ice-help-dialog { width: min(720px, calc(100% - 32px)); max-height: 85vh; overflow: auto; padding: 0; border: 1px solid var(--border); border-radius: 12px; color: var(--ink); background: #fff; box-shadow: 0 20px 60px #10251b30; }
+.vpn-ice-help-dialog::backdrop { background: #12282f80; }
+.vpn-ice-help-dialog > header { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); background: #fff; }
+.vpn-ice-help-dialog h2 { margin: 0; font-size: 17px; }
+.vpn-ice-help-dialog header button { flex-shrink: 0; }
+#vpn-ice-help-body { padding: 0 20px 20px; font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
+#vpn-ice-help-body h3 { margin: 20px 0 8px; font-size: 14px; }
+#vpn-ice-help-body p { margin: 8px 0; }
+#vpn-ice-help-body dl { display: grid; grid-template-columns: 60px minmax(0,1fr); gap: 10px 14px; margin: 8px 0; font-size: inherit; }
+#vpn-ice-help-body dt { margin: 0; font-weight: 600; color: var(--ink); }
+#vpn-ice-help-body dd { margin: 0; font-size: inherit; }

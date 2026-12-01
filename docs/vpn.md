@@ -8,6 +8,8 @@ VPN 客户端支持 macOS、Linux 和 Windows，服务端支持 macOS 和 Linux�
 
 多服务端固定内网 IP、跨节点客户端互通及按需直连见 [服务端组网与客户端 P2P](vpn-mesh.md)。组网专用模式保留服务器原有公网默认路由。
 
+关于客户端直连、NAT 穿透和中继，请参阅 [ICE、STUN、TURN 与路径选择](vpn-mesh.md#ice-stun-turn)。管理界面在 P2P/ICE、TURN 参数分类和客户端向导中提供可离线阅读的概念说明。
+
 ## Windows 客户端
 
 Windows 10/11 的客户端使用 [Wintun 官方签名驱动](https://www.wintun.net/)，需要匹配 CPU 架构的 `wintun.dll` 与 `sgate-client.exe` 放在同一 `bin` 目录。普通代理不加载该驱动；启用 VPN 需要以管理员身份启动程序。服务端仍运行在 Linux/macOS。

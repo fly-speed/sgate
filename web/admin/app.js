@@ -72,6 +72,65 @@ const vpnParameterSections = [
 function vpnParameterSection(key) {
   return vpnParameterSections.find(section => section.keys.includes(key)) || vpnParameterSections.at(-1);
 }
+const vpnICEConcepts = [
+  ["ICE", "交互式连接建立：协调双方收集候选地址、交换地址、双向探测并选定可用路径。标准 ICE 遵循 RFC 8445，不保证一定能直连。"],
+  ["STUN", "帮助发现 NAT 映射后的公网 IP 和端口，并用于连通性探测。直连成功后，业务数据不经过 STUN 服务器。"],
+  ["TURN", "提供中继地址并转发业务数据，供无法直接互通的客户端使用；需要配置可用的 TURN 服务及认证信息。"],
+];
+const vpnICEPolicies = [
+  ["all", "标准 ICE：允许探测本机地址、公网映射地址及已配置的 TURN 中继地址，按候选优先级和探测结果选择路径。"],
+  ["relay", "仅使用 TURN 中继候选，不尝试客户端直连；需要可用的 TURN 配置。"],
+  ["legacy", "使用旧版打洞机制，供兼容旧版部署时选择。"],
+];
+function vpnICEHelpLink() {
+  const link = document.createElement("a");
+  link.href = "#vpn-ice-help";
+  link.className = "vpn-ice-help-link";
+  link.setAttribute("aria-haspopup", "dialog");
+  link.setAttribute("aria-controls", "vpn-ice-help");
+  localText(link, () => t("了解 ICE / STUN / TURN"));
+  link.addEventListener("click", event => { event.preventDefault(); showVPNICEHelp(); });
+  return link;
+}
+function showVPNICEHelp() {
+  const body = $("vpn-ice-help-body");
+  body.replaceChildren();
+  const heading = title => {
+    const h = document.createElement("h3"); localText(h, () => t(title)); body.append(h);
+  };
+  const paragraph = text => {
+    const p = document.createElement("p"); localText(p, () => t(text)); body.append(p);
+  };
+  const definitions = entries => {
+    const list = document.createElement("dl");
+    for (const [name, text] of entries) {
+      const dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = name; localText(dd, () => t(text)); list.append(dt, dd);
+    }
+    body.append(list);
+  };
+  heading("ICE、STUN、TURN 的分工");
+  definitions(vpnICEConcepts);
+  const standard = document.createElement("a");
+  standard.href = "https://www.rfc-editor.org/rfc/rfc8445";
+  standard.target = "_blank";
+  standard.rel = "noopener noreferrer";
+  standard.className = "vpn-ice-help-link";
+  localText(standard, () => t("RFC 8445 协议标准原文（新窗口）"));
+  body.append(standard);
+  heading("标准 ICE 如何建立连接");
+  paragraph("先收集物理网卡地址、STUN 公网映射地址和 TURN 中继地址，通过控制连接交换候选地址，再实际探测候选地址组合并选定可用路径。STUN/TURN 候选取决于当前网络及服务配置。ICE 选择可用路径，不代表完成了带宽测速。请勿将 VPN 虚拟 IP 当作公网候选地址。");
+  heading("sgate 中的策略");
+  paragraph("需要设置 vpn-peer-mode = auto 才会尝试客户端 P2P；vpn-peer-mode = relay 使用 VPN 服务端中转。vpn-ice-policy 控制 ICE 候选策略，名称相同的 relay 含义不同。");
+  definitions(vpnICEPolicies);
+  heading("直连失败后的路径");
+  paragraph("直连可用时，业务数据在客户端间传输；选中 TURN 时，业务数据经 TURN 转发。P2P 路径建立失败或失效时，sgate 自动回退到原 VPN 服务端中转路径。TURN 中继与 VPN 服务端中转是两种不同的路径；all 不会自动提供 TURN 服务，需要通过 vpn-ice-servers-file 配置。回退仍要求原 VPN 会话及转发路径可用。");
+  const dialog = $("vpn-ice-help");
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+}
+$("vpn-ice-help-close").addEventListener("click", () => $("vpn-ice-help").close());
+
 function revealConfigField(entry) {
   for (const group of entry.groups || []) group.open = true;
   const control = entry.input || entry.controls?.[0];
@@ -187,6 +246,7 @@ function renderConfigFields(fields, runtime, role) {
           const heading = document.createElement("summary");
           localText(heading, () => t(category.title) + " (" + count + ")");
           subgroup.append(heading);
+          if (["peers", "turn-listeners", "turn-auth"].includes(category.id)) subgroup.append(vpnICEHelpLink());
           group.append(subgroup);
           subgroups.set(key, subgroup);
         }
@@ -2059,6 +2119,7 @@ function openVPNWizard() {
       updateCAHelp();
     }
     if (fileField) row.append(help);
+    if (key === "vpn-ice-policy") row.append(vpnICEHelpLink());
     const error = document.createElement("small");
     error.className = "config-error";
     error.id = "vpn-wizard-error-" + key;
