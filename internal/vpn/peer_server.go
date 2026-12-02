@@ -26,28 +26,29 @@ type peerDescriptor struct {
 	Candidates []string   `json:"candidates"`
 }
 type peerMessage struct {
-	TCPDataLanes    int            `json:"tcp_data_lanes,omitempty"`
-	TCPDataLaneMask uint8          `json:"tcp_data_lane_mask,omitempty"`
-	LANWireless     bool           `json:"lan_wireless,omitempty"`
-	LANAddresses    []string       `json:"lan_addresses,omitempty"`
-	LANUDP          bool           `json:"lan_udp,omitempty"`
-	UDPDataEndpoint string         `json:"udp_data_endpoint,omitempty"`
-	LANTCP          bool           `json:"lan_tcp,omitempty"`
-	TCPDataEndpoint string         `json:"tcp_data_endpoint,omitempty"`
-	PacketStream    bool           `json:"packet_stream,omitempty"`
-	ProbeSequence   uint64         `json:"probe_sequence,omitempty"`
-	ProbeReply      bool           `json:"probe_reply,omitempty"`
-	MeshNeighbors   uint64         `json:"mesh_neighbors,omitempty"`
-	MeshOrigin      string         `json:"mesh_origin,omitempty"`
-	MeshDestination string         `json:"mesh_destination,omitempty"`
-	MeshForward     *peerMessage   `json:"mesh_forward,omitempty"`
-	Signal          *peerSignal    `json:"signal,omitempty"`
-	Kind            string         `json:"kind"`
-	To              netip.Addr     `json:"to,omitempty"`
-	Session         string         `json:"session,omitempty"`
-	Peer            peerDescriptor `json:"peer,omitempty"`
-	Secret          string         `json:"secret,omitempty"`
-	LeaseMS         int64          `json:"lease_ms,omitempty"`
+	MeshAddress     *meshAddressAdvertisement `json:"mesh_address,omitempty"`
+	TCPDataLanes    int                       `json:"tcp_data_lanes,omitempty"`
+	TCPDataLaneMask uint8                     `json:"tcp_data_lane_mask,omitempty"`
+	LANWireless     bool                      `json:"lan_wireless,omitempty"`
+	LANAddresses    []string                  `json:"lan_addresses,omitempty"`
+	LANUDP          bool                      `json:"lan_udp,omitempty"`
+	UDPDataEndpoint string                    `json:"udp_data_endpoint,omitempty"`
+	LANTCP          bool                      `json:"lan_tcp,omitempty"`
+	TCPDataEndpoint string                    `json:"tcp_data_endpoint,omitempty"`
+	PacketStream    bool                      `json:"packet_stream,omitempty"`
+	ProbeSequence   uint64                    `json:"probe_sequence,omitempty"`
+	ProbeReply      bool                      `json:"probe_reply,omitempty"`
+	MeshNeighbors   uint64                    `json:"mesh_neighbors,omitempty"`
+	MeshOrigin      string                    `json:"mesh_origin,omitempty"`
+	MeshDestination string                    `json:"mesh_destination,omitempty"`
+	MeshForward     *peerMessage              `json:"mesh_forward,omitempty"`
+	Signal          *peerSignal               `json:"signal,omitempty"`
+	Kind            string                    `json:"kind"`
+	To              netip.Addr                `json:"to,omitempty"`
+	Session         string                    `json:"session,omitempty"`
+	Peer            peerDescriptor            `json:"peer,omitempty"`
+	Secret          string                    `json:"secret,omitempty"`
+	LeaseMS         int64                     `json:"lease_ms,omitempty"`
 }
 type peerServerSession struct {
 	ice         bool

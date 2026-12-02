@@ -23,8 +23,12 @@ func (s *Server) allocateIPLocked(id string) netip.Addr {
 	if s.cfg.Mesh != nil {
 		start = s.cfg.Mesh.local().Pool.Addr().Next()
 	}
-	for ip := start; s.cfg.clientIPValid(ip); ip = ip.Next() {
-		if s.peers[ip] == nil {
+	end := lastIP(s.cfg.Network)
+	if s.cfg.Mesh != nil {
+		end = lastIP(s.cfg.Mesh.local().Pool)
+	}
+	for ip := start; ip.IsValid() && ip.Less(end); ip = ip.Next() {
+		if s.cfg.clientIPValid(ip) && s.peers[ip] == nil {
 			return ip
 		}
 	}

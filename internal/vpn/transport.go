@@ -107,7 +107,7 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error, re
 						clientSource := c.Network.Contains(src)
 						if c.Mesh != nil {
 							owner, exists := c.Mesh.owner(src)
-							clientSource = exists && owner.Pool.Contains(src)
+							clientSource = exists && src != owner.IP && owner.Pool.Contains(src)
 						}
 						if (clientSource && !policy.AllowClientToClient) || (!clientSource && !publicDestination(src) && !policy.AllowPrivate && !c.meshNode(src)) {
 							c.Stats.drops.Add(1)
@@ -866,6 +866,9 @@ func (s *Server) accept(ctx context.Context, conn connection) {
 				ip = s.cfg.Network.Addr().Next().Next()
 				if s.cfg.Mesh != nil {
 					ip = s.cfg.Mesh.local().Pool.Addr().Next()
+					if ip == s.cfg.Mesh.local().IP {
+						ip = ip.Next()
+					}
 				}
 			}
 		}
@@ -944,7 +947,7 @@ func (s *Server) receivePackets(p *peer, packets, accepted [][]byte) error {
 		clientDestination := s.cfg.Network.Contains(dst) && dst != gateway
 		if s.cfg.Mesh != nil {
 			owner, exists := s.cfg.Mesh.owner(dst)
-			clientDestination = exists && owner.Pool.Contains(dst)
+			clientDestination = exists && dst != owner.IP && owner.Pool.Contains(dst)
 		}
 		if !ok || src != p.ip || (clientDestination && !policy.AllowClientToClient) || (!clientDestination && dst != gateway && !publicDestination(dst) && !policy.AllowPrivate && !s.cfg.meshNode(dst)) {
 			s.cfg.Stats.drops.Add(1)

@@ -13,11 +13,12 @@ import (
 const meshProtocol = "sgate-mesh-v1"
 
 type meshHello struct {
-	ID          string `json:"id"`
-	Network     string `json:"network"`
-	MTU         int    `json:"mtu"`
-	Heartbeat   bool   `json:"heartbeat,omitempty"`
-	RoutingHash string `json:"routing_hash,omitempty"`
+	ID          string                    `json:"id"`
+	Address     *meshAddressAdvertisement `json:"address,omitempty"`
+	Network     string                    `json:"network"`
+	MTU         int                       `json:"mtu"`
+	Heartbeat   bool                      `json:"heartbeat,omitempty"`
+	RoutingHash string                    `json:"routing_hash,omitempty"`
 }
 type meshNetwork struct {
 	s             *Server
@@ -30,6 +31,7 @@ type meshNetwork struct {
 	dialTransport meshDialFunc
 }
 type MeshSnapshot struct {
+	Pool          string   `json:"pool,omitempty"`
 	Self          bool     `json:"self,omitempty"`
 	Relay         bool     `json:"relay,omitempty"`
 	TopologyKnown bool     `json:"topology_known,omitempty"`
@@ -70,7 +72,19 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 	nodes := s.cfg.Mesh.routingMembers()
 	now := time.Now()
 	for _, n := range s.cfg.Mesh.Members {
-		snapshot := MeshSnapshot{ID: n.ID, IP: n.IP.String(), Endpoint: n.endpoints()[0], Self: n.ID == s.cfg.Mesh.ID, Relay: n.Relay, Online: n.ID == s.cfg.Mesh.ID, Error: m.lastError[n.ID]}
+		resolved, _ := s.cfg.Mesh.member(n.ID)
+		endpoint := ""
+		if endpoints := n.endpoints(); len(endpoints) > 0 {
+			endpoint = endpoints[0]
+		}
+		ip, pool := "", ""
+		if resolved.IP.IsValid() {
+			ip = resolved.IP.String()
+		}
+		if resolved.Pool.IsValid() {
+			pool = resolved.Pool.String()
+		}
+		snapshot := MeshSnapshot{Pool: pool, ID: n.ID, IP: ip, Endpoint: endpoint, Self: n.ID == s.cfg.Mesh.ID, Relay: resolved.Relay, Online: n.ID == s.cfg.Mesh.ID, Error: m.lastError[n.ID]}
 		if snapshot.Self {
 			snapshot.TopologyKnown = true
 			for _, peer := range nodes {
@@ -195,24 +209,41 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 	}
 	st.SetDeadline(time.Now().Add(8 * time.Second))
 	h := meshHello{ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
+	if m.s.cfg.Mesh.addresses != nil {
+		h.Address, e = m.s.cfg.Mesh.localAdvertisement(time.Now())
+		if e != nil {
+			return false
+		}
+	}
 	var remote meshHello
 	if dial {
-		e = writeJSON(st, h)
+		e = writeJSONLimit(st, h, 64<<10)
 		if e == nil {
-			e = readJSON(st, &remote)
+			e = readJSONLimit(st, &remote, 64<<10)
 		}
 	} else {
-		e = readJSON(st, &remote)
+		e = readJSONLimit(st, &remote, 64<<10)
 		if e == nil {
-			e = writeJSON(st, h)
+			e = writeJSONLimit(st, h, 64<<10)
 		}
 	}
 	if e != nil || remote.ID != n.ID || remote.Network != h.Network || remote.MTU != h.MTU || !c.supportsPackets() {
 		return false
 	}
+	if m.s.cfg.Mesh.addresses != nil {
+		if remote.Address == nil || remote.Address.ID != n.ID {
+			m.setAddressError(n.ID, errors.New("peer must upgrade and advertise its own address range"))
+			return false
+		}
+		if _, err := m.s.cfg.Mesh.learnAddress(remote.Address, m.s.cfg.Network, time.Now()); err != nil {
+			m.setAddressError(n.ID, err)
+			return false
+		}
+	}
 	st.SetDeadline(time.Time{})
 	l := newOverlayTransportLink(c.connection, st, m.s.cfg.Stats)
 	l.wire = c.wire
+	l.meshControl = true
 	l.routing = remote.RoutingHash != "" && remote.RoutingHash == h.RoutingHash
 	if remote.Heartbeat {
 		l.heartbeat = 5 * time.Second
@@ -241,6 +272,9 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 		if msg.Kind == "mesh-keepalive" && remote.Heartbeat {
 			return nil
 		}
+		if msg.Kind == "mesh-address" {
+			return m.receiveAddress(n, msg.MeshAddress)
+		}
 		if msg.Kind == "mesh-topology" {
 			return m.receiveTopology(l, msg.MeshNeighbors)
 		}
@@ -253,7 +287,8 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 		if msg.Kind == "hello" {
 			return errors.New("unexpected hello")
 		}
-		return m.s.meshPeerMessage(n, msg)
+		resolved, _ := m.s.cfg.Mesh.member(n.ID)
+		return m.s.meshPeerMessage(resolved, msg)
 	}, func(packets [][]byte) { m.s.receiveMeshBatch(n, packets) })
 	return true
 }
@@ -308,7 +343,7 @@ func (s *Server) meshOutboundAllowed(p []byte, n MeshMember) bool {
 			return false
 		}
 	}
-	return !(origin.Pool.Contains(src) && dest.Pool.Contains(dst)) || s.cfg.Live.Snapshot().AllowClientToClient
+	return !(src != origin.IP && dst != dest.IP && origin.Pool.Contains(src) && dest.Pool.Contains(dst)) || s.cfg.Live.Snapshot().AllowClientToClient
 }
 
 func (s *Server) receiveMesh(n MeshMember, p []byte) {
@@ -354,7 +389,7 @@ func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte) {
 			return
 		}
 	}
-	if origin.Pool.Contains(src) && dest.Pool.Contains(dst) && !s.cfg.Live.Snapshot().AllowClientToClient {
+	if src != origin.IP && dst != dest.IP && origin.Pool.Contains(src) && dest.Pool.Contains(dst) && !s.cfg.Live.Snapshot().AllowClientToClient {
 		s.cfg.Stats.drops.Add(1)
 		return
 	}

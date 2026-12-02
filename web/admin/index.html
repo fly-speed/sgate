@@ -290,7 +290,7 @@
           <div class="section-heading"><div><h2 data-i18n="VPN 配置向导">VPN 配置向导</h2>
             <p class="muted" id="vpn-wizard-intro" data-i18n="按服务端提供的信息配置客户端 VPN。">按服务端提供的信息配置客户端 VPN。</p></div></div>
           <div class="info-card vpn-wizard-card">
-            <h3 id="vpn-wizard-step" aria-live="polite"></h3>
+            <h3 id="vpn-wizard-step" aria-live="polite" tabindex="-1"></h3>
             <div id="vpn-wizard-parameters">
               <p class="muted" id="vpn-wizard-parameters-help" data-i18n="导入的文件会立即保存到客户端配置目录，点击保存并应用后才会使用新路径。">导入的文件会立即保存到客户端配置目录，点击保存并应用后才会使用新路径。</p>
               <div id="vpn-wizard-fields"></div>
@@ -315,13 +315,17 @@
                 <button class="secondary" type="submit" id="vpn-wizard-account-save" data-i18n="保存 VPN 凭据">保存 VPN 凭据</button>
               </form>
             </div>
+            <div id="vpn-wizard-mesh" hidden></div>
+            <div id="vpn-wizard-p2p" hidden></div>
             <div id="vpn-wizard-finish" hidden>
+              <div id="vpn-wizard-optional-summary" hidden></div>
               <p class="muted" id="vpn-wizard-finish-help" data-i18n="测试使用向导中的参数和已保存的凭据。应用时会一并应用磁盘上待生效的配置，可能中断现有连接。">测试使用向导中的参数和已保存的凭据。应用时会一并应用磁盘上待生效的配置，可能中断现有连接。</p>
             </div>
             <p id="vpn-wizard-result" class="vpn-test-result" role="status" hidden></p>
             <p id="vpn-wizard-connection" class="vpn-test-result" role="status" hidden></p>
             <div class="vpn-wizard-actions">
               <button id="vpn-wizard-back" class="secondary" type="button" data-i18n="上一步" hidden>上一步</button>
+              <button id="vpn-wizard-skip" class="secondary" type="button" hidden data-i18n="跳过此步骤">跳过此步骤</button>
               <button id="vpn-wizard-next" class="primary" type="button" data-i18n="下一步">下一步</button>
               <button id="vpn-wizard-test" class="secondary" type="button" data-i18n="测试 VPN 连接" hidden>测试 VPN 连接</button>
               <button id="vpn-wizard-apply" class="secondary" type="button" data-i18n="保存并应用 VPN 配置" hidden>保存并应用 VPN 配置</button>

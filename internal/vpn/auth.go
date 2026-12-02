@@ -100,12 +100,13 @@ func signHello(c Config, challenge string, h *hello) error {
 	return nil
 }
 
-func writeJSON(w io.Writer, v any) error {
+func writeJSON(w io.Writer, v any) error { return writeJSONLimit(w, v, 4096) }
+func writeJSONLimit(w io.Writer, v any, limit int) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	if len(b) > 4096 {
+	if len(b) > limit {
 		return errors.New("VPN control message too large")
 	}
 	p := make([]byte, 4+len(b))
@@ -123,13 +124,14 @@ func writeJSON(w io.Writer, v any) error {
 	}
 	return nil
 }
-func readJSON(r io.Reader, v any) error {
+func readJSON(r io.Reader, v any) error { return readJSONLimit(r, v, 4096) }
+func readJSONLimit(r io.Reader, v any, limit uint32) error {
 	var h [4]byte
 	if _, err := io.ReadFull(r, h[:]); err != nil {
 		return err
 	}
 	n := binary.BigEndian.Uint32(h[:])
-	if n == 0 || n > 4096 {
+	if n == 0 || n > limit {
 		return errors.New("invalid VPN control length")
 	}
 	b := make([]byte, n)

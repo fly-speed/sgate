@@ -2433,7 +2433,10 @@ test("server VPN wizard validates listeners, creates accounts, and reports liste
   assert.equal(accounts.children.length, 0);
   assert.equal(elements.get("vpn-wizard-user").value, "unsaved");
   elements.get("vpn-wizard-user").value = "";
-  await next();
+  await next(); // Optional mesh step.
+  await elements.get("vpn-wizard-skip").listeners.click();
+  await elements.get("vpn-wizard-skip").listeners.click();
+  assert.equal(vm.runInContext("vpnWizard.step", context), 4);
   assert.equal(elements.get("vpn-wizard-test").hidden, true);
   assert.equal(elements.get("vpn-wizard-apply-start").hidden, true);
   vm.runInContext('renderRuntime = runtime => renderVPNControls(runtime.vpn)', context);
@@ -3206,11 +3209,16 @@ test("server wizard validates certificate drafts before step two and account set
  await elements.get("vpn-wizard-next").listeners.click();
  assert.equal(vm.runInContext('vpnWizard.step',context),1);
  await elements.get("vpn-wizard-next").listeners.click();
+ assert.equal(vm.runInContext('vpnWizard.step',context),2);
+ await elements.get("vpn-wizard-skip").listeners.click();
+ await elements.get("vpn-wizard-skip").listeners.click();
  assert.equal(vm.runInContext('vpnWizard.step',context),1);
  assert.equal(elements.get("vpn-wizard-result").textContent,"missing account file");
  badAccounts=false;
  await elements.get("vpn-wizard-next").listeners.click();
- assert.equal(vm.runInContext('vpnWizard.step',context),2);
+ await elements.get("vpn-wizard-skip").listeners.click();
+ await elements.get("vpn-wizard-skip").listeners.click();
+ assert.equal(vm.runInContext('vpnWizard.step',context),4);
  assert.deepEqual(stages,[true,true,false,false]);
 });
 
@@ -3567,10 +3575,10 @@ test("mesh editor creates JSON and requires saving the returned path before reop
  let saved;context.api=async(path,options)=>{if(!options)return {path:""};saved=JSON.parse(options.body);return {path:"/config/members-1.json",revision:"v1"}};
  await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
  const row=vm.runInContext('vpnManagedEditor.rows[0]',context);
- for(const [key,value] of Object.entries({id:"server-a",ip:"10.77.0.1",pool:"10.77.0.64/26",endpoints:"quic://192.0.2.10:8447, tcp://192.0.2.10:8447"}))row.inputs[key].value=value;
+ for(const [key,value] of Object.entries({id:"server-a",endpoints:"quic://192.0.2.10:8447, tcp://192.0.2.10:8447"}))row.inputs[key].value=value;
  row.inputs.relay.checked=true;
  await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
- assert.equal(saved.create,true);assert.deepEqual(JSON.parse(saved.content),[{id:"server-a",ip:"10.77.0.1",pool:"10.77.0.64/26",endpoints:["quic://192.0.2.10:8447","tcp://192.0.2.10:8447"],relay:true}]);
+ assert.equal(saved.create,true);assert.deepEqual(JSON.parse(saved.content),[{id:"server-a",endpoints:["quic://192.0.2.10:8447","tcp://192.0.2.10:8447"],relay:true}]);
  assert.equal(vm.runInContext('configInputs[0].input.value',context),"/config/members-1.json");
  context.api=()=>{throw new Error("must save pending path first")};
  await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
@@ -3673,4 +3681,101 @@ test("documented configuration metadata has detailed help topics for both roles"
     context.helpKey=field.key;
     assert.ok(vm.runInContext('parameterHelpTopics.some(topic=>topic[0].split(" ").includes(helpKey))',context),field.key);
   }
+});
+
+async function optionalServerWizardPage(existing = false) {
+  const pageState = await page(), {context,elements} = pageState;
+  context.options = [
+    {key:"vpn-mode",value:"only",validation:{choices:["disabled","both","only"]}},
+    {key:"vpn-quic-listen",value:"0.0.0.0:8444",validation:{type:"listen"}},
+    {key:"vpn-mesh-enabled",value:"false",validation:{type:"boolean",choices:["true","false"]}},
+    {key:"vpn-mesh-node-id",value:""},
+    {key:"vpn-mesh-listen",value:"0.0.0.0:8447",validation:{type:"listen"}},
+    {key:"vpn-mesh-members-file",value:""},
+    {key:"vpn-mesh-ca",value:"mesh-default/mesh-ca.pem"},
+    {key:"vpn-mesh-cert",value:"mesh-default/server-a.pem"},
+    {key:"vpn-mesh-key",value:"mesh-default/server-a.key"},
+    {key:"vpn-allow-client-to-client",value:"false",validation:{type:"boolean",choices:["true","false"]}},
+    {key:"vpn-peer-listen",value:"",validation:{type:"listen"}},
+    {key:"vpn-turn-listen",value:"",validation:{type:"listen"}},
+    {key:"vpn-turn-accounts-file",value:""},
+  ].map(field=>({...field,group:"独立 VPN"}));
+  if (existing) for (const field of context.options) {
+    if (["vpn-mesh-enabled", "vpn-allow-client-to-client"].includes(field.key)) field.value = "true";
+    if (field.key === "vpn-peer-listen") field.value = "127.0.0.1:9446";
+  }
+  elements.get("vpn-wizard").querySelectorAll=()=>[];
+  vm.runInContext('state={authenticated:true,role:"server"};revision="v1";renderConfigFields(options,{},"server");drawChart=()=>{}',context);
+  const calls=[];context.api=async(path,options)=>{
+    const body=options?JSON.parse(options.body):null;calls.push([path,body]);
+    if(path==="vpn-server-files")return {};
+    if(path==="vpn-accounts")return {revision:"a1",accounts:[]};
+    if(path==="vpn-server-validate")return {ok:true};
+    if(path==="config")return {revision:"v2",applied:true,requires_restart:false};
+    throw new Error("unexpected request: "+path);
+  };
+  await vm.runInContext('openVPNWizard()',context);
+  return {...pageState,calls};
+}
+
+test("server wizard skips optional mesh and P2P without saving their drafts or changing existing features",async()=>{
+  for (const existing of [false, true]) {
+  const {context,elements,calls}=await optionalServerWizardPage(existing);
+  const next=elements.get("vpn-wizard-next").listeners.click;
+  await next();await next();
+  assert.equal(vm.runInContext('vpnWizard.step',context),2);
+  vm.runInContext('vpnWizard.fields.get("vpn-mesh-listen").input.value="invalid ignored draft";vpnWizard.fields.get("vpn-peer-listen").input.value="invalid ignored draft"',context);
+  await elements.get("vpn-wizard-skip").listeners.click();
+  assert.equal(vm.runInContext('vpnWizard.step',context),3);
+  await elements.get("vpn-wizard-skip").listeners.click();
+  assert.equal(vm.runInContext('vpnWizard.step',context),4);
+  assert.equal(elements.get("vpn-wizard-finish").hidden,false);
+  assert.match(elements.get("vpn-wizard-optional-summary").children[0].textContent,/跳过/);
+  assert.equal(calls.filter(([path])=>path==="config").length,0);
+  await elements.get("vpn-wizard-apply").listeners.click();
+  assert.deepEqual(calls.find(([path])=>path==="config")[1].fields,{});
+  assert.equal(vm.runInContext('vpnWizard.step',context),5);
+  assert.equal(elements.get("vpn-wizard-overview").hidden,false);
+  }
+});
+
+test("server wizard configures mesh and P2P, locates optional errors and retains drafts when going back",async()=>{
+  const {context,elements}=await optionalServerWizardPage();
+  vm.runInContext('showVPNWizardStep(2);vpnWizard.optional[2].value="configure";vpnWizard.optional[2].listeners.change();vpnWizard.fields.get("vpn-mesh-node-id").input.value="node-a";vpnWizard.fields.get("vpn-mesh-members-file").input.value="members.json"',context);
+  await elements.get("vpn-wizard-next").listeners.click();
+  assert.equal(vm.runInContext('vpnWizard.step',context),3);
+  vm.runInContext('vpnWizard.optional[3].value="configure";vpnWizard.optional[3].listeners.change()',context);
+  let edits=JSON.parse(vm.runInContext('JSON.stringify(vpnWizardEdits())',context));
+  assert.equal(edits["vpn-mesh-enabled"],"true");assert.equal(edits["vpn-mesh-node-id"],"node-a");
+  assert.equal(edits["vpn-allow-client-to-client"],"true");assert.equal(edits["vpn-peer-listen"],"0.0.0.0:8446");
+  const fail=new Error("invalid member identity");fail.fieldErrors={"vpn-mesh-node-id":"identity mismatch"};context.failure=fail;
+  vm.runInContext('showVPNWizardFieldErrors(failure)',context);
+  assert.equal(vm.runInContext('vpnWizard.step',context),2);
+  assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-mesh-node-id").input.focused',context),true);
+  assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-peer-listen").input.value',context),"0.0.0.0:8446");
+  const turnFail=new Error("bad TURN port");turnFail.fieldErrors={"vpn-turn-listen":"bad listener"};context.failure=turnFail;
+  vm.runInContext('showVPNWizardFieldErrors(failure)',context);
+  assert.equal(vm.runInContext('vpnWizard.step',context),3);
+  assert.equal(vm.runInContext('vpnWizard.optional[3].fields.turn.open',context),true);
+  vm.runInContext('sgateI18n.setLanguage("en")',context);
+  assert.doesNotMatch(elements.get("vpn-wizard-step").textContent,/\p{Script=Han}/u);
+  assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-mesh-node-id").input.value',context),"node-a");
+});
+
+test("server wizard online TURN account creation fills its draft path without applying settings",async()=>{
+  const {context,elements,calls}=await optionalServerWizardPage();
+  context.api=async(path,options)=>{
+    const body=options?JSON.parse(options.body):null;calls.push([path,body]);
+    if(path==="vpn-server-files?field=vpn-turn-accounts-file")return {path:"",users:[]};
+    if(path==="vpn-server-files"&&options)return {path:"/srv/new-turn.json",revision:"file-v1"};
+    throw new Error("unexpected request: "+path);
+  };
+  const dialog=elements.get("vpn-managed-file");dialog.showModal=()=>{dialog.open=true};dialog.close=()=>{dialog.open=false};
+  await vm.runInContext('vpnWizard.fields.get("vpn-turn-accounts-file").row.children[1].children[3].listeners.click()',context);
+  vm.runInContext('vpnManagedEditor.rows[0].inputs.username.value="turn-user";vpnManagedEditor.rows[0].inputs.password.value="temporary-password"',context);
+  await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
+  assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-turn-accounts-file").input.value',context),"/srv/new-turn.json");
+  assert.equal(calls.some(([path])=>path==="config"),false);
+  vm.runInContext('vpnWizard.optional[3].value="configure";vpnWizard.optional[3].listeners.change()',context);
+  assert.equal(JSON.parse(vm.runInContext('JSON.stringify(vpnWizardEdits())',context))["vpn-turn-accounts-file"],"/srv/new-turn.json");
 });

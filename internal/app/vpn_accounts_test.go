@@ -13,6 +13,7 @@ func TestVPNAccountChangesUpdateRunningServer(t *testing.T) {
 	c := newController(t, "server", "master_service = 127.0.0.1:0\ntarget = 127.0.0.1:9\n")
 	setConfig(t, c, "vpn-mode", "both")
 	setConfig(t, c, "vpn-quic-listen", "")
+	setConfig(t, c, "vpn-peer-listen", "") // Certificate-free raw UDP fixture.
 	setConfig(t, c, "vpn-udp-listen", "127.0.0.1:0")
 	setConfig(t, c, "vpn-manage-network", "false")
 	prepared, err := c.prepareSavedVPN()

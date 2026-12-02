@@ -27,6 +27,8 @@ import (
 )
 
 type options struct {
+	meshNetwork, meshIP                                                                                   string
+	meshRelay                                                                                             bool
 	meshUDPListen, meshTCPListen                                                                          string
 	icePolicy, iceFile, turnUDP, turnTCP, turnTLS, turnIP, turnRealm, turnAccounts                        string
 	turnMin, turnMax                                                                                      int
@@ -59,6 +61,9 @@ func parse(args []string) (options, error) {
 	fs.IntVar(&o.turnMin, "turn-min-port", 49152, "minimum TURN relay port")
 	fs.IntVar(&o.turnMax, "turn-max-port", 65535, "maximum TURN relay port")
 
+	fs.StringVar(&o.meshNetwork, "mesh-network", "", "local node subnet within network; advertised automatically")
+	fs.StringVar(&o.meshIP, "mesh-ip", "", "local node VPN IP; empty uses the subnet first host")
+	fs.BoolVar(&o.meshRelay, "mesh-relay", false, "allow this node to relay mesh traffic")
 	fs.StringVar(&o.meshID, "mesh-node-id", "", "mesh node certificate DNS identity; empty disables")
 	fs.StringVar(&o.meshListen, "mesh-listen", "0.0.0.0:8447", "separate mesh QUIC listener")
 	fs.StringVar(&o.meshUDPListen, "mesh-udp-listen", "", "certificate-authenticated DTLS mesh listener")
@@ -278,8 +283,15 @@ func run(args []string) error {
 			return err
 		}
 		config.Mesh.UDPListen, config.Mesh.TCPListen = o.meshUDPListen, o.meshTCPListen
+		config.Mesh.LocalRelay = o.meshRelay
+		if err = config.Mesh.ConfigureAddresses(network, o.meshNetwork, o.meshIP); err != nil {
+			return err
+		}
+		if config.Mesh.LocalIP.IsValid() {
+			netOptions.NodeIP = config.Mesh.LocalIP
+		}
 		for _, n := range config.Mesh.Members {
-			if n.ID == o.meshID {
+			if n.ID == o.meshID && n.IP.IsValid() {
 				netOptions.NodeIP = n.IP
 			}
 		}

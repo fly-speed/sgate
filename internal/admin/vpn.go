@@ -13,6 +13,8 @@ import (
 )
 
 var meshConfigExamples = map[string]string{
+	"vpn-mesh-network":       "10.77.0.64/26",
+	"vpn-mesh-ip":            "10.77.0.65",
 	"vpn-mesh-node-id":       "server-a",
 	"vpn-mesh-members-file":  "mesh-members.json",
 	"vpn-turn-listen":        "0.0.0.0:3478",

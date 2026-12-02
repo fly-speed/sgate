@@ -97,6 +97,12 @@ func TestEveryApplicationConfigFieldHasValidationAndRoundTrips(t *testing.T) {
 }
 
 func exampleConfigValue(field configField) string {
+	if field.Key == "vpn-mesh-network" {
+		return "10.77.1.0/24"
+	}
+	if field.Key == "vpn-mesh-ip" {
+		return "10.77.1.1"
+	}
 	switch field.Validation.Type {
 	case "duration":
 		if upper, err := strconv.ParseInt(field.Validation.Max, 10, 64); err == nil && time.Duration(upper) < 30*time.Second {

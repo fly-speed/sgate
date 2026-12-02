@@ -1668,3 +1668,15 @@ main:has(> #overview:not([hidden])) > footer {
 .parameter-help-related a { color: var(--green); text-underline-offset: 3px; }
 .parameter-help-related span { display: block; color: var(--muted); }
 .parameter-help-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+
+#vpn-wizard-mesh, #vpn-wizard-p2p { container-type: inline-size; }
+#vpn-wizard-mesh > select, #vpn-wizard-p2p > select, .vpn-wizard-optional-fields select { width: 100%; min-height: 44px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--ink); font: inherit; padding: 8px 12px; }
+.vpn-wizard-optional-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 16px; margin-top: 20px; }
+.vpn-wizard-optional-fields label { display: grid; gap: 6px; min-width: 0; margin: 0; font-size: 13px; }
+.vpn-wizard-optional-fields > div { min-width: 0; }
+.vpn-wizard-optional-fields :is(input, button) { min-width: 0; min-height: 44px; margin: 0; }
+.vpn-wizard-optional-fields > :is(details, a) { grid-column: 1 / -1; }
+.vpn-wizard-optional-fields > details { padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.vpn-wizard-optional-fields > details > summary { cursor: pointer; font-weight: 600; }
+.vpn-wizard-optional-fields > details > div { margin-top: 14px; }
+.vpn-wizard-optional-fields .vpn-wizard-server-file button:last-child:not(:nth-child(2)) { grid-column: 1 / -1; }

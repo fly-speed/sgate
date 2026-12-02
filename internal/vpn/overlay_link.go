@@ -43,23 +43,24 @@ func (l *overlayListener) Close() error {
 // overlayLink owns a bounded unreliable IP queue and one serialized control
 // stream. The authenticated transport supplies encryption and replay protection.
 type overlayLink struct {
-	tcpQueue   chan *overlayPacket
-	packetPipe *peerDataPipe
-	ctx        context.Context
-	conn       connection
-	stream     controlChannel
-	queue      chan *overlayPacket
-	controls   chan peerMessage
-	stats      *Stats
-	allow      func([]byte) bool
-	wire       string
-	heartbeat  time.Duration
-	routing    bool
-	topology   uint64
-	topologyAt time.Time
-	direct     bool
-	probes     chan []byte
-	onProbe    func([]byte)
+	meshControl bool
+	tcpQueue    chan *overlayPacket
+	packetPipe  *peerDataPipe
+	ctx         context.Context
+	conn        connection
+	stream      controlChannel
+	queue       chan *overlayPacket
+	controls    chan peerMessage
+	stats       *Stats
+	allow       func([]byte) bool
+	wire        string
+	heartbeat   time.Duration
+	routing     bool
+	topology    uint64
+	topologyAt  time.Time
+	direct      bool
+	probes      chan []byte
+	onProbe     func([]byte)
 }
 type overlayPacket struct {
 	data [1500]byte
@@ -162,7 +163,11 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 			case m = <-l.controls:
 			}
 			l.stream.SetWriteDeadline(time.Now().Add(2 * time.Second))
-			err := writeJSON(l.stream, m)
+			limit := 4096
+			if l.meshControl {
+				limit = 64 << 10
+			}
+			err := writeJSONLimit(l.stream, m, limit)
 			l.stream.SetWriteDeadline(time.Time{})
 			if err != nil {
 				return
@@ -388,7 +393,11 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 		if l.heartbeat > 0 {
 			l.stream.SetReadDeadline(time.Now().Add(6 * l.heartbeat))
 		}
-		if readJSON(l.stream, &m) != nil {
+		limit := uint32(4096)
+		if l.meshControl {
+			limit = 64 << 10
+		}
+		if readJSONLimit(l.stream, &m, limit) != nil {
 			break
 		}
 		if control(m) != nil {

@@ -253,7 +253,7 @@ func validateVPNServerFile(field, content string) ([]byte, string) {
 		return nil, "请上传有效的未加密 PEM 私钥"
 	case "vpn-mesh-members-file":
 		if _, err := vpn.DecodeMeshMembers([]byte(content)); err != nil {
-			return nil, "成员表无效：请检查节点身份、IPv4 地址、地址池和外层端点"
+			return nil, "成员表无效：请检查唯一节点身份、外层端点和旧版地址字段"
 		}
 	case "vpn-turn-accounts-file":
 		if _, err := vpn.DecodeTURNAccounts([]byte(content)); err != nil {

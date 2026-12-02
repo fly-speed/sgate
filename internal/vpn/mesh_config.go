@@ -18,8 +18,9 @@ import (
 	"strings"
 )
 
-// MeshMember is an administratively authorized route owner. IDs must match a
-// DNS SAN in that node's certificate. Members include the local node.
+// MeshMember authorizes a certificate identity, endpoints and relay role. IP
+// and Pool are legacy static ownership fields; new configurations learn them
+// from signed announcements. The local identity can be synthesized at startup.
 type MeshMember struct {
 	ID        string       `json:"id"`
 	Relay     bool         `json:"relay,omitempty"`
@@ -30,6 +31,10 @@ type MeshMember struct {
 }
 
 type MeshConfig struct {
+	LocalNetwork   netip.Prefix
+	LocalIP        netip.Addr
+	LocalRelay     bool
+	addresses      *meshAddressState
 	ID             string
 	Listen         string
 	UDPListen      string
@@ -83,6 +88,9 @@ func LoadMesh(id, listen, members, ca, cert, key string, egress bool) (*MeshConf
 }
 
 func (m *MeshConfig) local() MeshMember {
+	if m.addresses != nil {
+		return m.addresses.local
+	}
 	for _, n := range m.Members {
 		if n.ID == m.ID {
 			return n
@@ -91,7 +99,11 @@ func (m *MeshConfig) local() MeshMember {
 	return MeshMember{}
 }
 func (m *MeshConfig) owner(ip netip.Addr) (MeshMember, bool) {
-	for _, n := range m.Members {
+	nodes := m.Members
+	if m.addresses != nil {
+		nodes = m.addresses.table.Load().members
+	}
+	for _, n := range nodes {
 		if n.IP == ip || n.Pool.Contains(ip) {
 			return n, true
 		}
@@ -152,12 +164,12 @@ func (m *MeshConfig) validateMembers(network netip.Prefix) error {
 	}
 	ids := map[string]bool{}
 	for i, n := range m.Members {
-		if !regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`).MatchString(n.ID) || len(n.ID) > 253 || ids[n.ID] || (!n.IP.Is4() || n.IP.IsUnspecified() || n.IP.IsMulticast() || (network.IsValid() && !meshHost(network, n.IP))) || !n.Pool.IsValid() || !n.Pool.Addr().Is4() || n.Pool != n.Pool.Masked() || (network.IsValid() && n.Pool.Bits() < network.Bits()) || n.Pool.Bits() > 30 || (network.IsValid() && !network.Contains(n.Pool.Addr())) {
+		if !regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`).MatchString(n.ID) || len(n.ID) > 253 || ids[n.ID] || ((n.IP.IsValid() || n.Pool.IsValid()) && ((!n.IP.Is4() || n.IP.IsUnspecified() || n.IP.IsMulticast() || (network.IsValid() && !meshHost(network, n.IP))) || !n.Pool.IsValid() || !n.Pool.Addr().Is4() || n.Pool != n.Pool.Masked() || (network.IsValid() && n.Pool.Bits() < network.Bits()) || n.Pool.Bits() > 30 || (network.IsValid() && !network.Contains(n.Pool.Addr())))) {
 			return errors.New("invalid or duplicate mesh member/address pool")
 		}
 		ids[n.ID] = true
 		endpoints := n.endpoints()
-		if len(endpoints) == 0 || len(endpoints) > 8 {
+		if (len(endpoints) == 0 && !(m.addresses != nil && n.ID == m.ID)) || len(endpoints) > 8 {
 			return errors.New("mesh member requires 1..8 endpoints")
 		}
 		seen := map[string]bool{}
@@ -175,7 +187,7 @@ func (m *MeshConfig) validateMembers(network netip.Prefix) error {
 			}
 		}
 		for _, other := range m.Members[:i] {
-			if n.IP == other.IP || n.Pool.Overlaps(other.Pool) || meshEndpointsOverlap(n, other) {
+			if (n.IP.IsValid() && n.IP == other.IP) || n.Pool.Overlaps(other.Pool) || meshEndpointsOverlap(n, other) {
 				return errors.New("overlapping mesh addresses, endpoints or pools")
 			}
 		}
@@ -258,7 +270,7 @@ func (c Config) gateway() netip.Addr {
 func (c Config) clientIPValid(ip netip.Addr) bool {
 	if c.Mesh != nil {
 		n := c.Mesh.local()
-		return n.Pool.Contains(ip) && ip != n.Pool.Addr() && ip != lastIP(n.Pool)
+		return n.Pool.Contains(ip) && ip != n.Pool.Addr() && ip != lastIP(n.Pool) && ip != n.IP
 	}
 	return validClientIP(c.Network, ip)
 }

@@ -39,7 +39,11 @@ func (m *MeshConfig) routingHash() string {
 	}
 	var records []identity
 	for _, n := range m.routingMembers() {
-		records = append(records, identity{n.ID, n.IP, n.Pool, n.Relay})
+		if m.addresses != nil {
+			records = append(records, identity{ID: n.ID})
+		} else {
+			records = append(records, identity{n.ID, n.IP, n.Pool, n.Relay})
+		}
 	}
 	b, _ := json.Marshal(records)
 	digest := sha256.Sum256(b)
@@ -48,6 +52,16 @@ func (m *MeshConfig) routingHash() string {
 func (m *MeshConfig) member(id string) (MeshMember, bool) {
 	for _, n := range m.Members {
 		if n.ID == id {
+			if m.addresses != nil {
+				if n.ID == m.ID {
+					return m.local(), true
+				}
+				for _, learned := range m.addresses.table.Load().members {
+					if learned.ID == id {
+						return learned, true
+					}
+				}
+			}
 			return n, true
 		}
 	}
@@ -73,7 +87,8 @@ func (m *meshNetwork) rebuildRoutesLocked() {
 		}
 		for _, via := range nodes {
 			l := m.links[via.ID]
-			if !via.Relay || l == nil || !l.routing || l.conn.Context().Err() != nil || now.Sub(l.topologyAt) > meshTopologyTTL || l.topology&(uint64(1)<<index) == 0 {
+			resolved, _ := m.s.cfg.Mesh.member(via.ID)
+			if !resolved.Relay || l == nil || !l.routing || l.conn.Context().Err() != nil || now.Sub(l.topologyAt) > meshTopologyTTL || l.topology&(uint64(1)<<index) == 0 {
 				continue
 			}
 			table.routes[dst.ID] = meshRoute{l, via.ID, 2}
@@ -109,6 +124,7 @@ func (m *meshNetwork) publishTopology() {
 	for _, l := range links {
 		_ = l.control(peerMessage{Kind: "mesh-topology", MeshNeighbors: bits})
 	}
+	m.publishAddresses(links)
 }
 func (m *meshNetwork) watchTopology(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Second)

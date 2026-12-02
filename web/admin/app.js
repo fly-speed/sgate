@@ -62,6 +62,7 @@ const vpnParameterSections = [
   {id:"access", title:"访问控制与出口", keys:["vpn-max-clients","vpn-egress-interface","vpn-allow-private","vpn-allow-client-to-client","vpn-internet-egress"]},
   {id:"peers", title:"P2P 与 ICE", keys:["vpn-peer-mode","vpn-peer-interface","vpn-peer-listen","vpn-ice-policy","vpn-ice-servers-file"]},
   {id:"mesh", title:"组网开关与成员", keys:["vpn-mesh-enabled","vpn-mesh-node-id","vpn-mesh-members-file"]},
+  {id:"mesh-addresses", title:"节点地址与通告", keys:["vpn-mesh-network","vpn-mesh-ip","vpn-mesh-relay"]},
   {id:"mesh-listeners", title:"组网监听", keys:["vpn-mesh-listen","vpn-mesh-udp-listen","vpn-mesh-tcp-listen"]},
   {id:"mesh-certificates", title:"组网证书", keys:["vpn-mesh-ca","vpn-mesh-cert","vpn-mesh-key"]},
   {id:"turn-listeners", title:"TURN 监听与地址", keys:["vpn-turn-listen","vpn-turn-tcp-listen","vpn-turn-tls-listen","vpn-turn-public-ip"]},
@@ -74,7 +75,7 @@ const vpnParameterSections = [
 const vpnServerParameterFamilies = [
   {id:"base", title:"基础与运行", description:"运行模式、虚拟网络、性能与白噪音。", categories:["basic","performance","noise","other"]},
   {id:"clients", title:"客户端接入与访问", description:"客户端接入监听、认证、访问权限与 P2P 发现。", categories:["listeners","identity","certificates","routing","access","peers"]},
-  {id:"mesh", title:"服务节点组网", description:"服务节点之间的连接、成员表和双向认证证书。", categories:["mesh","mesh-listeners","mesh-certificates"]},
+  {id:"mesh", title:"服务节点组网", description:"服务节点之间的连接、成员表和双向认证证书。", categories:["mesh","mesh-addresses","mesh-listeners","mesh-certificates"]},
   {id:"turn", title:"TURN 中继服务", description:"为客户端 P2P 提供 TURN 中继、账号与端口配置。", categories:["turn-listeners","turn-auth"]},
 ];
 function vpnParameterFamily(category) {
@@ -151,7 +152,7 @@ const parameterHelpTopics = [
   ["vpn-peer-mode vpn-peer-interface vpn-peer-listen vpn-ice-policy vpn-ice-servers-file vpn-allow-client-to-client", "先允许客户端互访，再由客户端选择 auto 尝试直连。ICE 的 all 探测可用候选，relay 只使用 TURN，legacy 用于兼容旧打洞机制。STUN 发现公网映射，TURN 在不能直连时转发；all 不会自动提供 TURN。直连建立失败或失效时回退 VPN 服务端中转，前提是原会话和转发路径可用。网卡留空可自动选择。", "Enable client communication, then select auto on clients to attempt P2P. ICE all checks available candidates, relay uses TURN only, and legacy supports older hole punching. STUN discovers public mappings; TURN forwards traffic when direct paths fail. all does not supply a TURN service automatically. Failed or lost P2P paths fall back to VPN server forwarding if the original session and path remain available. Leave the interface empty for automatic selection."],
   ["vpn-routes vpn-ip-whitelist vpn-dns vpn-dns-service vpn-block-ipv6 vpn-manage-network vpn-network", "路由决定哪些 IPv4 流量进入 VPN；直连白名单优先于 VPN 和 DNS 路由，不能与 VPN 子网重叠。DNS 地址还需要可达的转发路径。自动配置依赖网络管理开关；IPv6 当前不能通过 VPN 转发，阻断开关用于防止公网 IPv6 绕过。", "Routes select IPv4 traffic for VPN. The bypass whitelist takes priority over VPN and DNS routes and must not overlap the VPN subnet. DNS servers also need a reachable forwarding path. Automatic configuration depends on network management. IPv6 forwarding is unsupported; blocking prevents public IPv6 traffic from bypassing VPN."],
   ["vpn-allow-private vpn-allow-client-to-client vpn-internet-egress vpn-egress-interface vpn-max-clients vpn-manage-network", "私网访问、客户端互访和互联网出口分别控制不同的转发权限，按所需访问范围开启。服务端出口网卡留空按当前路由识别；组网服务器不修改自身默认出网路由。降低客户端数量上限只限制新连接，不会踢出现有客户端。", "Private-network access, client communication and internet egress control different forwarding permissions. Enable the access you need. An empty server egress interface follows the current route; mesh servers retain their host default route. Lowering the client limit restricts new connections without disconnecting existing clients."],
-  ["vpn-mesh-enabled vpn-mesh-node-id vpn-mesh-members-file vpn-mesh-ca vpn-mesh-cert vpn-mesh-key", "开启组网前，需要唯一节点 ID、成员表及匹配的双向认证证书。节点 ID 必须匹配证书 DNS SAN，证书与私钥必须配对，并由可信 CA 签发。成员表描述节点虚拟地址、地址池和外部端点，地址不可冲突；各节点应同步成员配置。可先单独保存各项，开启组网或应用时统一校验并定位错误。关闭组网保留配置。", "Before enabling mesh, provide a unique node ID, membership file and matching mutual-authentication certificates. The ID must match a certificate DNS SAN; the certificate and private key must match and chain to a trusted CA. Membership defines virtual addresses, pools and external endpoints without conflicts; keep membership synchronized across nodes. Save fields independently, then validate dependencies when enabling or applying. Disabling mesh retains settings."],
+  ["vpn-mesh-enabled vpn-mesh-node-id vpn-mesh-network vpn-mesh-ip vpn-mesh-relay vpn-mesh-members-file vpn-mesh-ca vpn-mesh-cert vpn-mesh-key", "开启组网前，需要唯一节点 ID、成员表及匹配的双向认证证书。节点 ID 必须匹配证书 DNS SAN，证书与私钥必须配对，并由可信 CA 签发。本节点地址段由 vpn-mesh-network 设置，本节点 IP 由 vpn-mesh-ip 设置；连接后以签名通告自动学习远端地址。成员表仅需节点身份、端点和中继授权，不能出现地址段冲突。可先单独保存各项，开启组网或应用时统一校验并定位错误。关闭组网保留配置。", "Before enabling mesh, provide a unique node ID, membership file and matching mutual-authentication certificates. The ID must match a certificate DNS SAN; the certificate and private key must match and chain to a trusted CA. Set the local prefix with vpn-mesh-network and node IP with vpn-mesh-ip. Signed announcements learn remote ownership automatically. Membership only needs identities, endpoints and relay authorization; address ranges must not overlap. Save fields independently, then validate dependencies when enabling or applying. Disabling mesh retains settings."],
   ["vpn-mesh-listen vpn-mesh-udp-listen vpn-mesh-tcp-listen vpn-mesh-members-file vpn-mesh-enabled vpn-mesh-ca vpn-mesh-cert vpn-mesh-key", "成员表中的外部端点须对应目标节点实际监听，使用物理网络可达地址而非 VPN 虚拟地址。QUIC、UDP/DTLS 和 TCP/WSS 均使用组网双向证书认证；UDP 与 QUIC 不能占用同一 UDP 端口。至少保留所需的可达路径，防火墙同步放行。通过第三节点中继还需在成员表配置相应 relay 能力。", "External membership endpoints must match the destination listener and use physically reachable addresses, not VPN virtual addresses. QUIC, UDP/DTLS and TCP/WSS use mesh mutual certificate authentication. UDP and QUIC cannot share a UDP port. Keep a reachable path and open its firewall ports. Routing through a third node also requires the appropriate relay capability in membership."],
   ["vpn-turn-listen vpn-turn-tcp-listen vpn-turn-tls-listen vpn-turn-public-ip vpn-turn-realm vpn-turn-accounts-file vpn-turn-min-port vpn-turn-max-port vpn-ice-servers-file vpn-tls-cert vpn-tls-key", "TURN 监听负责接收分配请求，业务转发还需要对外可达的公网 IP 和完整中继端口范围，下限不能大于上限。TURN 账号独立于 VPN 账号；客户端须在 ICE 服务文件填写对应 TURN URL 与凭据。TLS 监听复用 VPN 证书。仅开启监听不代表客户端已配置使用该中继。", "TURN listeners accept allocation requests; relaying also requires a reachable public IP and the full relay port range, with minimum no greater than maximum. TURN accounts are separate from VPN accounts. Clients must configure matching TURN URLs and credentials in the ICE server file. The TLS listener uses the VPN certificate. Enabling a listener alone does not configure clients to use it."],
   ["vpn-mtu vpn-queue-max-age vpn-udp-send-interval vpn-tcp-notsent-lowat", "MTU 过大可能导致分片或丢包；应结合物理链路与封装开销选择。队列过期会丢弃排队过久的数据，弱网 TCP 建议保持 0；纯 UDP 发送间隔只影响本端发送，不能提供业务包重传。TCP 水位只适用于 Linux 服务端 TCP/WSS。调优应同时测量双向吞吐、时延和丢包。", "An excessive MTU can cause fragmentation or loss; account for physical MTU and encapsulation overhead. Queue expiry drops old packets; keep 0 for weak-network TCP. Raw UDP pacing affects local sends and does not add payload retransmission. The TCP watermark applies only to Linux server TCP/WSS. Measure both directions, latency and loss when tuning."],
@@ -1471,7 +1472,7 @@ let vpnManagedEditor = null;
 function addVPNManagedRow(model, data = {}) {
   const row = {element:document.createElement("article"),inputs:{}};
   row.element.className="vpn-managed-row";
-  const fields=model.mesh?[["id","节点 ID"],["ip","VPN IP"],["pool","客户端地址池"],["endpoints","外层端点（逗号分隔）"],["relay","允许作为中继"]]:[["username","用户名"],["password","密码"]];
+  const fields=model.mesh?[["id","节点 ID"],["endpoints","外层端点（逗号分隔）"],["relay","允许作为中继"]]:[["username","用户名"],["password","密码"]];
   for(const [key,title] of fields){
     const label=document.createElement("label"),name=document.createElement("span"),input=document.createElement("input");
     localText(name,()=>t(title));input.type=key==="relay"?"checkbox":key==="password"?"password":"text";
@@ -1485,12 +1486,13 @@ function addVPNManagedRow(model, data = {}) {
     if(key==="endpoints")input.placeholder="quic://192.0.2.10:8447, tcp://192.0.2.10:8447";
     label.append(name,input);row.inputs[key]=input;row.element.append(label);
   }
+  row.legacyAddresses = data.ip && data.pool ? {ip:data.ip,pool:data.pool} : null;
   row.hasPassword=!!data.has_password;
   const remove=document.createElement("button");remove.type="button";remove.className="secondary";localText(remove,()=>t("删除"));
   remove.addEventListener("click",()=>{row.element.remove();model.rows=model.rows.filter(item=>item!==row)});row.element.append(remove);
   row.removeButton=remove;model.rows.push(row);$("vpn-managed-file-rows").append(row.element);
 }
-async function openVPNManagedFile(entry){
+async function openVPNManagedFile(entry, onSaved = null){
   if(configSaving||serviceRestarting)return;
   if(entry.dirty){setConfigError(entry.input,t("请先保存文件路径，再打开在线编辑。"),entry.error);return}
   const run=epoch;configSaving=true;setConfigBusy(true);
@@ -1498,10 +1500,10 @@ async function openVPNManagedFile(entry){
     const file=await api("vpn-server-files?field="+encodeURIComponent(entry.key));
     if(run!==epoch||!configInputs.includes(entry))return;
     if(entry.overridden&&!file.revision)throw new Error(t("VPN 文件或路径已变化，或文件不可覆盖，请重新打开向导"));
-    const model={entry,file,mesh:entry.key==="vpn-mesh-members-file",rows:[],busy:false,run};vpnManagedEditor=model;
+    const model={entry,file,onSaved,mesh:entry.key==="vpn-mesh-members-file",rows:[],busy:false,run};vpnManagedEditor=model;
     $("vpn-managed-file-rows").replaceChildren();
     localText($("vpn-managed-file-title"),()=>t(model.mesh?"在线管理组网成员":"在线管理 TURN 账号"));
-    localText($("vpn-managed-file-help"),()=>t(model.mesh?"保存只更新当前服务节点的文件；其它服务节点需同步成员表。应用或重启 VPN 后生效。":"原密码不会返回浏览器；已有账号留空保留密码。密码至少 12 字节，保存后应用或重启 VPN 生效。"));
+    localText($("vpn-managed-file-help"),()=>t(model.mesh?"只配置节点身份、连接端点和中继授权；远端地址段由对端自动通告，无需填写。请在本节点设置 vpn-mesh-network 和 vpn-mesh-ip。保存只更新当前节点的成员文件，应用后生效；旧版地址字段会保留用于兼容。":"原密码不会返回浏览器；已有账号留空保留密码。密码至少 12 字节，保存后应用或重启 VPN 生效。"));
     localText($("vpn-managed-file-add"),()=>t(model.mesh?"添加成员":"添加账号"));
     localText($("vpn-managed-file-status"),()=>file.revision?t("正在编辑已配置文件"):t("保存后创建独立文件；请再保存新路径并应用配置。"));
     const rows=model.mesh?file.members:file.users;
@@ -1522,12 +1524,13 @@ $("vpn-managed-file-form").addEventListener("submit",async event=>{
   for(const id of ["vpn-managed-file-add","vpn-managed-file-save","vpn-managed-file-close"])$(id).disabled=true;
   try{
     const payload={field:model.entry.key,revision:model.file.revision||"",...(!model.file.revision?{create:true}:{})};
-    if(model.mesh)payload.content=JSON.stringify(model.rows.map(({inputs:i})=>({id:i.id.value.trim(),ip:i.ip.value.trim(),pool:i.pool.value.trim(),endpoints:i.endpoints.value.split(/[,\n]/).map(v=>v.trim()).filter(Boolean),relay:i.relay.checked})));
+    if(model.mesh)payload.content=JSON.stringify(model.rows.map(({inputs:i,legacyAddresses})=>({id:i.id.value.trim(),...(legacyAddresses||{}),endpoints:i.endpoints.value.split(/[,\n]/).map(v=>v.trim()).filter(Boolean),relay:i.relay.checked})));
     else payload.users=model.rows.map(({inputs:i,hasPassword})=>({username:i.username.value,password:i.password.value,keep_password:hasPassword&&!i.password.value}));
     const result=await api("vpn-server-files",{method:"PUT",body:JSON.stringify(payload)});
     if(model.run!==epoch||!configInputs.includes(model.entry))return;
     const entry=model.entry;entry.input.value=entry.uploadedPath=result.path;entry.dirty=entry.input.value!==entry.original;
     invalidateVPNProbe();localText($("pending-label"),()=>entry.dirty?t("有未保存修改"):t("已保存 · 待应用"));
+    model.onSaved?.(result);
     notice(()=>t("文件已保存，请保存路径并应用配置。"));$("vpn-managed-file").close();
   }catch(error){if(model===vpnManagedEditor)localText($("vpn-managed-file-status"),()=>errorText(error))}
   finally{model.busy=configSaving=false;setConfigBusy(serviceRestarting);for(const row of model.rows){for(const input of Object.values(row.inputs))input.disabled=false;row.removeButton.disabled=false}for(const id of ["vpn-managed-file-add","vpn-managed-file-save","vpn-managed-file-close"])$(id).disabled=false}
@@ -1948,8 +1951,68 @@ const vpnServerWizardLabels = {
   "vpn-manage-network": "自动配置转发和 NAT",
   "vpn-egress-interface": "出口网卡",
 };
+const vpnServerMeshWizardLabels = {
+  "vpn-mesh-enabled": "开启服务节点组网", "vpn-mesh-node-id": "组网节点 ID",
+  "vpn-mesh-network": "本节点地址段", "vpn-mesh-ip": "本节点 VPN IP", "vpn-mesh-relay": "允许本节点中继",
+  "vpn-mesh-listen": "组网 QUIC 监听", "vpn-mesh-udp-listen": "组网 UDP 监听", "vpn-mesh-tcp-listen": "组网 TCP / WSS 监听",
+  "vpn-mesh-members-file": "组网成员文件", "vpn-mesh-ca": "组网 CA 证书", "vpn-mesh-cert": "组网节点证书", "vpn-mesh-key": "组网节点私钥",
+  "vpn-internet-egress": "客户端互联网出口",
+};
+const vpnServerP2PWizardLabels = {
+  "vpn-allow-client-to-client": "允许客户端互访", "vpn-peer-listen": "P2P 地址发现监听",
+  "vpn-turn-listen": "TURN UDP 监听", "vpn-turn-tcp-listen": "TURN TCP 监听", "vpn-turn-tls-listen": "TURN TLS 监听",
+  "vpn-turn-public-ip": "TURN 中继 IP", "vpn-turn-realm": "TURN 认证域", "vpn-turn-accounts-file": "TURN 账号文件",
+  "vpn-turn-min-port": "TURN 最小中继端口", "vpn-turn-max-port": "TURN 最大中继端口",
+};
+function vpnWizardFieldStep(key) {
+  if (!vpnWizard?.server) return 0;
+  return key in vpnServerMeshWizardLabels ? 2 : key in vpnServerP2PWizardLabels ? 3 : 0;
+}
+function vpnWizardFinishStep() { return vpnWizard.server ? 4 : 2; }
+function vpnWizardFieldActive(key, throughStep = Infinity) {
+  const step = vpnWizardFieldStep(key);
+  return !step || (step <= throughStep && vpnWizard.optional[step].value === "configure");
+}
+function renderVPNWizardOptionalSteps() {
+  vpnWizard.optional = {};
+  for (const [step, id, title, help] of [
+    [2, "mesh", "服务节点内网组网（可选）", "服务节点可通过虚拟内网 IP 互通，不改变服务器自身默认出网路由。配置本节点身份、独立地址段、VPN IP 及双向认证证书。成员表只配置身份和端点；远端地址通过签名通告自动学习，各节点地址段不可重叠。安装包证书仅供测试，正式部署请替换。"],
+    [3, "p2p", "P2P NAT 穿透（可选）", "允许客户端互访并配置独立 QUIC 地址发现监听。客户端还需选择 vpn-peer-mode = auto、配置可信 CA 和 ICE 服务；纯 UDP 接入也使用独立且强制校验证书的控制连接。可选配置 TURN，在无法直连时提供中继；P2P 失败仍自动回退原 VPN 服务端中转。"],
+  ]) {
+    const panel = $("vpn-wizard-" + id); panel.replaceChildren();
+    const heading = document.createElement("h4"), intro = document.createElement("p"), label = document.createElement("label"), choice = document.createElement("select"), note = document.createElement("p"), fields = document.createElement("div");
+    localText(heading, () => t(title)); localText(intro, () => t(help));
+    localText(label, () => t("本步骤操作"));
+    choice.id = "vpn-wizard-" + id + "-choice"; label.htmlFor = choice.id;
+    for (const [value, text] of [["skip", "跳过，保留已有配置"], ["configure", "配置此功能"]]) {
+      const option = document.createElement("option"); option.value = value; localText(option, () => t(text)); choice.append(option);
+    }
+    choice.value = "skip";
+    localText(note, () => t("跳过不会关闭或修改已配置功能；填写的参数仅在最后保存并应用时启用。上传或在线编辑会立即写入文件。")); note.className = "muted";
+    fields.hidden = true; fields.className = "vpn-wizard-optional-fields";
+    choice.addEventListener("change", () => {
+      fields.hidden = choice.value !== "configure";
+      if (choice.value === "configure") {
+        const key = step === 2 ? "vpn-mesh-enabled" : "vpn-allow-client-to-client";
+        const field = vpnWizard.fields.get(key);
+        if (field && !field.entry.overridden) field.input.value = "true";
+        const peer = vpnWizard.fields.get("vpn-peer-listen");
+        if (step === 3 && peer && !peer.entry.overridden && !peer.input.value) peer.input.value = "0.0.0.0:8446";
+      }
+      $("vpn-wizard-result").hidden = true;
+    });
+    panel.append(heading, intro, label, choice, note, fields);
+    if (step === 3) {
+      fields.append(vpnICEHelpLink());
+      const turn = document.createElement("details"), title = document.createElement("summary");
+      localText(title, () => t("TURN 中继服务（可选）")); turn.append(title); fields.turn = turn;
+    }
+    vpnWizard.optional[step] = choice;
+    vpnWizard.optional[step].fields = fields;
+  }
+}
 const vpnServerWizardDefaults = {"vpn-udp-listen":"0.0.0.0:8445", "vpn-tcp-listen":"0.0.0.0:8444"};
-const vpnServerWizardFiles = new Set(["vpn-tls-cert", "vpn-tls-key", "vpn-key-file"]);
+const vpnServerWizardFiles = new Set(["vpn-tls-cert", "vpn-tls-key", "vpn-key-file", "vpn-mesh-members-file", "vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key", "vpn-turn-accounts-file"]);
 let vpnWizard = null;
 
 function setVPNWizardPasswordVisible(visible) {
@@ -1959,19 +2022,30 @@ function setVPNWizardPasswordVisible(visible) {
 function showVPNWizardStep(step) {
   vpnWizard.step = step;
   setVPNWizardPasswordVisible(false);
-  const titles = [vpnWizard.server ? "监听参数" : "连接参数", "VPN 账号",
-    vpnWizard.server ? "保存与应用" : "测试与应用", "配置完成"];
-  localText($("vpn-wizard-step"), () => (Math.min(step + 1, 3)) + " / 3 · " + t(titles[step]));
+  const finish = vpnWizardFinishStep(), done = finish + 1;
+  const titles = vpnWizard.server
+    ? ["监听参数", "VPN 账号", "服务节点内网组网（可选）", "P2P NAT 穿透（可选）", "保存与应用", "配置完成"]
+    : ["连接参数", "VPN 账号", "测试与应用", "配置完成"];
+  localText($("vpn-wizard-step"), () => Math.min(step + 1, done) + " / " + done + " · " + t(titles[step]));
   $("vpn-wizard-parameters").hidden = step !== 0;
   $("vpn-wizard-credentials").hidden = step !== 1;
-  $("vpn-wizard-finish").hidden = step !== 2;
-  $("vpn-wizard-back").hidden = step === 0 || step === 3;
-  $("vpn-wizard-next").hidden = step >= 2;
-  $("vpn-wizard-test").hidden = $("vpn-wizard-apply-start").hidden = vpnWizard.server || step !== 2;
-  $("vpn-wizard-apply").hidden = step !== 2;
-  $("vpn-wizard-connection").hidden = !vpnWizard.watchConnection || step < 2;
-  $("vpn-wizard-overview").hidden = step !== 3;
+  $("vpn-wizard-mesh").hidden = !vpnWizard.server || step !== 2;
+  $("vpn-wizard-p2p").hidden = !vpnWizard.server || step !== 3;
+  $("vpn-wizard-finish").hidden = step !== finish;
+  $("vpn-wizard-back").hidden = step === 0 || step === done;
+  $("vpn-wizard-next").hidden = step >= finish;
+  $("vpn-wizard-skip").hidden = !vpnWizard.server || ![2, 3].includes(step);
+  $("vpn-wizard-test").hidden = $("vpn-wizard-apply-start").hidden = vpnWizard.server || step !== finish;
+  $("vpn-wizard-apply").hidden = step !== finish;
+  $("vpn-wizard-connection").hidden = !vpnWizard.watchConnection || step < finish;
+  $("vpn-wizard-overview").hidden = step !== done;
   $("vpn-wizard-result").hidden = true;
+  const summary = $("vpn-wizard-optional-summary"); summary.replaceChildren(); summary.hidden = !vpnWizard.server;
+  if (vpnWizard.server) for (const [stage, title] of [[2, "服务节点内网组网（可选）"], [3, "P2P NAT 穿透（可选）"]]) {
+    const item = document.createElement("p");
+    localText(item, () => t(title) + " · " + t(vpnWizard.optional[stage].value === "configure" ? "配置此功能" : "跳过，保留已有配置")); summary.append(item);
+  }
+  $("vpn-wizard-step").focus();
 }
 
 function vpnWizardResult(message, bad = false) {
@@ -2013,7 +2087,10 @@ function showVPNWizardFieldErrors(error, fallbackKey) {
     setConfigError(field.input, t(message), field.error);
   }
   if (first) {
-    showVPNWizardStep(0);
+    const key = Object.keys(errors).find(key => vpnWizard.fields.get(key)?.input === first);
+    const step = vpnWizardFieldStep(key);
+    if (step) { const choice = vpnWizard.optional[step]; choice.value = "configure"; choice.fields.hidden = false; if (key.startsWith("vpn-turn-")) choice.fields.turn.open = true; }
+    showVPNWizardStep(step);
     if (first.disabled) vpnWizard.errorFocus = first;
     else first.focus();
   }
@@ -2081,7 +2158,7 @@ function renderVPNServerFileControl(key, input) {
   upload.className = "secondary";
   upload.disabled = true;
   localText(upload, () => t(vpnWizard?.serverFiles[key]?.revision ? "上传覆盖" : "上传文件"));
-  localAttr(upload, "aria-label", () => t(vpnWizard?.serverFiles[key]?.revision ? "上传覆盖" : "上传文件") + " · " + t(vpnServerWizardLabels[key]));
+  localAttr(upload, "aria-label", () => t(vpnWizard?.serverFiles[key]?.revision ? "上传覆盖" : "上传文件") + " · " + t(vpnWizard.labels[key]));
   upload.addEventListener("click", () => file.click());
   file.addEventListener("change", () => {
     const selected = file.files[0];
@@ -2094,6 +2171,22 @@ function renderVPNServerFileControl(key, input) {
   });
   vpnWizard.fields.get(key).upload = upload;
   controls.append(input, upload, file);
+  if (["vpn-mesh-members-file", "vpn-turn-accounts-file"].includes(key)) {
+    const manage = document.createElement("button"); manage.type = "button"; manage.className = "secondary";
+    localText(manage, () => t("在线创建 / 编辑"));
+    manage.addEventListener("click", () => {
+      const wizard = vpnWizard, field = wizard.fields.get(key), entry = field.entry;
+      if (input.value !== (field.displayedPath ?? entry.original)) {
+        vpnWizardResult(() => t("请先保存文件路径，再打开在线编辑。"), true); return;
+      }
+      return openVPNManagedFile(entry, result => {
+        if (wizard !== vpnWizard) return;
+        field.input.value = result.path;
+        wizard.serverFiles[key] = result;
+      });
+    });
+    controls.append(manage);
+  }
   return controls;
 }
 
@@ -2104,7 +2197,7 @@ async function loadVPNServerFiles(wizard) {
     wizard.serverFiles = files;
     for (const [key, file] of Object.entries(files)) {
       const field = wizard.fields.get(key);
-      if (!field || field.input.value !== (field.initialPath ?? field.entry.original)) continue;
+      if (!field?.upload || field.input.value !== (field.initialPath ?? field.entry.original)) continue;
       field.input.value = field.displayedPath = file.path;
       field.upload.disabled = !file.revision && (key === "vpn-key-file" || field.entry.overridden);
       if (key !== "vpn-key-file") {
@@ -2162,9 +2255,10 @@ function openVPNWizard() {
   connection.className = "vpn-wizard-connection-fields";
   const server = state.role === "server";
   if (!server) container.append(connection);
-  const labels = server ? vpnServerWizardLabels : vpnWizardLabels;
+  const labels = server ? {...vpnServerWizardLabels, ...vpnServerMeshWizardLabels, ...vpnServerP2PWizardLabels} : vpnWizardLabels;
   vpnWizard = {revision, server, labels, fields: new Map(), imports: new Map(), serverFiles: {}, account: null, busy: false};
-  localText($("vpn-wizard-intro"), () => t(server ? "配置服务端 VPN 的监听、认证和虚拟网络。" : "按服务端提供的信息配置客户端 VPN。"));
+  if (server) renderVPNWizardOptionalSteps();
+  localText($("vpn-wizard-intro"), () => t(server ? "配置服务端 VPN 的监听、认证和虚拟网络，可选配置服务节点组网及 P2P NAT 穿透。" : "按服务端提供的信息配置客户端 VPN。"));
   localText($("vpn-wizard-parameters-help"), () => t(server
     ? "至少配置一个监听地址。QUIC、TCP 和 WSS 需要证书和私钥，可复用现有 TLS 配置。上传会立即覆盖当前文件，包括代理共用的文件。证书与私钥必须配对后再应用。"
     : "导入的文件会立即保存到客户端配置目录，点击保存并应用后才会使用新路径。"));
@@ -2220,6 +2314,8 @@ function openVPNWizard() {
       input.spellcheck = false;
     }
     input.value = key === "vpn-mode" && entry.overridden ? appliedVPNMode : entry.original;
+    const example = parameterHelpFields.get(key)?.example;
+    if (server && vpnWizardFieldStep(key) && example) input.setAttribute("placeholder", example);
     if (key === "vpn-ip-whitelist") {
       localAttr(input, "placeholder", () => t("例如：192.0.2.10,198.51.100.0/24,203.0.113.10-203.0.113.20"));
     }
@@ -2255,9 +2351,11 @@ function openVPNWizard() {
       titleLabel.htmlFor = id;
       titleLabel.append(name);
       row.className = "vpn-wizard-server-file-field";
-      // Display a configured certificate path only after the server checks it.
-      input.value = "";
-      vpnWizard.fields.get(key).initialPath = "";
+      // Display primary certificate paths only after the server checks them.
+      if (["vpn-tls-cert", "vpn-tls-key"].includes(key)) {
+        input.value = "";
+        vpnWizard.fields.get(key).initialPath = "";
+      }
       row.append(titleLabel, renderVPNServerFileControl(key, input), help);
     } else {
       label.append(name, input, help);
@@ -2265,6 +2363,9 @@ function openVPNWizard() {
     }
     if (!server && ["vpn-mode", "vpn-server", "vpn-tls-skip-verify"].includes(key)) {
       connection.append(row);
+    } else if (server && vpnWizardFieldStep(key)) {
+      const fields = vpnWizard.optional[vpnWizardFieldStep(key)].fields;
+      (key.startsWith("vpn-turn-") ? fields.turn : fields).append(row);
     } else {
       container.append(row);
     }
@@ -2338,6 +2439,7 @@ function openVPNWizard() {
       control.addEventListener("input", () => clearVPNWizardFieldError(key));
     }
   }
+  if (server) { const fields = vpnWizard.optional[3].fields; fields.append(fields.turn); }
   showVPNWizardStep(0);
   renderVPNWizardConnection(vpnControlHealth);
   if (!vpnWizard.fields.has(server ? "vpn-quic-listen" : "vpn-server")) {
@@ -2369,16 +2471,17 @@ async function importVPNWizardFile(kind) {
   return api("vpn-client-file", {method:"POST", body:JSON.stringify({kind, content})});
 }
 
-function vpnWizardEdits() {
+function vpnWizardEdits(throughStep = Infinity) {
   const mode = vpnWizard.fields.get("vpn-mode")?.input.value;
   if (!vpnWizard.fields.has(vpnWizard.server ? "vpn-quic-listen" : "vpn-server")) throw new Error(t("请先在配置页重新加载配置。"));
   for (const key of vpnWizard.fields.keys()) clearVPNWizardFieldError(key);
   const fields = {}, values = {}, errors = {};
   for (const [key, {input}] of vpnWizard.fields) {
+    if (!vpnWizardFieldActive(key, throughStep)) continue;
     values[key] = input.type === "checkbox" ? String(input.checked) : input.value;
   }
   for (const [key, {input, entry, displayedPath}] of vpnWizard.fields) {
-    if (entry.overridden) continue;
+    if (entry.overridden || !vpnWizardFieldActive(key, throughStep)) continue;
     const value = values[key];
     const error = configValueError(key, value, entry.rule, values);
     if (error) errors[key] = error;
@@ -2499,7 +2602,7 @@ async function runVPNWizard(action, details) {
     } else if (action === "account") {
       if (wizard.server) {
         await api("vpn-server-validate", {method:"POST", body:JSON.stringify({
-          fields:vpnWizardEdits(), revision:wizard.revision, parameters:true,
+          fields:vpnWizardEdits(0), revision:wizard.revision, parameters:true,
         })});
         if (run !== epoch) return;
       }
@@ -2513,7 +2616,7 @@ async function runVPNWizard(action, details) {
       await api("vpn-server-validate", {method:"POST", body:JSON.stringify({
         fields:vpnWizardEdits(), revision:wizard.revision, parameters:false,
       })});
-      if (run === epoch) showVPNWizardStep(2);
+      if (run === epoch) showVPNWizardStep(vpnWizardFinishStep());
     } else if (action === "credentials" || action === "delete-account") {
       if (!wizard.account || wizard.account.blocked) return;
       const deleting = action === "delete-account";
@@ -2579,13 +2682,13 @@ async function runVPNWizard(action, details) {
         const started = await api("vpn-start", {method:"POST", body:"{}"});
         if (run !== epoch) return;
         wizard.watchConnection = true;
-        showVPNWizardStep(3);
+        showVPNWizardStep(vpnWizardFinishStep() + 1);
         renderVPNWizardConnection(started.runtime?.vpn || {state:"starting"});
         if (started.runtime) renderRuntime(started.runtime);
         return;
       }
       wizard.watchConnection = wizard.server;
-      showVPNWizardStep(3);
+      showVPNWizardStep(vpnWizardFinishStep() + 1);
       if (wizard.server) renderVPNWizardConnection(vpnControlHealth);
       vpnWizardResult(() => t(wizard.server ? "VPN 配置已应用，请查看监听状态。"
         : "VPN 配置已应用。请前往实时概览查看状态，或启动已停止的 VPN。"));
@@ -2610,7 +2713,8 @@ async function runVPNWizard(action, details) {
   }
 }
 
-$("vpn-wizard-next").addEventListener("click", () => {
+function nextVPNWizardStep() {
+  if (!vpnWizard || vpnWizard.busy || configSaving || serviceRestarting) return;
   if (vpnWizard.step === 0) {
     for (const {file, secret} of vpnWizard.imports.values()) {
       if (file.value || secret?.value.trim()) {
@@ -2618,7 +2722,7 @@ $("vpn-wizard-next").addEventListener("click", () => {
         return;
       }
     }
-    try { vpnWizardEdits(); }
+    try { vpnWizardEdits(0); }
     catch (error) {
       showVPNWizardFieldErrors(error);
       vpnWizardResult(() => errorText(error), true);
@@ -2626,14 +2730,26 @@ $("vpn-wizard-next").addEventListener("click", () => {
     }
     return runVPNWizard("account");
   }
-  if (!$("vpn-wizard-account-form").hidden &&
+  if (vpnWizard.step === 1 && !$("vpn-wizard-account-form").hidden &&
       ($("vpn-wizard-password").value || $("vpn-wizard-user").value !==
         (vpnWizard.server ? "" : vpnWizard.account.accounts[0]?.username || ""))) {
     vpnWizardResult(() => t("请先保存输入的 VPN 凭据，或清除未保存的修改。"), true);
     return;
   }
-  if (vpnWizard.server) return runVPNWizard("review");
+  if (vpnWizard.server) {
+    if (vpnWizard.step === 1) return showVPNWizardStep(2);
+    try { vpnWizardEdits(vpnWizard.step); }
+    catch (error) { showVPNWizardFieldErrors(error); vpnWizardResult(() => errorText(error), true); return; }
+    if (vpnWizard.step === 2) return showVPNWizardStep(3);
+    return runVPNWizard("review");
+  }
   showVPNWizardStep(2);
+}
+$("vpn-wizard-next").addEventListener("click", nextVPNWizardStep);
+$("vpn-wizard-skip").addEventListener("click", () => {
+  if (!vpnWizard?.server || vpnWizard.busy || ![2, 3].includes(vpnWizard.step)) return;
+  const choice = vpnWizard.optional[vpnWizard.step]; choice.value = "skip"; choice.fields.hidden = true;
+  return nextVPNWizardStep();
 });
 $("vpn-wizard-back").addEventListener("click", () => showVPNWizardStep(vpnWizard.step - 1));
 $("vpn-wizard-account-form").addEventListener("submit", event => {
@@ -3042,6 +3158,7 @@ function renderVPNMeshTopology(v) {
   const list=document.createElement("dl");
   const route=n.self?()=>t("本节点"):!n.online?()=>t("当前没有可用路径"):()=>[model.self.id,...(n.hops>1?[n.next_hop]:[]),n.id].join(" → ");
   const fields=[["VPN IP",()=>n.ip||"—"],["连接状态",()=>stateLabel(n)],["当前路径",route],["本节点使用协议",()=>n.self?"—":(n.transport||"—").toUpperCase()],["外层端点",()=>n.endpoint||"—"],["中继能力",()=>t(n.relay?"已启用":"未启用")],["已知相邻节点",()=>n.topology_known?(Array.isArray(n.neighbors)&&n.neighbors.length?n.neighbors.join(", "):t("无")):t("邻接信息暂不可用")]];
+  fields.push(["节点地址段",()=>n.pool||"—"]);
   if(n.error)fields.push(["连接信息",()=>n.error]);
   for(const [label,value] of fields){const dt=document.createElement("dt"),dd=document.createElement("dd");localText(dt,()=>t(label));localText(dd,value);list.append(dt,dd)}
   details.append(list);

@@ -45,11 +45,14 @@ func Settings(role string) []Setting {
 	if role == "server" {
 		return append(s,
 			Setting{"vpn-mesh-enabled", "false", "开启服务节点组网；关闭后保留节点配置，应用或重启 VPN 后生效。旧配置未设置此项时，仍按节点 ID 是否填写判断。", "enable server mesh; when omitted, legacy configurations use the node ID to determine whether mesh is enabled"},
+			Setting{"vpn-mesh-relay", "false", "允许本节点作为组网中继；对端成员表也须授权本节点中继。", "allow the local node to relay mesh traffic; peers must also authorize it"},
+			Setting{"vpn-mesh-network", "", "本节点独立地址段（如 10.89.1.0/24），须位于 vpn-network 内；节点连接后自动通告，不能与其它节点重叠。", "local mesh address prefix within vpn-network; advertised automatically; must not overlap other nodes"},
+			Setting{"vpn-mesh-ip", "", "本节点 VPN IP，须属于本节点地址段；留空使用该地址段第一个可用地址。", "local node VPN IP within vpn-mesh-network; empty uses its first host address"},
 			Setting{"vpn-mesh-node-id", "", "本服务节点的唯一身份，必须匹配组网证书 DNS SAN；启用组网时必填。", "unique mesh node ID matching its certificate DNS SAN; required when mesh is enabled"},
 			Setting{"vpn-mesh-listen", "0.0.0.0:8447", "服务端组网 QUIC 独立监听。", "separate QUIC mesh listener"},
 			Setting{"vpn-mesh-udp-listen", "", "服务端组网 UDP/DTLS 双向证书认证监听。", "certificate-authenticated UDP/DTLS mesh listener"},
 			Setting{"vpn-mesh-tcp-listen", "", "服务端组网 TCP/WSS 共用双向 TLS 监听。", "shared mutual TLS TCP/WSS mesh listener"},
-			Setting{"vpn-mesh-members-file", "", "静态集群成员 JSON，含节点身份、地址、地址池和公网端点。", "static mesh members JSON"},
+			Setting{"vpn-mesh-members-file", "", "组网成员 JSON，配置节点身份、连接端点和中继授权；远端 IP 和地址段自动学习。", "mesh members JSON with identities, endpoints and relay authorization; remote addresses are learned automatically"},
 			Setting{"vpn-mesh-ca", "mesh-default/mesh-ca.pem", "组网专用可信 CA；缺省为安装包测试 CA，正式部署请替换。", "trusted mesh CA PEM; bundled default is for testing only"},
 			Setting{"vpn-mesh-cert", "mesh-default/server-a.pem", "组网节点双向认证证书；缺省为 server-a 测试证书，须与节点 ID 一致。", "mesh node mutual TLS certificate PEM; bundled default is the server-a test certificate"},
 			Setting{"vpn-mesh-key", "mesh-default/server-a.key", "组网节点证书私钥；缺省测试私钥公开，正式部署请替换。", "mesh node private key PEM; bundled test key is public and must be replaced for production"},
@@ -127,7 +130,7 @@ func RegisterFlags(fs *flag.FlagSet, role string) {
 	}
 	for _, s := range Settings(role) {
 		switch s.Key {
-		case "vpn-mesh-enabled", "vpn-internet-egress", "vpn-require-account", "vpn-manage-network", "vpn-allow-private", "vpn-allow-client-to-client", "vpn-block-ipv6", "vpn-noise-traffic", "vpn-noise-idle", "vpn-tls-skip-verify":
+		case "vpn-mesh-relay", "vpn-mesh-enabled", "vpn-internet-egress", "vpn-require-account", "vpn-manage-network", "vpn-allow-private", "vpn-allow-client-to-client", "vpn-block-ipv6", "vpn-noise-traffic", "vpn-noise-idle", "vpn-tls-skip-verify":
 			fs.Bool(s.Key, s.Default == "true", s.Usage)
 		case "vpn-noise-rate", "vpn-tcp-notsent-lowat":
 			cli.ByteSizeVar(fs, new(int), s.Key, 0, s.Usage)
@@ -443,6 +446,7 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 	}
 	if p.Config.Mesh != nil {
 		h.Write(p.Config.Mesh.revision[:])
+		h.Write([]byte(p.Config.Mesh.LocalNetwork.String() + "/" + p.Config.Mesh.LocalIP.String()))
 		b, _ := json.Marshal(p.Config.Mesh.Members)
 		h.Write(b)
 		for _, cert := range p.Config.Mesh.TLS.Certificates {
@@ -509,6 +513,10 @@ func MeshFromSettings(fs *flag.FlagSet) (*MeshConfig, error) {
 		return nil, err
 	}
 	m.UDPListen, m.TCPListen = get("vpn-mesh-udp-listen"), get("vpn-mesh-tcp-listen")
+	m.LocalRelay = get("vpn-mesh-relay") == "true"
+	if err = m.ConfigureAddresses(network, get("vpn-mesh-network"), get("vpn-mesh-ip")); err != nil {
+		return nil, err
+	}
 	if err = m.validate(network); err != nil {
 		return nil, err
 	}

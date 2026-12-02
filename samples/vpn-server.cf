@@ -177,6 +177,12 @@ service vpn-server {
     vpn-mode = disabled
     # Enable server mesh after configuring node identity, membership and mesh certificates.
     vpn-mesh-enabled = false
+    # Local node subnet within vpn-network; advertised to authenticated mesh peers.
+    vpn-mesh-network =
+    # Local node VPN IP; empty uses the first host of vpn-mesh-network.
+    vpn-mesh-ip =
+    # Allow this node to relay; peers must authorize it in their membership files.
+    vpn-mesh-relay = false
     # P2P QUIC rendezvous UDP listener; explicitly empty disables it; requires VPN TLS.
     vpn-peer-listen = 0.0.0.0:8446
     # Dedicated VPN server accounts JSON. Setting the path enables account authentication.
