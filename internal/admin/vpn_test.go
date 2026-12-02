@@ -160,7 +160,7 @@ func TestVPNEnableFailureExplainsForeignOptionsAndPreservesConfig(t *testing.T) 
 	}
 	cookie, csrf := setupAccount(t, h, cfg)
 	view := object(t, request(h, "GET", "/api/config", nil, cookie, "", ""))
-	w := request(h, "PUT", "/api/config", map[string]any{"revision": view["revision"], "fields": map[string]string{"vpn-mode": "both"}}, cookie, csrf, "")
+	w := request(h, "PUT", "/api/config", map[string]any{"revision": view["revision"], "apply": true, "fields": map[string]string{"vpn-mode": "both"}}, cookie, csrf, "")
 	if w.Code != 400 {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -176,7 +176,7 @@ func TestVPNEnableFailureExplainsForeignOptionsAndPreservesConfig(t *testing.T) 
 	h.view.Validate = func(string) error {
 		return &vpn.ValidationError{Fields: []string{"vpn-mode"}, Message: "独立 VPN 服务端仅支持 Linux，当前系统无法启用。"}
 	}
-	w = request(h, "PUT", "/api/config", map[string]any{"revision": view["revision"], "fields": map[string]string{"vpn-mode": "both"}}, cookie, csrf, "")
+	w = request(h, "PUT", "/api/config", map[string]any{"revision": view["revision"], "apply": true, "fields": map[string]string{"vpn-mode": "both"}}, cookie, csrf, "")
 	if w.Code != 400 || !strings.Contains(w.Body.String(), "Linux") {
 		t.Fatal(w.Code, w.Body.String())
 	}

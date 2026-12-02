@@ -3,6 +3,16 @@
 // UI translations only: editable values and protocol/configuration keys are never translated.
 const sgateI18n = (() => {
   const messages = {
+    "为客户端 P2P 提供 TURN 中继、账号与端口配置。": "TURN relay, accounts, and ports for client P2P connections.",
+    "服务节点之间的连接、成员表和双向认证证书。": "Connections between servers, membership, and mutual authentication certificates.",
+    "客户端接入监听、认证、访问权限与 P2P 发现。": "Client access listeners, authentication, permissions, and P2P discovery.",
+    "运行模式、虚拟网络、性能与白噪音。": "Operating mode, virtual network, performance, and padding.",
+    "TURN 中继服务": "TURN relay service",
+    "客户端接入与访问": "Client access and permissions",
+    "基础与运行": "Basics and operation",
+    "组网开关与成员": "Mesh switch and members",
+    "每项说明包含参数用途、单位和允许范围。VPN 参数可逐项保存，初始化时无需先配齐其它参数；开启组网时检查组网依赖，应用配置时检查完整配置。命令行显式参数仍然优先。密码类字段留空且不编辑即可保留原值；框架与管理参数修改后通常需要重启整个服务。": "Descriptions include each setting\u2019s purpose, units, and limits. Save VPN settings individually without completing initialization first. Enabling mesh checks mesh dependencies; applying checks the complete configuration. Explicit command-line options take precedence. Leave unedited password fields blank to retain existing values. Framework and management changes usually require a full service restart.",
+    "已保存，暂未在线生效，请完成配置后应用。": "Saved without updating the running VPN. Complete the configuration and apply it when ready.",
     "请上传有效的 CA 证书": "Upload a valid CA certificate",
     "VPN 文件或路径已变化，请关闭后重新打开文件管理。": "The VPN file or path changed. Close and reopen the file editor.",
     "成员表无效：请检查节点身份、IPv4 地址、地址池和外层端点": "Invalid member list: check node IDs, IPv4 addresses, client pools, and outer endpoints",

@@ -261,10 +261,17 @@ func (h *Handler) applyProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e := h.view.Apply(); e != nil {
-		problem(w, 409, e.Error())
+		current, _ := regularRead(h.view.AppConfigPath, 1<<20)
+		var invalid *vpn.ValidationError
+		if errors.As(e, &invalid) {
+			h.configValidationProblem(w, e, string(current))
+		} else {
+			problem(w, 409, e.Error())
+		}
 		return
 	}
 	h.credentialFilesPending = false
+	h.vpnLiveDeferred = nil
 	b, e := regularRead(h.view.AppConfigPath, 1<<20)
 	if e == nil {
 		h.startupRevision = h.restartDigest(b)
@@ -620,7 +627,7 @@ func (h *Handler) getConfig(w http.ResponseWriter) {
 		"fields":               fields,
 		"content":              redactConfig(b),
 		"revision":             configRevision,
-		"requires_restart":     h.restartDigest(b) != h.startupRevision || h.mappingRestartPending || h.credentialFilesPending,
+		"requires_restart":     h.restartDigest(b) != h.startupRevision || h.mappingRestartPending || h.credentialFilesPending || len(h.vpnLiveDeferred) > 0,
 		"vpn_restart_pending":  len(vpnRestartFields) != 0,
 		"vpn_restart_fields":   vpnRestartFields,
 		"path":                 h.view.AppConfigPath,
@@ -700,6 +707,21 @@ func (h *Handler) putConfig(w http.ResponseWriter, r *http.Request) {
 			input.Proxies = &mappings
 		}
 	}
+	independentVPN := !input.Apply && input.Proxies == nil && vpnOnlyEdits(input.Fields)
+	meshActivation := false
+	if value, ok := input.Fields["vpn-mesh-enabled"]; ok {
+		meshActivation, _ = strconv.ParseBool(value)
+	}
+	if err := validateVPNDraft(input.Fields, h.view.Role); err != nil {
+		h.configValidationProblem(w, err, string(current))
+		return
+	}
+	if independentVPN {
+		if err := pinMeshSwitch(current, input.Fields, h.view.Role); err != nil {
+			problem(w, 400, err.Error())
+			return
+		}
+	}
 	var mappingSave *mappingFileSave
 	defer func() { mappingSave.cleanup() }()
 	if input.Fields != nil || input.Proxies != nil {
@@ -777,9 +799,15 @@ func (h *Handler) putConfig(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if meshActivation && h.view.ValidateVPNMesh != nil {
+		if e = h.view.ValidateVPNMesh(name); e != nil {
+			h.configValidationProblem(w, e, content)
+			return
+		}
+	}
 	if mappingSave != nil && h.view.MappingCandidate != nil {
 		_, e = h.view.MappingCandidate(name, mappingSave.path, mappingSave.staged)
-	} else {
+	} else if !independentVPN || (meshActivation && h.view.ValidateVPNMesh == nil) {
 		e = h.view.Validate(name)
 	}
 	if e != nil {
@@ -800,7 +828,7 @@ func (h *Handler) putConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	h.commitConfig(w, current, content, input.Apply, synced, mappingSave)
+	h.commitConfigWithVPNDraft(w, current, content, input.Apply, synced, independentVPN, mappingSave)
 }
 
 // commitConfig 在 h.mu 持有期间执行：先备份并保存，应用失败则恢复原文件。
@@ -810,6 +838,18 @@ func (h *Handler) commitConfig(
 	content string,
 	apply bool,
 	synced map[string]string,
+	mappings ...*mappingFileSave,
+) {
+	h.commitConfigWithVPNDraft(w, current, content, apply, synced, false, mappings...)
+}
+
+func (h *Handler) commitConfigWithVPNDraft(
+	w http.ResponseWriter,
+	current []byte,
+	content string,
+	apply bool,
+	synced map[string]string,
+	independentVPN bool,
 	mappings ...*mappingFileSave,
 ) {
 	var mappingSave *mappingFileSave
@@ -839,7 +879,7 @@ func (h *Handler) commitConfig(
 	if mappingSave != nil && h.view.ApplyLive != nil && !slices.Contains(live, "proxies") {
 		live = append(live, "proxies")
 	}
-	requiresRestart := h.restartDigest([]byte(content)) != h.startupRevision || h.mappingRestartPending || h.credentialFilesPending
+	requiresRestart := h.restartDigest([]byte(content)) != h.startupRevision || h.mappingRestartPending || h.credentialFilesPending || len(h.vpnLiveDeferred) > 0
 	// 有非热参数待应用时保持原重启流程，否则不触碰现有隧道和业务连接。
 	mappingLive := slices.Contains(live, "proxies-file") || slices.Contains(live, "proxies") || slices.Contains(live, "master_service")
 	restart := apply && (h.view.ApplyLive == nil || requiresRestart || len(live) == 0)
@@ -852,6 +892,23 @@ func (h *Handler) commitConfig(
 	} else if len(live) > 0 {
 		e = h.view.ApplyLive(live)
 	}
+	var deferred []string
+	if !restart && len(live) > 0 {
+		if e != nil && independentVPN {
+			deferred = append([]string(nil), live...)
+			for _, key := range deferred {
+				if !slices.Contains(h.vpnLiveDeferred, key) {
+					h.vpnLiveDeferred = append(h.vpnLiveDeferred, key)
+				}
+			}
+			live = nil
+			requiresRestart = true
+			e = nil
+		} else if e == nil {
+			h.vpnLiveDeferred = slices.DeleteFunc(h.vpnLiveDeferred, func(key string) bool { return slices.Contains(live, key) })
+		}
+	}
+	requiresRestart = h.restartDigest([]byte(content)) != h.startupRevision || h.mappingRestartPending || h.credentialFilesPending || len(h.vpnLiveDeferred) > 0
 	serviceRestart := errors.Is(e, ErrMappingServiceRestart)
 	if serviceRestart {
 		e = nil
@@ -863,15 +920,25 @@ func (h *Handler) commitConfig(
 			fail(500, "应用失败，且无法恢复配置文件："+e.Error())
 			return
 		}
-		fail(409, e.Error())
+		var invalid *vpn.ValidationError
+		if errors.As(e, &invalid) {
+			if rollbackErr := mappingSave.rollback(); rollbackErr != nil {
+				problem(w, 500, "应用失败，映射文件回滚失败，请检查备份")
+			} else {
+				h.configValidationProblem(w, e, content)
+			}
+		} else {
+			fail(409, e.Error())
+		}
 		return
 	}
 	if mappingLive {
 		h.mappingRestartPending = serviceRestart
-		requiresRestart = h.restartDigest([]byte(content)) != h.startupRevision || h.mappingRestartPending || h.credentialFilesPending
+		requiresRestart = h.restartDigest([]byte(content)) != h.startupRevision || h.mappingRestartPending || h.credentialFilesPending || len(h.vpnLiveDeferred) > 0
 	}
 	if restart {
 		h.credentialFilesPending = false
+		h.vpnLiveDeferred = nil
 		h.startupRevision = h.restartDigest([]byte(content))
 		h.startupContent = []byte(content)
 		h.vpnAccountRestartPending = false
@@ -883,6 +950,9 @@ func (h *Handler) commitConfig(
 		"revision": h.configRevision([]byte(content)), "requires_restart": requiresRestart,
 		"vpn_restart_pending": len(vpnRestartFields) != 0, "vpn_restart_fields": vpnRestartFields,
 		"applied": restart, "live_applied": live, "service_restart_required": serviceRestart,
+	}
+	if len(deferred) > 0 {
+		result["live_deferred"] = deferred
 	}
 	if len(synced) > 0 {
 		result["synced_fields"] = synced

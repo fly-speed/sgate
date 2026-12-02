@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
+	"regexp"
 	"sgate/internal/vpn"
 	"slices"
 	"strconv"
@@ -160,4 +162,108 @@ func (h *Handler) configValidationProblem(w http.ResponseWriter, err error, cont
 		}
 	}
 	reply(w, http.StatusBadRequest, map[string]any{"error": message, "field_errors": fieldErrors})
+}
+
+// VPN drafts are stored without requiring unrelated credentials, files or routes
+// to be complete. Only an explicit enabled mesh switch triggers a mesh preflight.
+func vpnOnlyEdits(fields map[string]string) bool {
+	if len(fields) == 0 {
+		return false
+	}
+	for key := range fields {
+		if !strings.HasPrefix(key, "vpn-") {
+			return false
+		}
+	}
+	return true
+}
+func validateVPNDraft(fields map[string]string, role string) error {
+	allowed := map[string]bool{}
+	for _, setting := range vpn.Settings(role) {
+		allowed[setting.Key] = true
+	}
+	for key, value := range fields {
+		if !strings.HasPrefix(key, "vpn-") {
+			continue
+		}
+		var err error
+		if !allowed[key] {
+			err = errors.New("当前角色不支持此 VPN 参数")
+		} else if value != secretMarker {
+			err = validateConfigEdit(key, value)
+		}
+		if err == nil && value != "" && value != secretMarker {
+			switch key {
+			case "vpn-network":
+				prefix, e := netip.ParsePrefix(value)
+				if e != nil || !prefix.Addr().Is4() || prefix != prefix.Masked() || prefix.Bits() < 16 || prefix.Bits() > 30 {
+					err = errors.New("需要规范的 IPv4 /16～/30 网段")
+				}
+			case "vpn-routes":
+				for _, raw := range strings.Split(value, ",") {
+					prefix, e := netip.ParsePrefix(strings.TrimSpace(raw))
+					if e != nil || !prefix.Addr().Is4() {
+						err = errors.New("需要逗号分隔的 IPv4 路由网段")
+						break
+					}
+				}
+			case "vpn-dns":
+				for _, raw := range strings.Split(value, ",") {
+					ip, e := netip.ParseAddr(strings.TrimSpace(raw))
+					if e != nil || !ip.Is4() {
+						err = errors.New("需要有效的 IPv4 地址")
+						break
+					}
+				}
+			case "vpn-turn-public-ip":
+				ip, e := netip.ParseAddr(value)
+				if e != nil || !ip.Is4() {
+					err = errors.New("需要有效的 IPv4 地址")
+				}
+			case "vpn-ip-whitelist":
+				_, err = vpn.ParseIPWhitelist(value)
+			case "vpn-mesh-node-id":
+				if !regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`).MatchString(value) || len(value) > 253 {
+					err = errors.New("节点 ID 须为小写 DNS 名称，长度不超过 253 字节")
+				}
+			}
+		}
+		if err != nil {
+			return &vpn.ValidationError{Fields: []string{key}, Message: key + "：" + err.Error()}
+		}
+	}
+	return nil
+}
+
+// Freeze the displayed legacy enable state when a mesh parameter is first saved,
+// so filling an ID while the visible switch is off cannot implicitly enable mesh.
+func pinMeshSwitch(current []byte, fields map[string]string, role string) error {
+	if role != "server" {
+		return nil
+	}
+	mesh := false
+	for key := range fields {
+		mesh = mesh || strings.HasPrefix(key, "vpn-mesh-")
+	}
+	if !mesh {
+		return nil
+	}
+	if _, explicit := fields["vpn-mesh-enabled"]; explicit {
+		return nil
+	}
+	existing, err := configFields(string(current))
+	if err != nil {
+		return err
+	}
+	legacy := false
+	for _, field := range existing {
+		if field.Key == "vpn-mesh-enabled" {
+			return nil
+		}
+		if field.Key == "vpn-mesh-node-id" && field.Value != "" {
+			legacy = true
+		}
+	}
+	fields["vpn-mesh-enabled"] = strconv.FormatBool(legacy)
+	return nil
 }

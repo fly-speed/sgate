@@ -88,3 +88,17 @@ func (c *controller) validateServerVPN(fields map[string]string, parameters bool
 	_, err := vpn.Prepare("server", fs)
 	return err
 }
+
+// Check mesh dependencies independently of unfinished VPN/proxy initialization.
+func (c *controller) validateVPNMesh(path string) error {
+	c.mu.Lock()
+	fs := cli.CloneFlags(c.original)
+	args := append([]string(nil), c.args...)
+	c.mu.Unlock()
+	args = append(args, "-config="+path, "-vpn-mode=both")
+	if err := cli.Parse(fs, args); err != nil {
+		return err
+	}
+	_, err := vpn.MeshFromSettings(fs)
+	return err
+}

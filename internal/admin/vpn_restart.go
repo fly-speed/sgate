@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -14,7 +15,7 @@ func (h *Handler) vpnRestartFields(current []byte) []string {
 	var retry bool
 	if h.view.VPNRestartPending != nil {
 		pending, failed, err := h.view.VPNRestartPending()
-		if err == nil && !pending {
+		if err == nil && !pending && len(h.vpnLiveDeferred) == 0 {
 			return fields
 		}
 		retry = failed
@@ -29,7 +30,7 @@ func (h *Handler) vpnRestartFields(current []byte) []string {
 	}
 	old, saved := values(h.startupContent), values(current)
 	for _, setting := range vpn.Settings(h.view.Role) {
-		if slices.Contains(h.view.LiveFields, setting.Key) {
+		if slices.Contains(h.view.LiveFields, setting.Key) && !slices.Contains(h.vpnLiveDeferred, setting.Key) {
 			continue
 		}
 		before, found := old[setting.Key]
@@ -40,7 +41,7 @@ func (h *Handler) vpnRestartFields(current []byte) []string {
 		if !found {
 			after = setting.Default
 		}
-		if before != after || (h.vpnAccountRestartPending && setting.Key == VPNAccountFileKey(h.view.Role)) ||
+		if slices.Contains(h.vpnLiveDeferred, setting.Key) || before != after || (h.vpnAccountRestartPending && setting.Key == VPNAccountFileKey(h.view.Role)) ||
 			(retry && slices.Contains(h.vpnRestartAttemptFields, setting.Key)) {
 			fields = append(fields, setting.Key)
 		}
@@ -112,7 +113,12 @@ func (h *Handler) restartVPN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err = h.view.RestartVPN(); err != nil {
-		problem(w, 409, err.Error())
+		var invalid *vpn.ValidationError
+		if errors.As(err, &invalid) {
+			h.configValidationProblem(w, err, string(current))
+		} else {
+			problem(w, 409, err.Error())
+		}
 		return
 	}
 	after, readErr := regularRead(h.view.AppConfigPath, 1<<20)
@@ -122,6 +128,7 @@ func (h *Handler) restartVPN(w http.ResponseWriter, r *http.Request) {
 	}
 	h.vpnRestartAttemptFields = fields
 	h.vpnAccountRestartPending = false
+	h.vpnLiveDeferred = nil
 	h.startupContent = baseline
 	h.startupRevision = h.restartDigest(baseline)
 	var runtime any

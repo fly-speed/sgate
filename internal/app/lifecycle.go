@@ -136,6 +136,7 @@ func (c *controller) managementView() admin.View {
 		TestProxy:            c.testProxy,
 		TestVPN:              c.testVPN,
 		ValidateServerVPN:    c.validateServerVPN,
+		ValidateVPNMesh:      c.validateVPNMesh,
 		ControlVPN:           c.controlVPN,
 		RestartVPN:           c.restartVPN,
 		VPNRestartPending:    c.vpnRestartPending,

@@ -43,30 +43,39 @@ type MeshConfig struct {
 func LoadMesh(id, listen, members, ca, cert, key string, egress bool) (*MeshConfig, error) {
 	f, err := os.Open(members)
 	if err != nil {
-		return nil, err
+		return nil, invalidFields("读取组网成员表失败："+err.Error(), "vpn-mesh-members-file")
 	}
 	defer f.Close()
 	var nodes []MeshMember
 	d := json.NewDecoder(io.LimitReader(f, 1<<20))
 	d.DisallowUnknownFields()
 	if err = d.Decode(&nodes); err != nil {
-		return nil, err
+		return nil, invalidFields("组网成员表格式无效："+err.Error(), "vpn-mesh-members-file")
 	}
 	var trailing any
 	if err = d.Decode(&trailing); err != io.EOF {
-		return nil, errors.New("mesh members must contain one JSON array")
+		return nil, invalidFields("组网成员表必须是一个 JSON 数组。", "vpn-mesh-members-file")
 	}
 	b, err := os.ReadFile(ca)
 	if err != nil {
-		return nil, err
+		return nil, invalidFields("读取组网 CA 失败："+err.Error(), "vpn-mesh-ca")
 	}
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(b) {
-		return nil, errors.New("mesh CA contains no certificates")
+		return nil, invalidFields("组网 CA 中没有有效证书。", "vpn-mesh-ca")
 	}
 	pair, err := tls.LoadX509KeyPair(cert, key)
 	if err != nil {
-		return nil, err
+		fields := []string{"vpn-mesh-cert", "vpn-mesh-key"}
+		var pathError *os.PathError
+		if errors.As(err, &pathError) {
+			if pathError.Path == cert {
+				fields = []string{"vpn-mesh-cert"}
+			} else if pathError.Path == key {
+				fields = []string{"vpn-mesh-key"}
+			}
+		}
+		return nil, invalidFields("组网证书或私钥无法加载："+err.Error(), fields...)
 	}
 	revision := sha256.Sum256(b)
 	return &MeshConfig{revision: revision, ID: id, Listen: listen, Members: nodes, InternetEgress: egress,
@@ -91,47 +100,50 @@ func (m *MeshConfig) owner(ip netip.Addr) (MeshMember, bool) {
 }
 func (m *MeshConfig) validate(network netip.Prefix) error {
 	if len(m.Members) == 0 || len(m.Members) > 64 || m.ID == "" {
-		return errors.New("mesh requires 1..64 static members and a node ID")
+		return invalidFields("组网需要节点 ID 和 1～64 个成员。", "vpn-mesh-node-id", "vpn-mesh-members-file")
 	}
 	if m.Listen == "" && m.UDPListen == "" && m.TCPListen == "" {
-		return errors.New("mesh requires a QUIC, UDP or TCP/WSS listener")
+		return invalidFields("组网至少需要开启一个 QUIC、UDP 或 TCP/WSS 监听。", "vpn-mesh-listen", "vpn-mesh-udp-listen", "vpn-mesh-tcp-listen")
 	}
-	for _, addr := range []string{m.Listen, m.UDPListen, m.TCPListen} {
+	for index, addr := range []string{m.Listen, m.UDPListen, m.TCPListen} {
 		if addr != "" {
 			_, port, err := net.SplitHostPort(addr)
 			n, parseErr := strconv.Atoi(port)
 			if err != nil || parseErr != nil || n < 0 || n > 65535 {
-				return errors.New("invalid mesh listener port")
+				return invalidFields("组网监听地址或端口无效。", []string{"vpn-mesh-listen", "vpn-mesh-udp-listen", "vpn-mesh-tcp-listen"}[index])
 			}
 		}
 	}
 	if m.TLS == nil || m.TLS.InsecureSkipVerify || len(m.TLS.Certificates) != 1 || len(m.TLS.Certificates[0].Certificate) == 0 || m.TLS.Certificates[0].PrivateKey == nil || m.TLS.RootCAs == nil || m.TLS.ClientCAs == nil {
-		return errors.New("mesh requires a node certificate and trusted CA")
+		return invalidFields("组网需要有效的节点证书、私钥和可信 CA。", "vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key")
 	}
 	leaf, err := x509.ParseCertificate(m.TLS.Certificates[0].Certificate[0])
 	if err != nil {
-		return err
+		return invalidFields("组网节点证书无效："+err.Error(), "vpn-mesh-cert")
 	}
 	if err = leaf.VerifyHostname(m.ID); err != nil {
-		return fmt.Errorf("mesh node certificate: %w", err)
+		return invalidFields(fmt.Sprintf("组网证书身份与节点 ID 不匹配：%v", err), "vpn-mesh-node-id", "vpn-mesh-cert")
 	}
 	if len(leaf.DNSNames) != 1 || leaf.DNSNames[0] != m.ID {
-		return errors.New("mesh certificate must have exactly its node ID as DNS SAN")
+		return invalidFields("组网证书必须只包含与本节点 ID 相同的 DNS SAN。", "vpn-mesh-node-id", "vpn-mesh-cert")
 	}
 	intermediates := x509.NewCertPool()
 	for _, der := range m.TLS.Certificates[0].Certificate[1:] {
 		cert, e := x509.ParseCertificate(der)
 		if e != nil {
-			return e
+			return invalidFields("组网证书链无效："+e.Error(), "vpn-mesh-cert")
 		}
 		intermediates.AddCert(cert)
 	}
 	for _, usage := range []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth} {
 		if _, err = leaf.Verify(x509.VerifyOptions{Roots: m.TLS.RootCAs, Intermediates: intermediates, KeyUsages: []x509.ExtKeyUsage{usage}}); err != nil {
-			return fmt.Errorf("mesh node certificate: %w", err)
+			return invalidFields(fmt.Sprintf("组网证书校验失败，请检查 CA、有效期及双向认证用途：%v", err), "vpn-mesh-cert", "vpn-mesh-ca")
 		}
 	}
-	return m.validateMembers(network)
+	if err := m.validateMembers(network); err != nil {
+		return invalidFields("组网成员表与 VPN 网段不一致或成员参数无效："+err.Error(), "vpn-mesh-members-file", "vpn-network")
+	}
+	return nil
 }
 
 func (m *MeshConfig) validateMembers(network netip.Prefix) error {

@@ -1185,6 +1185,8 @@ footer {
 .proxy-mapping .config-error,
 #vpn-account-form .config-error,
 #vpn-wizard .config-error {
+  overflow-wrap: anywhere;
+  min-width: 0;
   display: block;
   color: var(--red, #c53030);
   margin-top: 6px;
@@ -1647,3 +1649,11 @@ main:has(> #overview:not([hidden])) > footer {
 .vpn-managed-row button { justify-self: start; align-self: end; }
 .vpn-managed-file-actions { display: flex; justify-content: space-between; gap: 12px; }
 @media (max-width: 600px) { .vpn-managed-row { grid-template-columns: minmax(0,1fr); } .vpn-config-server-file:has(> button:nth-of-type(2)) { grid-template-columns: minmax(0,1fr); } }
+
+#config-fields .config-family { min-width: 0; margin: 12px 0; padding: 0 14px; border: 1px solid var(--border); border-radius: 10px; background: #f7faf9; }
+#config-fields .config-family > summary { padding: 14px 0; font-size: 14px; font-weight: 650; color: var(--ink); cursor: pointer; }
+#config-fields .config-family > summary:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+#config-fields .config-family > summary:hover { color: var(--green); }
+#config-fields .config-family-description { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+#config-fields .config-family > .config-subgroup { background: #fff; }
+@media (max-width: 600px) { #config-fields .config-family { padding: 0 10px; } }

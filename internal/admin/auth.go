@@ -62,6 +62,7 @@ type Handler struct {
 	credentialFilesPending   bool
 	vpnRestartAttemptFields  []string
 	vpnAccountRestartPending bool
+	vpnLiveDeferred          []string
 	mu                       sync.Mutex
 	attempts                 map[string]attempt
 	authGate                 chan struct{}

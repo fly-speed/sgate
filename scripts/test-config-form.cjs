@@ -8,6 +8,9 @@ const vm = require("node:vm");
 function configRows(group) {
   return group.children.flatMap(child => child.className === "config-row" ? [child] : configRows(child));
 }
+function configCategories(group) {
+  return group.children.flatMap(child => child.className === "config-subgroup" ? [child] : child.className === "config-family" ? configCategories(child) : []);
+}
 function configRow(group, key) {
   return configRows(group).find(row => row.children[1]?.children.some(child => child.name === key));
 }
@@ -1944,16 +1947,15 @@ test("VPN-only form can save without a proxy upstream or backend", async () => {
   assert.equal(vm.runInContext('configRelationErrors({"vpn-mode":"both","vpn-server":""}).has("vpn-server")',context),true);
 });
 
-test("VPN mode explains unsupported platforms inline and keeps the chosen draft", async () => {
-  const {context,elements}=await page();
+test("VPN mode can be saved as a draft on an unsupported platform and is blocked when applying", async () => {
+  const {context}=await page();
   vm.runInContext(`renderConfigFields([{key:"vpn-mode",value:"disabled",group:"独立 VPN",validation:{type:"enum",choices:["disabled","both","only"]}}],{vpn_support:{supported:false,os:"darwin",reason:"独立 VPN 服务端仅支持 Linux，当前系统无法启用。"}},"server"); configInputs[0].input.value="both";configInputs[0].input.listeners.input()`,context);
-  let calls=0;context.api=async()=>{calls++;throw new Error("unexpected request")};
+  let calls=0;context.api=async()=>{calls++;return {revision:"r2",requires_restart:true}};
   await vm.runInContext('saveConfigField(configInputs[0])',context);
-  assert.equal(calls,0);
-  assert.match(vm.runInContext('configInputs[0].error.textContent',context),/Linux/);
-  assert.match(elements.get("notice").textContent,/Linux/);
+  assert.equal(calls,1);
   assert.equal(vm.runInContext('configInputs[0].input.value',context),"both");
-  assert.equal(vm.runInContext('configInputs[0].dirty',context),true);
+  assert.equal(vm.runInContext('validateConfigForm(null,true,true)',context),false);
+  assert.match(vm.runInContext('configInputs[0].error.textContent',context),/Linux/);
 });
 
 test("VPN save failures show field-specific server reasons without discarding drafts", async () => {
@@ -2164,7 +2166,7 @@ for (const role of ["client", "server"]) test(`${role} VPN rows show scoped rest
    var mtuEntry=configInputs.find(entry=>entry.key==="vpn-mtu"); mtuEntry.input.value="1200";mtuEntry.dirty=true`,context);
  const group=elements.get("config-fields").children.find(group => group.configSection === "vpn");
  assert.match(configRow(group,"vpn-server").children[0].children.at(-1).textContent,/保存后自动重连/);
- assert.equal(group.children[0].children.length,0);
+ assert.equal(group.children.some(child => child.textContent === "独立 VPN"),false);
  assert.equal(configRow(group,"vpn-server").children.at(-1).type,"button");
  assert.equal(configRow(group,"vpn-network").children.at(-1).type,"button");
  assert.equal(vm.runInContext('vpnRestartButtons.length',context),2);
@@ -3437,7 +3439,7 @@ for (const role of ["client", "server"]) test(`${role} VPN categories cover curr
   context.options = keys.map(key=>({key,value:"",group:"独立 VPN"}));
   vm.runInContext(`renderConfigFields(options,{},${JSON.stringify(role)}); drawChart=()=>{}`,context);
   const group=elements.get("config-fields").children.find(item=>item.configSection==="vpn");
-  const categories=group.children.filter(item=>item.className==="config-subgroup");
+  const categories=configCategories(group);
   assert.equal(configRows(group).length,keys.length);
   assert.equal(categories[0].dataset.vpnCategory,"basic");
   for(const category of categories){
@@ -3454,7 +3456,7 @@ test("VPN categories retain role-specific expansion, expose unknown fields and r
   const {context,elements} = await page();
   context.options=[{key:"vpn-mode",value:"only",group:"独立 VPN"},{key:"vpn-mtu",value:"1280",group:"独立 VPN",validation:{type:"integer",min:576,max:1500}},{key:"vpn-future-setting",value:"keep",group:"独立 VPN"}];
   vm.runInContext('renderConfigFields(options,{},"client")',context);
-  const getCategories=()=>elements.get("config-fields").children.find(item=>item.configSection==="vpn").children.slice(1);
+  const getCategories=()=>configCategories(elements.get("config-fields").children.find(item=>item.configSection==="vpn"));
   let categories=getCategories();
   assert.equal(categories.at(-1).dataset.vpnCategory,"other");
   categories[1].open=true;categories[1].listeners.toggle();
@@ -3479,7 +3481,7 @@ for (const role of ["client","server"]) test(`${role} ICE help opens locally wit
   context.options=[{key:"vpn-peer-mode",value:"auto",group:"独立 VPN"},{key:"vpn-ice-policy",value:"all",group:"独立 VPN"},{key:"vpn-turn-listen",value:"",group:"独立 VPN"}];
   vm.runInContext(`renderConfigFields(options,{},${JSON.stringify(role)}); drawChart=()=>{}`,context);
   const group=elements.get("config-fields").children.find(item=>item.configSection==="vpn");
-  const peers=group.children.find(item=>item.dataset.vpnCategory==="peers");
+  const peers=configCategories(group).find(item=>item.dataset.vpnCategory==="peers");
   const link=peers.children.find(item=>item.className==="vpn-ice-help-link");
   assert.equal(link.href,"#vpn-ice-help");
   assert.equal(link["aria-haspopup"],"dialog");
@@ -3574,4 +3576,53 @@ test("mesh editor creates JSON and requires saving the returned path before reop
  await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
  assert.match(vm.runInContext('configInputs[0].error.textContent',context),/先保存文件路径/);
  assert.equal(vm.runInContext('configInputs[0].uploadFile.accept',context),".json,application/json");
+});
+
+test("client VPN mode saves independently before the endpoint exists", async () => {
+ const {context}=await page();
+ vm.runInContext('renderConfigFields([{key:"vpn-mode",value:"disabled",group:"独立 VPN",validation:{type:"enum",choices:["disabled","both","only"]}},{key:"vpn-server",value:"",group:"独立 VPN",validation:{type:"vpn-url"}}],{},"client");configInputs.find(e=>e.key==="vpn-mode").input.value="both";configInputs.find(e=>e.key==="vpn-mode").input.listeners.input()',context);
+ let payload;context.api=async(_,options)=>{payload=JSON.parse(options.body);return {revision:"r2",requires_restart:true}};
+ await vm.runInContext('saveConfigField(configInputs.find(e=>e.key==="vpn-mode"))',context);
+ assert.deepEqual(payload.fields,{"vpn-mode":"both"});
+ assert.equal(vm.runInContext('validateConfigForm(null,true,true)',context),false);
+});
+
+test("failed mesh activation focuses its missing dependency and still allows independent repair", async () => {
+ const {context}=await page();
+ vm.runInContext('revision="r1";renderConfigFields([{key:"vpn-mesh-enabled",value:"false",group:"独立 VPN",validation:{type:"boolean"}},{key:"vpn-mesh-members-file",value:"missing.json",group:"独立 VPN"}],{},"server")',context);
+ const toggle=vm.runInContext('configInputs[0]',context),members=vm.runInContext('configInputs[1]',context);
+ members.input.scrollIntoView=()=>{members.input.scrolled=true};members.groups.forEach(group=>group.open=false);
+ toggle.input.checked=true;toggle.input.listeners.input();
+ context.api=async()=>{const error=new Error("读取组网成员表失败");error.fieldErrors={"vpn-mesh-members-file":"成员表不存在，请先创建或上传成员表"};throw error};
+ await vm.runInContext('saveConfigField(configInputs[0])',context);
+ assert.equal(members.input.focused,true);assert.equal(members.input.scrolled,true);assert.ok(members.groups.every(group=>group.open));
+ assert.match(members.error.textContent,/成员表不存在/);assert.equal(toggle.dirty,true);
+ let payload;context.api=async(_,options)=>{payload=JSON.parse(options.body);return {revision:"r2",requires_restart:true}};
+ members.input.value="created-later.json";members.input.listeners.input();
+ await vm.runInContext('saveConfigField(configInputs[1])',context);
+ assert.deepEqual(payload.fields,{"vpn-mesh-members-file":"created-later.json"});assert.equal(toggle.dirty,true);assert.equal(members.dirty,false);
+});
+
+test("server VPN purpose families cover fields once and keep all error ancestors visible", async () => {
+ const {context,elements}=await page();
+ context.options=["vpn-mode","vpn-mtu","vpn-noise-rate","vpn-tls-cert","vpn-accounts-file","vpn-peer-listen","vpn-mesh-enabled","vpn-mesh-members-file","vpn-mesh-ca","vpn-turn-listen","vpn-turn-accounts-file","vpn-future-setting"].map(key=>({key,value:key==="vpn-mode"?"only":"",group:"独立 VPN"}));
+ vm.runInContext('renderConfigFields(options,{},"server");drawChart=()=>{}',context);
+ const root=elements.get("config-fields").children.find(group=>group.configSection==="vpn");
+ let families=root.children.filter(group=>group.className==="config-family");
+ assert.deepEqual(families.map(group=>group.dataset.vpnFamily),["base","clients","mesh","turn"]);
+ assert.equal(configRows(root).length,context.options.length);
+ assert.equal(families[0].open,true);assert.ok(families.slice(1).every(group=>!group.open));
+ const expected={"vpn-mode":"base","vpn-mtu":"base","vpn-noise-rate":"base","vpn-tls-cert":"clients","vpn-accounts-file":"clients","vpn-peer-listen":"clients","vpn-mesh-enabled":"mesh","vpn-mesh-members-file":"mesh","vpn-mesh-ca":"mesh","vpn-turn-listen":"turn","vpn-turn-accounts-file":"turn","vpn-future-setting":"base"};
+ for(const [key,family] of Object.entries(expected))assert.equal(vm.runInContext(`configInputs.find(e=>e.key===${JSON.stringify(key)}).groups[1].dataset.vpnFamily`,context),family,key);
+ const entry=vm.runInContext('configInputs.find(e=>e.key==="vpn-mesh-ca")',context);
+ assert.equal(entry.groups.length,3);entry.groups.forEach(group=>group.open=false);
+ vm.runInContext('showConfigSaveError({message:"invalid",fieldErrors:{"vpn-mesh-ca":"CA 文件不存在"}})',context);
+ assert.ok(entry.groups.every(group=>group.open));assert.equal(entry.input.focused,true);
+ assert.equal(families[1].open,false);assert.equal(families[3].open,false);
+ for(const family of families)family.listeners.toggle();
+ vm.runInContext('sgateI18n.setLanguage("en")',context);
+ for(const family of families){assert.doesNotMatch(family.children[0].textContent,/\p{Script=Han}/u);assert.doesNotMatch(family.children[1].textContent,/\p{Script=Han}/u)}
+ vm.runInContext('renderConfigFields(options,{},"server")',context);
+ families=elements.get("config-fields").children.find(group=>group.configSection==="vpn").children.filter(group=>group.className==="config-family");
+ assert.equal(families[2].open,true);assert.equal(families[1].open,false);
 });

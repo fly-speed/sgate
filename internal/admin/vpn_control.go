@@ -1,6 +1,10 @@
 package admin
 
-import "net/http"
+import (
+	"errors"
+	"net/http"
+	"sgate/internal/vpn"
+)
 
 func (h *Handler) controlVPN(w http.ResponseWriter, r *http.Request) {
 	if (h.view.Role != "client" && h.view.Role != "server") || h.view.ControlVPN == nil {
@@ -8,7 +12,13 @@ func (h *Handler) controlVPN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.view.ControlVPN(r.URL.Path == "/api/vpn-start"); err != nil {
-		problem(w, 400, err.Error())
+		var invalid *vpn.ValidationError
+		if errors.As(err, &invalid) {
+			current, _ := regularRead(h.view.AppConfigPath, 1<<20)
+			h.configValidationProblem(w, err, string(current))
+		} else {
+			problem(w, 400, err.Error())
+		}
 		return
 	}
 	var runtime any

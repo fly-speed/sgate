@@ -328,23 +328,11 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 		p.Config.MaxClients = fs.Lookup("vpn-max-clients").Value.(flag.Getter).Get().(int)
 		p.Config.AllowPrivate = get("vpn-allow-private") == "true"
 		p.Config.AllowClientToClient = get("vpn-allow-client-to-client") == "true"
-		if MeshEnabled(fs) {
-			id := get("vpn-mesh-node-id")
-			if id == "" {
-				return nil, invalidFields("开启服务节点组网需要填写节点 ID。", "vpn-mesh-enabled", "vpn-mesh-node-id")
-			}
-			path := func(k string) string {
-				v := get(k)
-				if v != "" && !filepath.IsAbs(v) && get("config") != "" {
-					v = filepath.Join(filepath.Dir(get("config")), v)
-				}
-				return v
-			}
-			p.Config.Mesh, noiseErr = LoadMesh(id, get("vpn-mesh-listen"), path("vpn-mesh-members-file"), path("vpn-mesh-ca"), path("vpn-mesh-cert"), path("vpn-mesh-key"), get("vpn-internet-egress") == "true")
-			if noiseErr != nil {
-				return nil, invalidFields(noiseErr.Error(), "vpn-mesh-members-file", "vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key")
-			}
-			p.Config.Mesh.UDPListen, p.Config.Mesh.TCPListen = get("vpn-mesh-udp-listen"), get("vpn-mesh-tcp-listen")
+		p.Config.Mesh, noiseErr = MeshFromSettings(fs)
+		if noiseErr != nil {
+			return nil, noiseErr
+		}
+		if p.Config.Mesh != nil {
 			p.Network.NodeIP = p.Config.Mesh.local().IP
 			p.Network.MeshOnly = !p.Config.Mesh.InternetEgress
 		}
@@ -488,6 +476,60 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 	}
 	return p, nil
 }
+
+// MeshFromSettings validates mesh dependencies without requiring VPN access
+// credentials, access listeners or an enabled VPN mode. It opens no sockets.
+func MeshFromSettings(fs *flag.FlagSet) (*MeshConfig, error) {
+	if !MeshEnabled(fs) {
+		return nil, nil
+	}
+	get := func(key string) string {
+		if f := fs.Lookup(key); f != nil {
+			return f.Value.String()
+		}
+		return ""
+	}
+	id := get("vpn-mesh-node-id")
+	if id == "" {
+		return nil, invalidFields("开启服务节点组网需要填写节点 ID。", "vpn-mesh-node-id")
+	}
+	network, err := netip.ParsePrefix(get("vpn-network"))
+	if err != nil || !network.Addr().Is4() || network != network.Masked() || network.Bits() < 16 || network.Bits() > 30 {
+		return nil, invalidFields("组网需要有效且规范的 IPv4 VPN 网段。", "vpn-network")
+	}
+	path := func(key string) string {
+		value := get(key)
+		if value != "" && !filepath.IsAbs(value) && get("config") != "" {
+			value = filepath.Join(filepath.Dir(get("config")), value)
+		}
+		return value
+	}
+	m, err := LoadMesh(id, get("vpn-mesh-listen"), path("vpn-mesh-members-file"), path("vpn-mesh-ca"), path("vpn-mesh-cert"), path("vpn-mesh-key"), get("vpn-internet-egress") == "true")
+	if err != nil {
+		return nil, err
+	}
+	m.UDPListen, m.TCPListen = get("vpn-mesh-udp-listen"), get("vpn-mesh-tcp-listen")
+	if err = m.validate(network); err != nil {
+		return nil, err
+	}
+	used := map[string]string{}
+	for _, field := range []string{"vpn-quic-listen", "vpn-udp-listen", "vpn-peer-listen", "vpn-turn-listen", "quic-listen", "vpn-mesh-listen", "vpn-mesh-udp-listen"} {
+		address := get(field)
+		if address == "" {
+			continue
+		}
+		_, port, e := net.SplitHostPort(address)
+		if e != nil || port == "0" {
+			continue
+		}
+		if previous := used[port]; previous != "" && (strings.HasPrefix(field, "vpn-mesh-") || strings.HasPrefix(previous, "vpn-mesh-")) {
+			return nil, invalidFields("组网 UDP 端口与其它 UDP 监听冲突，请使用不同端口。", field, previous)
+		}
+		used[port] = field
+	}
+	return m, nil
+}
+
 func (p *Prepared) Resolve(ctx context.Context) (Config, NetworkOptions, error) {
 	c, n := p.Config, p.Network
 	if p.Role == "client" {

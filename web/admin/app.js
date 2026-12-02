@@ -61,7 +61,7 @@ const vpnParameterSections = [
   {id:"routing", title:"路由与 DNS", keys:["vpn-routes","vpn-ip-whitelist","vpn-dns","vpn-dns-service","vpn-block-ipv6"]},
   {id:"access", title:"访问控制与出口", keys:["vpn-max-clients","vpn-egress-interface","vpn-allow-private","vpn-allow-client-to-client","vpn-internet-egress"]},
   {id:"peers", title:"P2P 与 ICE", keys:["vpn-peer-mode","vpn-peer-interface","vpn-peer-listen","vpn-ice-policy","vpn-ice-servers-file"]},
-  {id:"mesh", title:"服务节点组网", keys:["vpn-mesh-enabled","vpn-mesh-node-id","vpn-mesh-members-file"]},
+  {id:"mesh", title:"组网开关与成员", keys:["vpn-mesh-enabled","vpn-mesh-node-id","vpn-mesh-members-file"]},
   {id:"mesh-listeners", title:"组网监听", keys:["vpn-mesh-listen","vpn-mesh-udp-listen","vpn-mesh-tcp-listen"]},
   {id:"mesh-certificates", title:"组网证书", keys:["vpn-mesh-ca","vpn-mesh-cert","vpn-mesh-key"]},
   {id:"turn-listeners", title:"TURN 监听与地址", keys:["vpn-turn-listen","vpn-turn-tcp-listen","vpn-turn-tls-listen","vpn-turn-public-ip"]},
@@ -70,6 +70,16 @@ const vpnParameterSections = [
   {id:"noise", title:"VPN 白噪音", keys:["vpn-noise-rate","vpn-noise-traffic","vpn-noise-idle","vpn-noise-idle-after"]},
   {id:"other", title:"其它 VPN 参数", keys:[]},
 ];
+// Server settings have a purpose layer above the existing small option groups.
+const vpnServerParameterFamilies = [
+  {id:"base", title:"基础与运行", description:"运行模式、虚拟网络、性能与白噪音。", categories:["basic","performance","noise","other"]},
+  {id:"clients", title:"客户端接入与访问", description:"客户端接入监听、认证、访问权限与 P2P 发现。", categories:["listeners","identity","certificates","routing","access","peers"]},
+  {id:"mesh", title:"服务节点组网", description:"服务节点之间的连接、成员表和双向认证证书。", categories:["mesh","mesh-listeners","mesh-certificates"]},
+  {id:"turn", title:"TURN 中继服务", description:"为客户端 P2P 提供 TURN 中继、账号与端口配置。", categories:["turn-listeners","turn-auth"]},
+];
+function vpnParameterFamily(category) {
+  return vpnServerParameterFamilies.find(family => family.categories.includes(category));
+}
 function vpnParameterSection(key) {
   return vpnParameterSections.find(section => section.keys.includes(key)) || vpnParameterSections.at(-1);
 }
@@ -215,7 +225,7 @@ function renderConfigFields(fields, runtime, role) {
   container.replaceChildren();
   configInputs = [];
   vpnRestartButtons=[];
-  const groups = new Map(), subgroups = new Map();
+  const groups = new Map(), subgroups = new Map(), families = new Map();
   const overrides = new Set(runtime.cli_overrides || []);
   for (const field of fields) {
     const section = configRole ? configSectionForField(field) : "";
@@ -223,37 +233,59 @@ function renderConfigFields(fields, runtime, role) {
     const groupKey = configRole + ":" + section + ":" + groupName;
     let group = groups.get(groupKey);
     if (!group) {
-      group = document.createElement("details");
+      group = document.createElement(section === "vpn" ? "div" : "details");
       group.className = section === "vpn" ? "config-group vpn-config-group" : "config-group";
       group.configSection = section;
-      group.open = configGroupOpen.get(groupKey) ?? false;
-      group.addEventListener("toggle", () => configGroupOpen.set(groupKey, group.open));
-      const summary = document.createElement("summary");
-      localText(summary, () => t(groupName));
-      group.append(summary);
+      if (section !== "vpn") {
+        group.open = configGroupOpen.get(groupKey) ?? false;
+        group.addEventListener("toggle", () => configGroupOpen.set(groupKey, group.open));
+        const summary = document.createElement("summary");
+        localText(summary, () => t(groupName));
+        group.append(summary);
+      }
       container.append(group);
       groups.set(groupKey, group);
       if (section === "vpn") {
         const members = fields.filter(candidate => candidate.group === field.group && configSectionForField(candidate) === "vpn");
-        for (const category of vpnParameterSections) {
-          const count = members.filter(candidate => vpnParameterSection(candidate.key) === category).length;
-          if (!count) continue;
-          const subgroup = document.createElement("details");
-          subgroup.className = "config-subgroup";
-          subgroup.dataset.vpnCategory = category.id;
-          const key = groupKey + ":" + category.id;
-          subgroup.open = configGroupOpen.get(key) ?? category.id === "basic";
-          subgroup.addEventListener("toggle", () => configGroupOpen.set(key, subgroup.open));
-          const heading = document.createElement("summary");
-          localText(heading, () => t(category.title) + " (" + count + ")");
-          subgroup.append(heading);
-          if (["peers", "turn-listeners", "turn-auth"].includes(category.id)) subgroup.append(vpnICEHelpLink());
-          group.append(subgroup);
-          subgroups.set(key, subgroup);
+        const categories = vpnParameterSections.map(category => ({category, count:members.filter(candidate => vpnParameterSection(candidate.key) === category).length})).filter(item => item.count);
+        const parents = configRole === "server" ? vpnServerParameterFamilies : [null];
+        for (const family of parents) {
+          const children = categories.filter(item => !family || family.categories.includes(item.category.id));
+          if (!children.length) continue;
+          let parent = group;
+          if (family) {
+            parent = document.createElement("details");
+            parent.className = "config-family";
+            parent.dataset.vpnFamily = family.id;
+            const key = groupKey + ":family:" + family.id;
+            parent.open = configGroupOpen.get(key) ?? family.id === "base";
+            parent.addEventListener("toggle", () => configGroupOpen.set(key, parent.open));
+            const heading = document.createElement("summary");
+            localText(heading, () => t(family.title) + " (" + children.reduce((sum,item) => sum + item.count,0) + ")");
+            const description = document.createElement("p"); description.className="config-family-description";
+            localText(description, () => t(family.description));
+            parent.append(heading,description);group.append(parent);
+            families.set(groupKey + ":" + family.id,parent);
+          }
+          for (const {category,count} of children) {
+            const subgroup = document.createElement("details");
+            subgroup.className = "config-subgroup";
+            subgroup.dataset.vpnCategory = category.id;
+            const key = groupKey + ":" + category.id;
+            subgroup.open = configGroupOpen.get(key) ?? category.id === "basic";
+            subgroup.addEventListener("toggle", () => configGroupOpen.set(key, subgroup.open));
+            const heading = document.createElement("summary");
+            localText(heading, () => t(category.title) + " (" + count + ")");
+            subgroup.append(heading);
+            if (["peers", "turn-listeners", "turn-auth"].includes(category.id)) subgroup.append(vpnICEHelpLink());
+            parent.append(subgroup);
+            subgroups.set(key, subgroup);
+          }
         }
       }
     }
     const subgroup = section === "vpn" ? subgroups.get(groupKey + ":" + vpnParameterSection(field.key).id) : null;
+    const family = section === "vpn" && configRole === "server" ? families.get(groupKey + ":" + vpnParameterFamily(vpnParameterSection(field.key).id).id) : null;
     if (field.kind === "proxies") {
       renderProxyMappings(group, field, overrides.has("proxies") || overrides.has("proxies-file"), configRole === "client" && vpnOnly);
       configInputs.at(-1).section = section;
@@ -367,7 +399,7 @@ function renderConfigFields(fields, runtime, role) {
     editor.className = "config-editor";
     editor.append(input, error);
     const entry = {
-      groups: subgroup ? [group, subgroup] : [group],
+      groups: subgroup ? [group, ...(family ? [family] : []), subgroup] : [group],
       rule: field.validation || {},
       error,
       key: field.key,
@@ -764,7 +796,7 @@ function configRelationErrors(values) {
   }
   return errors;
 }
-function validateConfigForm(single = null, report = true) {
+function validateConfigForm(single = null, report = true, apply = true) {
   const selected = single ? [single] : configInputs;
   const candidate = configCandidate(single);
   let first = null;
@@ -813,7 +845,8 @@ function validateConfigForm(single = null, report = true) {
   }
   if (!first) {
     try {
-      const errors = configRelationErrors(candidate);
+      const errors = single?.key.startsWith("vpn-") || !apply
+        ? new Map() : configRelationErrors(candidate);
       for (const entry of selected)
         if (errors.has(entry.key)) {
           const error = errors.get(entry.key);
@@ -2540,6 +2573,8 @@ function showConfigSaveError(error, selected = null) {
     setConfigError(row.input,t(errors[row.key]),row.error);
     revealConfigField(row);
   }
+  const first=configInputs.find(row=>row.input&&errors[row.key]);
+  if(first){const focus=()=>{if(!configInputs.includes(first))return;first.input.focus?.();first.input.scrollIntoView?.({block:"center",behavior:"smooth"});first.input.reportValidity?.()};if(first.input.disabled)Promise.resolve().then(focus);else focus()}
   notice(() => errorText(error),true);
 }
 async function api(path, options = {}) {
@@ -3613,6 +3648,7 @@ $("reload-config").addEventListener("click", () =>
 );
 // 以服务端实际应用结果提示，不根据点击的按钮猜测是否发生重启。
 function configSaveMessage(result, key = t("配置")) {
+  if(result.live_deferred?.length)return key+t("已保存，暂未在线生效，请完成配置后应用。");
   if (result.applied) return key + t("已应用，业务代理已重启。管理登录继续有效。");
   if(result.live_applied?.includes("vpn-server") && !result.runtime?.cli_overrides?.includes("vpn-server")){
     return key+t(result.runtime?.vpn?.state==="stopped" || !result.runtime?.vpn?.enabled
@@ -3687,7 +3723,7 @@ async function restartSavedVPN(key){
           (tracking.lastError ? " · " + tracking.lastError : ""), true);
       }, 30000);
     }
-  }catch(error){if (run === epoch) notice(()=>errorText(error),true)}
+  }catch(error){if (run === epoch) showConfigSaveError(error)}
   finally{configSaving=false;setConfigBusy(serviceRestarting)}
 }
 async function saveConfig(apply) {
@@ -3696,7 +3732,7 @@ async function saveConfig(apply) {
     notice(() => t("代理映射仍有未保存的修改。请恢复启用代理的模式并先保存映射。"), true);
     return;
   }
-  if (!validateConfigForm()) return;
+  if (!validateConfigForm(null, true, apply)) return;
   if (!$("config-form").reportValidity()) return;
   const fields = configEdits();
   configSaving = true;
@@ -4292,7 +4328,7 @@ async function controlVPN(start) {
     notice(() => t(server
       ? start ? "VPN 正在启动，请查看监听状态。" : "VPN 已停止，客户端连接已断开并清理网络设置。"
       : start ? "VPN 正在启动，请查看连接状态。" : "VPN 已停止，已执行路由和 DNS 清理。"));
-  } catch (error) { notice(() => errorText(error), true); }
+  } catch (error) { if(Object.keys(error.fieldErrors||{}).length)showConfigSaveError(error);else notice(() => errorText(error), true); }
   finally { vpnControlBusy = false; renderVPNControls(vpnControlHealth); }
 }
 

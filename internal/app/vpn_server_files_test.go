@@ -1,8 +1,11 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"sgate/internal/vpn"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -114,5 +117,43 @@ func TestServerVPNWizardPreflightUsesDraftsAndCLIOverrides(t *testing.T) {
 	after, _ := os.ReadFile(path)
 	if string(after) != content {
 		t.Fatal("preflight modified config")
+	}
+}
+
+func TestMeshActivationDoesNotRequireUnrelatedVPNInitialization(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.cf")
+	members := filepath.Join(dir, "members.json")
+	raw := `[{"id":"server-a","ip":"10.77.0.1","pool":"10.77.0.64/26","endpoint":"192.0.2.10:8447"}]`
+	if err := os.WriteFile(members, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	base, err := filepath.Abs("../../samples/mesh-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := "vpn-mode = disabled\nvpn-mesh-enabled = true\nvpn-mesh-node-id = server-a\nvpn-mesh-members-file = " + members + "\nvpn-mesh-ca = " + filepath.Join(base, "mesh-ca.pem") + "\nvpn-mesh-cert = " + filepath.Join(base, "server-a.pem") + "\nvpn-mesh-key = " + filepath.Join(base, "server-a.key") + "\nvpn-key-file = missing-shared.key\nvpn-accounts-file = missing-accounts.json\nvpn-tls-cert = missing-vpn.pem\nvpn-tls-key = missing-vpn.key\n"
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := &controller{role: "server", path: path, original: appFlags("server"), args: []string{"-config", path}}
+	if err := c.validateVPNMesh(path); err != nil {
+		t.Fatal("mesh depends on VPN access initialization", err)
+	}
+	bad := strings.Replace(content, filepath.Join(base, "server-a.pem"), filepath.Join(dir, "missing-mesh.pem"), 1)
+	if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err = c.validateVPNMesh(path)
+	var invalid *vpn.ValidationError
+	if !errors.As(err, &invalid) || len(invalid.Fields) != 1 || invalid.Fields[0] != "vpn-mesh-cert" {
+		t.Fatalf("certificate error lacks exact field: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(content+"vpn-mesh-udp-listen = 0.0.0.0:8447\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err = c.validateVPNMesh(path)
+	if !errors.As(err, &invalid) || !slices.Contains(invalid.Fields, "vpn-mesh-udp-listen") {
+		t.Fatalf("listener conflict not located: %v", err)
 	}
 }
