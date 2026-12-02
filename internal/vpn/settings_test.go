@@ -313,6 +313,7 @@ func TestMeshSwitchDisabledSkipsFilesAndEnabledRequiresIdentity(t *testing.T) {
 	fs.String("key-file", key, "")
 	fs.Set("vpn-mode", "only")
 	fs.Set("vpn-quic-listen", "")
+	fs.Set("vpn-peer-listen", "") // This test uses certificate-free raw UDP only.
 	fs.Set("vpn-udp-listen", "127.0.0.1:8445")
 	fs.Set("vpn-mesh-node-id", "node-a")
 	fs.Set("vpn-mesh-members-file", filepath.Join(t.TempDir(), "missing.json"))

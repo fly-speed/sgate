@@ -393,7 +393,7 @@ function renderConfigFields(fields, runtime, role) {
     const description = document.createElement("small");
     description.id = id + "-help";
     localText(description, () => (configDescription(field, configRole) +
-      ((field.key.startsWith("vpn-mesh-") || field.key.startsWith("vpn-turn-")) && field.default !== undefined
+      ((field.key.startsWith("vpn-mesh-") || field.key.startsWith("vpn-turn-") || field.key === "vpn-peer-listen") && field.default !== undefined
         ? " · " + t("默认值：") + (field.default === "" ? t("未设置") : field.default) + (field.example ? " · " + t("示例：") + field.example : "") : "") +
       (field.validation?.hint ? " · " + t(field.validation.hint) : "") +
       (["noise-min-bytes", "noise-max-bytes"].includes(field.key)

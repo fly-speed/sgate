@@ -162,6 +162,8 @@ service sgate-server {
     vpn-mode = disabled
     # Enable server mesh after configuring node identity, membership and mesh certificates.
     vpn-mesh-enabled = false
+    # P2P QUIC rendezvous UDP listener; explicitly empty disables it; requires VPN TLS.
+    vpn-peer-listen = 0.0.0.0:8446
     # Dedicated VPN server accounts JSON. Setting the path enables account authentication.
     vpn-accounts-file =
     # Require an accounts file even when its path is empty.

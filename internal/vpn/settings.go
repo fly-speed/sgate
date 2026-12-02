@@ -54,7 +54,7 @@ func Settings(role string) []Setting {
 			Setting{"vpn-mesh-cert", "mesh-default/server-a.pem", "组网节点双向认证证书；缺省为 server-a 测试证书，须与节点 ID 一致。", "mesh node mutual TLS certificate PEM; bundled default is the server-a test certificate"},
 			Setting{"vpn-mesh-key", "mesh-default/server-a.key", "组网节点证书私钥；缺省测试私钥公开，正式部署请替换。", "mesh node private key PEM; bundled test key is public and must be replaced for production"},
 			Setting{"vpn-internet-egress", "false", "组网时是否同时启用客户端互联网出口 NAT；不改变服务器默认路由。", "enable client internet egress NAT in mesh mode"},
-			Setting{"vpn-peer-listen", "", "可选 P2P QUIC 地址发现监听，例如 0.0.0.0:8446；需要 VPN TLS 证书。", "optional P2P QUIC rendezvous listener; requires VPN server certificate"},
+			Setting{"vpn-peer-listen", "0.0.0.0:8446", "P2P QUIC 地址发现监听，默认 0.0.0.0:8446；显式留空关闭，需要 VPN TLS 证书。", "P2P QUIC rendezvous listener; default 0.0.0.0:8446; explicitly empty disables it; requires VPN server certificate"},
 			Setting{"vpn-accounts-file", "", "VPN 服务端专用账号 JSON 文件，相对路径按本配置目录解析；填写后启用账号认证。", "server VPN account JSON file, relative to this configuration; nonempty enables account authentication"},
 			Setting{"vpn-quic-listen", "0.0.0.0:8444", "独立 QUIC UDP 监听，不能与 quic-listen 共用 UDP 端口；配置 TCP 监听后可留空以关闭 UDP。", "QUIC UDP VPN listen address; must use a different UDP port from quic-listen; empty disables QUIC"},
 			Setting{"vpn-udp-listen", "", "纯 UDP VPN 监听，例如 0.0.0.0:8445；与 QUIC 分开 UDP 端口，业务包不确认或重传，使用共享密钥加密认证。", "encrypted raw UDP VPN listen address; must use a separate UDP port from QUIC; payloads are not acknowledged or retransmitted"},

@@ -143,6 +143,7 @@ func TestVPNClientToClientPreparePreservesFingerprint(t *testing.T) {
 	fs.String("key-file", key, "")
 	fs.Set("vpn-mode", "only")
 	fs.Set("vpn-quic-listen", "")
+	fs.Set("vpn-peer-listen", "") // This test uses certificate-free raw UDP only.
 	fs.Set("vpn-udp-listen", "127.0.0.1:8445")
 	before, err := Prepare("server", fs)
 	if err != nil {

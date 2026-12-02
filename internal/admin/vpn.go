@@ -47,7 +47,7 @@ func vpnConfigFields(fields []configField, role string) []configField {
 			}
 			fields = append(fields, configField{Key: s.Key, Value: value, Description: s.Description, Group: "独立 VPN", Validation: ruleForConfig(s.Key)})
 		}
-		if strings.HasPrefix(s.Key, "vpn-mesh-") || strings.HasPrefix(s.Key, "vpn-turn-") {
+		if strings.HasPrefix(s.Key, "vpn-mesh-") || strings.HasPrefix(s.Key, "vpn-turn-") || s.Key == "vpn-peer-listen" {
 			for i := range fields {
 				if fields[i].Key == s.Key {
 					value := s.Default

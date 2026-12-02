@@ -271,3 +271,28 @@ func TestMeshConfigDefaultsAndLegacySwitchView(t *testing.T) {
 		}
 	}
 }
+
+func TestPeerListenerDefaultAndExplicitDisable(t *testing.T) {
+	for _, tc := range []struct{ text, value string }{
+		{"vpn-mode = disabled\n", "0.0.0.0:8446"},
+		{"vpn-peer-listen =\n", ""},
+		{"vpn-peer-listen = 127.0.0.1:9446\n", "127.0.0.1:9446"},
+	} {
+		fields, err := configFields(tc.text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, field := range vpnConfigFields(fields, "server") {
+			if field.Key == "vpn-peer-listen" {
+				found = true
+				if field.Value != tc.value || field.Default == nil || *field.Default != "0.0.0.0:8446" {
+					t.Fatalf("unexpected peer listener: %+v", field)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("peer listener missing")
+		}
+	}
+}

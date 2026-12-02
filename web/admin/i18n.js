@@ -1230,7 +1230,7 @@ const sgateI18n = (() => {
     "vpn-mesh-cert": ["组网节点双向认证证书；缺省为 server-a 测试证书，须与节点 ID 一致。", "Mesh mutual TLS certificate. The default is the server-a test certificate and must match the node ID."],
     "vpn-mesh-key": ["组网节点证书私钥；缺省测试私钥公开，正式部署请替换。", "Mesh private key. The bundled test key is public; replace it for production."],
     "vpn-internet-egress": ["组网时是否同时启用客户端互联网出口 NAT；不改变服务器默认路由。", "enable client internet egress NAT in mesh mode"],
-    "vpn-peer-listen": ["可选 P2P QUIC 地址发现监听，例如 0.0.0.0:8446；需要 VPN TLS 证书。", "optional P2P QUIC rendezvous listener; requires VPN server certificate"],
+    "vpn-peer-listen": ["P2P QUIC 地址发现监听，默认 0.0.0.0:8446；显式留空关闭，需要 VPN TLS 证书。", "P2P QUIC rendezvous listener; default 0.0.0.0:8446; explicitly empty disables it; requires VPN server certificate"],
     "vpn-peer-mode": ["relay 保持中转；auto 尝试 P2P。UDP 接入使用独立且强制校验证书的控制连接；其他接入需启用服务端证书校验。", "relay or auto; UDP uses a separate certificate-verified P2P control channel; other transports require verified server certificates"],
     "vpn-turn-listen": ["内置 TURN UDP 监听；留空关闭。", "optional built-in TURN UDP listener"],
     "vpn-turn-tcp-listen": ["内置 TURN TCP 监听。", "optional TURN TCP listener"],

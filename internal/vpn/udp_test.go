@@ -26,6 +26,13 @@ func TestUDPOnlySettingsDoNotRequireCertificates(t *testing.T) {
 			fs.Set("vpn-mode", "only")
 			fs.Set("vpn-quic-listen", "")
 			fs.Set("vpn-udp-listen", "127.0.0.1:8445")
+			if got := fs.Lookup("vpn-peer-listen").Value.String(); got != "0.0.0.0:8446" {
+				t.Fatalf("unexpected P2P listener default: %s", got)
+			}
+			if _, err := Prepare("server", fs); err == nil {
+				t.Fatal("default P2P listener accepted missing TLS certificate")
+			}
+			fs.Set("vpn-peer-listen", "") // Explicitly disable the certificate-authenticated control listener.
 			p, err := Prepare("server", fs)
 			if err != nil || p == nil || p.Config.UDPListen != "127.0.0.1:8445" {
 				t.Fatal(p, err)
