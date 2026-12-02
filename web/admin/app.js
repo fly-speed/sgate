@@ -142,6 +142,91 @@ function showVPNICEHelp() {
 }
 $("vpn-ice-help-close").addEventListener("click", () => $("vpn-ice-help").close());
 
+// Documentation uses metadata only; never read editable values or secret contents.
+const parameterHelpTopics = [
+  ["vpn-mode vpn-network vpn-tun-name vpn-manage-network vpn-client-ip", "先确定运行模式和不与物理网络重叠的 VPN 子网，再配置设备与网络管理。服务端和客户端子网必须一致，客户端地址由服务端分配。自动管理网络需要管理员权限；应用网络设置会重建 VPN，可能中断连接。", "Choose the mode and a VPN subnet that does not overlap physical networks, then configure the device and network management. Both endpoints must use the same subnet; the server assigns client addresses. Automatic network management requires administrator privileges. Applying network changes rebuilds VPN and may interrupt connections."],
+  ["vpn-server vpn-quic-listen vpn-udp-listen vpn-tcp-listen vpn-key-file key-file vpn-tls-cert vpn-tls-key", "客户端 URL 的协议、地址和端口必须对应服务端监听。纯 UDP 与 QUIC 使用不同 UDP 端口；TCP/WSS 共用 TLS 监听。共享密钥须两端一致，VPN 密钥或证书留空时按参数说明复用代理设置。只开放实际启用的监听，并同步放行防火墙。", "The client URL scheme, address and port must match a server listener. Raw UDP and QUIC need different UDP ports; TCP/WSS share a TLS listener. Shared keys must match. Empty VPN key or certificate paths reuse proxy settings as described above. Open the enabled listeners in the firewall."],
+  ["vpn-require-account vpn-accounts-file vpn-credentials-file vpn-key-file", "VPN 账号与代理账号、网页管理员账号相互独立。服务端配置账号文件后启用账号认证，客户端凭据文件提供一个对应账号；账号认证不能替代传输所需的共享密钥。可先分别保存文件路径，再在应用配置时检查文件内容。", "VPN accounts are separate from proxy and Web administrator accounts. A server account file enables account authentication; the client credentials file supplies a matching account. Account authentication does not replace the transport shared key. Paths can be saved individually before file contents are checked when applying."],
+  ["vpn-tls-ca vpn-tls-skip-verify vpn-peer-mode vpn-peer-listen tls-ca", "CA 用于信任服务端证书，证书还须匹配实际连接的主机名或 IP。客户端 P2P 需要可信的控制连接；纯 UDP 接入的独立 P2P 控制连接始终校验证书。主连接跳过校验不能让该控制连接跳过校验。", "The CA establishes trust in the server certificate; the certificate must also match the connected hostname or IP. Client P2P needs a trusted control channel. Raw UDP P2P always verifies its separate control connection, regardless of the primary connection's skip-verification setting."],
+  ["vpn-peer-mode vpn-peer-interface vpn-peer-listen vpn-ice-policy vpn-ice-servers-file vpn-allow-client-to-client", "先允许客户端互访，再由客户端选择 auto 尝试直连。ICE 的 all 探测可用候选，relay 只使用 TURN，legacy 用于兼容旧打洞机制。STUN 发现公网映射，TURN 在不能直连时转发；all 不会自动提供 TURN。直连建立失败或失效时回退 VPN 服务端中转，前提是原会话和转发路径可用。网卡留空可自动选择。", "Enable client communication, then select auto on clients to attempt P2P. ICE all checks available candidates, relay uses TURN only, and legacy supports older hole punching. STUN discovers public mappings; TURN forwards traffic when direct paths fail. all does not supply a TURN service automatically. Failed or lost P2P paths fall back to VPN server forwarding if the original session and path remain available. Leave the interface empty for automatic selection."],
+  ["vpn-routes vpn-ip-whitelist vpn-dns vpn-dns-service vpn-block-ipv6 vpn-manage-network vpn-network", "路由决定哪些 IPv4 流量进入 VPN；直连白名单优先于 VPN 和 DNS 路由，不能与 VPN 子网重叠。DNS 地址还需要可达的转发路径。自动配置依赖网络管理开关；IPv6 当前不能通过 VPN 转发，阻断开关用于防止公网 IPv6 绕过。", "Routes select IPv4 traffic for VPN. The bypass whitelist takes priority over VPN and DNS routes and must not overlap the VPN subnet. DNS servers also need a reachable forwarding path. Automatic configuration depends on network management. IPv6 forwarding is unsupported; blocking prevents public IPv6 traffic from bypassing VPN."],
+  ["vpn-allow-private vpn-allow-client-to-client vpn-internet-egress vpn-egress-interface vpn-max-clients vpn-manage-network", "私网访问、客户端互访和互联网出口分别控制不同的转发权限，按所需访问范围开启。服务端出口网卡留空按当前路由识别；组网服务器不修改自身默认出网路由。降低客户端数量上限只限制新连接，不会踢出现有客户端。", "Private-network access, client communication and internet egress control different forwarding permissions. Enable the access you need. An empty server egress interface follows the current route; mesh servers retain their host default route. Lowering the client limit restricts new connections without disconnecting existing clients."],
+  ["vpn-mesh-enabled vpn-mesh-node-id vpn-mesh-members-file vpn-mesh-ca vpn-mesh-cert vpn-mesh-key", "开启组网前，需要唯一节点 ID、成员表及匹配的双向认证证书。节点 ID 必须匹配证书 DNS SAN，证书与私钥必须配对，并由可信 CA 签发。成员表描述节点虚拟地址、地址池和外部端点，地址不可冲突；各节点应同步成员配置。可先单独保存各项，开启组网或应用时统一校验并定位错误。关闭组网保留配置。", "Before enabling mesh, provide a unique node ID, membership file and matching mutual-authentication certificates. The ID must match a certificate DNS SAN; the certificate and private key must match and chain to a trusted CA. Membership defines virtual addresses, pools and external endpoints without conflicts; keep membership synchronized across nodes. Save fields independently, then validate dependencies when enabling or applying. Disabling mesh retains settings."],
+  ["vpn-mesh-listen vpn-mesh-udp-listen vpn-mesh-tcp-listen vpn-mesh-members-file vpn-mesh-enabled vpn-mesh-ca vpn-mesh-cert vpn-mesh-key", "成员表中的外部端点须对应目标节点实际监听，使用物理网络可达地址而非 VPN 虚拟地址。QUIC、UDP/DTLS 和 TCP/WSS 均使用组网双向证书认证；UDP 与 QUIC 不能占用同一 UDP 端口。至少保留所需的可达路径，防火墙同步放行。通过第三节点中继还需在成员表配置相应 relay 能力。", "External membership endpoints must match the destination listener and use physically reachable addresses, not VPN virtual addresses. QUIC, UDP/DTLS and TCP/WSS use mesh mutual certificate authentication. UDP and QUIC cannot share a UDP port. Keep a reachable path and open its firewall ports. Routing through a third node also requires the appropriate relay capability in membership."],
+  ["vpn-turn-listen vpn-turn-tcp-listen vpn-turn-tls-listen vpn-turn-public-ip vpn-turn-realm vpn-turn-accounts-file vpn-turn-min-port vpn-turn-max-port vpn-ice-servers-file vpn-tls-cert vpn-tls-key", "TURN 监听负责接收分配请求，业务转发还需要对外可达的公网 IP 和完整中继端口范围，下限不能大于上限。TURN 账号独立于 VPN 账号；客户端须在 ICE 服务文件填写对应 TURN URL 与凭据。TLS 监听复用 VPN 证书。仅开启监听不代表客户端已配置使用该中继。", "TURN listeners accept allocation requests; relaying also requires a reachable public IP and the full relay port range, with minimum no greater than maximum. TURN accounts are separate from VPN accounts. Clients must configure matching TURN URLs and credentials in the ICE server file. The TLS listener uses the VPN certificate. Enabling a listener alone does not configure clients to use it."],
+  ["vpn-mtu vpn-queue-max-age vpn-udp-send-interval vpn-tcp-notsent-lowat", "MTU 过大可能导致分片或丢包；应结合物理链路与封装开销选择。队列过期会丢弃排队过久的数据，弱网 TCP 建议保持 0；纯 UDP 发送间隔只影响本端发送，不能提供业务包重传。TCP 水位只适用于 Linux 服务端 TCP/WSS。调优应同时测量双向吞吐、时延和丢包。", "An excessive MTU can cause fragmentation or loss; account for physical MTU and encapsulation overhead. Queue expiry drops old packets; keep 0 for weak-network TCP. Raw UDP pacing affects local sends and does not add payload retransmission. The TCP watermark applies only to Linux server TCP/WSS. Measure both directions, latency and loss when tuning."],
+  ["vpn-noise-rate vpn-noise-traffic vpn-noise-idle vpn-noise-idle-after", "速率决定每条连接的白噪音预算，业务与空闲开关决定何时发送。速率为 0 时关闭；空闲阈值根据双向业务 IP 数据判断。业务排队或拥塞时让出发送机会，不补发暂停额度。该组独立于代理 noise-*，噪音也占用带宽。", "The rate sets padding budget per connection; traffic and idle switches control when it is sent. A zero rate disables it. Idle state depends on bidirectional IP traffic. Padding yields to queued business traffic or congestion without accumulating paused credit. These settings are separate from proxy noise-* and consume bandwidth."],
+  ["listen target addr allowed-targets path server proxies proxies-file send-addr allow-reverse", "监听负责入口，远程服务地址负责连接隧道，后端地址决定最终转发目标；请勿混淆三者。客户端选择后端还需服务端允许列表及 send-addr 配合。代理映射可分别指定监听、服务端和凭据；独立映射文件优先于内联列表。", "The listener accepts traffic, the remote server URL connects the tunnel, and the backend is the final forwarding destination. Client-selected backends require the server allowlist and send-addr. Mappings can specify separate listeners, servers and credentials; an external mapping file takes priority over the inline list."],
+  ["password username accounts-file key-file proxies", "隧道认证与网页管理认证独立。账号模式使用服务端账号文件和客户端对应凭据，映射可覆盖公共凭据；共享密钥用于加密，不能当作账号密码。修改认证设置时应同步对端，避免重连后认证失败。", "Tunnel authentication is separate from Web management authentication. Account mode uses a server account file and matching client credentials; mappings can override shared credentials. The shared key encrypts traffic and is not an account password. Coordinate authentication changes with peers to avoid failures on reconnect."],
+  ["tls-cert tls-key tls-ca quic-listen path listen", "服务端证书与私钥必须配对，客户端 CA 用于验证服务端。WSS 与 QUIC 需要相应 TLS 配置，URL 主机名或 IP 应包含在证书中。证书文件必须在进程所在机器可读；更改文件路径不会自动把文件分发给对端。", "Server certificates and private keys must match; client CAs verify the server. WSS and QUIC require the appropriate TLS configuration, and the URL hostname or IP must be covered by the certificate. Files must be readable on the process host; changing paths does not distribute files to peers."],
+  ["reconnect-min reconnect-max offline-timeout session-ttl heartbeat heartbeat-timeout", "重连采用带抖动的退避，最大间隔不能小于最小间隔。客户端离线保留与服务端会话保留共同影响断线恢复；心跳用于发现失联，超时过短可能在弱网中反复重连。保留期限越长，连接和缓存占用也可能越久。", "Reconnect uses jittered backoff; the maximum must be at least the minimum. Client offline retention and server session retention both affect recovery. Heartbeats detect lost peers; overly short timeouts can cause repeated reconnects on poor networks. Longer retention may keep connections and buffers allocated longer."],
+  ["quic-mode quic-initial-packet-bytes quic-stream-window quic-connection-window quic-stream-buffer quic-replay-bytes quic-receive-bytes buffer-bytes memory-budget-bytes max-sessions max-streams", "窗口、业务队列与重放缓存分别约束不同阶段的数据占用。增大单项不能保证更高吞吐，还受连接窗口、并发数与进程总内存预算约束。0 的含义以当前参数说明为准。根据带宽时延积和内存余量调节，同时检查丢包、时延和双向吞吐。", "Windows, business queues and replay buffers constrain different stages of data handling. Increasing one limit does not guarantee throughput; connection windows, concurrency and process memory budget also constrain it. Interpret zero according to each parameter's description. Tune for bandwidth-delay product and available memory while checking loss, latency and bidirectional throughput."],
+  ["noise-interval noise-interval-min noise-interval-max noise-min-bytes noise-max-bytes noise-traffic noise-idle noise-empty noise-idle-after", "固定间隔与随机间隔按说明选择，随机上下限需成对配置且顺序合法；负载大小上下限也须匹配。业务、空闲和空隧道开关决定发送时机。WS/WSS 的大小为每批负载，QUIC 为每秒噪音预算；与 VPN 白噪音独立，不替代心跳。", "Choose fixed or random intervals as described; random bounds must be configured together in valid order, as must payload size bounds. Traffic, idle and empty-tunnel switches select send conditions. WS/WSS sizes are per batch; QUIC sizes are per-second padding budgets. Proxy padding is separate from VPN padding and does not replace heartbeats."],
+  ["admin-config admin_enabled admin-enabled admin_listen admin_web_dir admin_tls_cert admin_tls_key listen tls-cert tls-key", "管理配置文件决定管理服务参数来源；客户端使用独立管理监听，服务端管理页面与代理 HTTP/HTTPS 监听共用。HTTPS 证书和私钥成对配置。修改管理地址或 TLS 后，下次访问需使用新地址与协议，当前管理连接可能断开。", "The management configuration file selects the source of management settings. Clients use a separate management listener; servers share the proxy HTTP/HTTPS listener. Configure HTTPS certificate and key together. Address or TLS changes require the new URL on subsequent access and may disconnect the current management session."],
+  ["admin_users_file admin_session_dir admin_session_timeout admin_max_sessions admin_setup_token_file", "网页管理员账号、登录会话与首次初始化令牌分别管理身份、已登录状态和首次建号。它们与 VPN、TURN 和代理账号独立。持久化目录需要服务进程读写权限；更改会话存储或账号设置可能影响后续登录。", "Web administrator accounts, login sessions and the initial setup token manage identity, authenticated state and first-account creation respectively. They are separate from VPN, TURN and proxy accounts. Persistence directories need process read/write permission; changes may affect subsequent logins."],
+  ["admin_master_ctl admin_master_socket master_command master_args master_home master_service master_type master_disable master_reuseport master_maxproc master_prefork master_status_notify master_unpriv master_chroot", "这些参数控制 acl_master 如何托管进程、传递监听和执行重启，与 VPN 转发权限分开。sgate 托管模式对进程数和监听传递有固定约束，请按校验提示设置。额外启动参数可能覆盖网页保存的值；工作目录会影响部分相对文件路径。", "These settings control acl_master process management, inherited listeners and restarts, separately from VPN forwarding permissions. sgate managed mode imposes process-count and listener constraints; follow validation hints. Extra command-line arguments may override saved Web values, and the working directory affects some relative paths."],
+  ["master_stop_kill master_stop_wait master_private master_check_fds master_check_mem master_check_cpu master_check_io master_check_limit master_notify_addr master_notify_recipients master_version master_wakeup master_log master_stdout master_stderr master_env master_owner app_use_limit app_threads app_cpu_affinity app_idle_limit app_wait_limit app_quick_abort app_reuseport app_queue_dir app_access_allow tls_cert_file tls_key_file", "这些设置由服务框架解释，分别影响运行身份、资源、监控、日志或应用生命周期。文件和目录需要相应服务身份的访问权限，框架 TLS 证书与私钥须配套。修改进程级设置应通过框架重启整个进程；仅重建 VPN 不会重新启动服务框架。", "The service framework interprets these settings for execution identity, resources, monitoring, logs and application lifecycle. Files and directories need access for the service identity; framework TLS certificates and keys must match. Process-level changes require a framework process restart; rebuilding VPN alone does not restart the framework."],
+];
+let parameterHelpFields = new Map();
+let parameterHelpHistory = [];
+function parameterHelpText(zh, en) { return sgateI18n.language() === "en" ? en : zh; }
+function configParameterHelpLink(field, role = configRole) {
+  const link = document.createElement("a");
+  link.href = "#config-parameter-help";
+  link.className = "config-parameter-help-link";
+  link.dataset.parameter = field.key;
+  link.setAttribute("aria-haspopup", "dialog");
+  link.setAttribute("aria-controls", "config-parameter-help");
+  localText(link, () => parameterHelpText("说明", "Help"));
+  localAttr(link, "aria-label", () => field.key + " · " + parameterHelpText("参数说明", "Parameter help"));
+  link.addEventListener("click", event => {
+    event.preventDefault(); event.stopPropagation();
+    parameterHelpHistory = [];
+    showConfigParameterHelp(field, role);
+  });
+  return link;
+}
+function showConfigParameterHelp(field, role = configRole) {
+  const dialog = $("config-parameter-help"), body = $("config-parameter-help-body");
+  body.replaceChildren();
+  localText($("config-parameter-help-title"), () => field.key + " · " + parameterHelpText("参数说明", "Parameter help"));
+  const section = (zh, en, render) => {
+    const h = document.createElement("h3"), p = document.createElement("p");
+    localText(h, () => parameterHelpText(zh, en)); localText(p, render); body.append(h, p);
+  };
+  section("主要用途", "Purpose", () => configDescription(field, role));
+  const topics = parameterHelpTopics.filter(topic => topic[0].split(" ").includes(field.key));
+  if (topics.length) section("配置说明", "Configuration guidance", () => topics.map(topic => parameterHelpText(topic[1], topic[2])).join("\n\n"));
+  if (field.default !== undefined && !field.secret) section("默认值", "Default", () => field.default === "" ? parameterHelpText("未设置", "Not set") : String(field.default));
+  if (field.validation?.hint) section("格式与范围", "Format and limits", () => t(field.validation.hint));
+  if (field.validation?.choices) section("可选值", "Allowed values", () => field.validation.choices.join(" / "));
+  section("保存与生效", "Saving and activation", () => parameterHelpText(
+    field.key.startsWith("vpn-") ? "VPN 参数可单独保存，仅检查本项格式与范围。开启组网或应用配置时再校验关联配置。支持即时生效的项目以页面标记为准，其余需应用配置；应用可能中断 VPN。命令行显式设置仍优先。" : "以页面的即时生效标记和保存提示为准；进程或框架参数可能需要应用配置或重启。命令行显式设置优先于配置文件。",
+    field.key.startsWith("vpn-") ? "VPN fields can be saved independently with their own format and range checks. Dependencies are checked when enabling mesh or applying configuration. Follow the page's live-update badges; other fields require applying and may interrupt VPN. Explicit command-line settings take priority." : "Follow the live-update badges and save feedback. Process or framework settings may require applying or restarting. Explicit command-line settings take priority over configuration files."));
+  const relatedKeys = [...new Set(topics.flatMap(topic => topic[0].split(" ")))];
+  const related = relatedKeys.filter(key => key !== field.key && parameterHelpFields.has(key));
+  section("关联参数", "Related parameters", () => parameterHelpText("以下项目用于理解配置配合关系，不表示必须同时填写或保存。只列出当前角色可配置的参数。", "These fields explain how settings work together; they do not all need to be filled or saved together. Only fields available to the current role are listed."));
+  const list = document.createElement("ul"); list.className = "parameter-help-related";
+  for (const key of related) {
+    const target = parameterHelpFields.get(key), item = document.createElement("li"), link = document.createElement("a"), description = document.createElement("span");
+    link.href = "#config-parameter-help"; link.textContent = key;
+    link.addEventListener("click", event => { event.preventDefault(); parameterHelpHistory.push({field, role}); showConfigParameterHelp(target, role); });
+    localText(description, () => configDescription(target, role)); item.append(link, description); list.append(item);
+  }
+  body.append(list);
+  if (!related.length) section("关联说明", "Relationship notes", () => parameterHelpText("当前页面没有其它直接关联参数。", "No other directly related parameters are available on this page."));
+  if (field.key.startsWith("vpn-peer-") || field.key.startsWith("vpn-ice-") || field.key.startsWith("vpn-turn-")) body.append(vpnICEHelpLink());
+  $("config-parameter-help-back").hidden = parameterHelpHistory.length === 0;
+  if (!dialog.open) dialog.showModal();
+  else { const title = $("config-parameter-help-title"); title.setAttribute("tabindex", "-1"); title.focus(); }
+  dialog.scrollTop = 0;
+}
+$("config-parameter-help-close").addEventListener("click", () => $("config-parameter-help").close());
+$("config-parameter-help-back").addEventListener("click", () => {
+  const previous = parameterHelpHistory.pop();
+  if (previous) showConfigParameterHelp(previous.field, previous.role);
+});
+
 function revealConfigField(entry) {
   for (const group of entry.groups || []) group.open = true;
   const control = entry.input || entry.controls?.[0];
@@ -224,6 +309,7 @@ function renderConfigFields(fields, runtime, role) {
   const container = $("config-fields");
   container.replaceChildren();
   configInputs = [];
+  parameterHelpFields = new Map(fields.map(field => [field.key, field]));
   vpnRestartButtons=[];
   const groups = new Map(), subgroups = new Map(), families = new Map();
   const overrides = new Set(runtime.cli_overrides || []);
@@ -313,6 +399,7 @@ function renderConfigFields(fields, runtime, role) {
       (["noise-min-bytes", "noise-max-bytes"].includes(field.key)
         ? t(" · WS/WSS 为每批负载字节；QUIC 为每秒噪音负载字节，小帧平滑发送，每条隧道独立计速。")
         : "")));
+    name.append(configParameterHelpLink(field));
     label.append(name, description);
     const overridden = overrides.has(field.key === "admin_enabled" ? "admin-enabled" : field.key);
     if (overridden) {
@@ -886,6 +973,7 @@ function renderProxyMappings(group, field, overridden, readOnly = false) {
   header.className = "proxy-editor-header";
   const title = document.createElement("strong");
   localText(title, () => t("多端口代理映射"));
+  title.append(configParameterHelpLink(field));
   const help = document.createElement("p");
   help.className = "muted";
   help.setAttribute("aria-live", "polite");
@@ -2103,6 +2191,7 @@ function openVPNWizard() {
     const fileField = keyImport || key === "vpn-tls-ca";
     const input = document.createElement(entry.rule.choices && !checkbox ? "select" : "input");
     localText(name, () => t(title) + (entry.overridden ? " · " + t("命令行优先") : ""));
+    name.append(configParameterHelpLink(parameterHelpFields.get(key) || {key}));
     localText(help, () => configDescription(entry, state.role));
     help.id = "vpn-wizard-help-" + key;
     input.setAttribute("aria-describedby", help.id);

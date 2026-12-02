@@ -3626,3 +3626,51 @@ test("server VPN purpose families cover fields once and keep all error ancestors
  families=elements.get("config-fields").children.find(group=>group.configSection==="vpn").children.filter(group=>group.className==="config-family");
  assert.equal(families[2].open,true);assert.equal(families[1].open,false);
 });
+
+
+test("parameter help preserves drafts and secrets, navigates related fields and translates", async () => {
+  const {context,elements}=await page();
+  context.helpOptions=[
+    {key:"vpn-mesh-enabled",value:"false",default:"false",group:"独立 VPN",validation:{type:"boolean"}},
+    {key:"vpn-mesh-node-id",value:"node-a",group:"独立 VPN"},
+    {key:"vpn-mesh-key",value:"secret-private-key",default:"secret-default",secret:true,group:"独立 VPN"},
+    {key:"vpn-mesh-cert",value:"certificate.pem",group:"独立 VPN"},
+    {key:"vpn-turn-accounts-file",value:"accounts.json",group:"独立 VPN"},
+  ];
+  vm.runInContext('renderConfigFields(helpOptions,{},"server");drawChart=()=>{};configInputs[1].input.value="draft-node";configInputs[1].input.listeners.input()',context);
+  const before=vm.runInContext('JSON.stringify(configEdits())',context);
+  const dialog=vm.runInContext('$("config-parameter-help")',context);
+  dialog.showModal=()=>{dialog.open=true};dialog.close=()=>{dialog.open=false};
+  const flatten=node=>[node,...node.children.flatMap(flatten)];
+  const links=flatten(elements.get("config-fields")).filter(node=>node.className==="config-parameter-help-link");
+  assert.equal(links.length,context.helpOptions.length);
+  let prevented=false,stopped=false;
+  links.find(link=>link.dataset.parameter==="vpn-mesh-key").listeners.click({preventDefault(){prevented=true},stopPropagation(){stopped=true}});
+  assert.ok(prevented&&stopped&&dialog.open);
+  const content=()=>flatten(elements.get("config-parameter-help-body")).map(node=>node.textContent||"").join(" ");
+  assert.match(content(),/DNS SAN/);assert.doesNotMatch(content(),/secret-private-key|secret-default/);
+  const related=flatten(elements.get("config-parameter-help-body")).find(node=>node.textContent==="vpn-mesh-cert");
+  related.listeners.click({preventDefault(){}});
+  assert.match(elements.get("config-parameter-help-title").textContent,/vpn-mesh-cert/);
+  assert.equal(elements.get("config-parameter-help-back").hidden,false);
+  elements.get("config-parameter-help-back").listeners.click();
+  assert.match(elements.get("config-parameter-help-title").textContent,/vpn-mesh-key/);
+  vm.runInContext('sgateI18n.setLanguage("en")',context);
+  assert.doesNotMatch(content(),/\p{Script=Han}/u);
+  assert.equal(links[0].textContent,"Help");
+  elements.get("config-parameter-help-close").listeners.click();assert.equal(dialog.open,false);
+  assert.equal(vm.runInContext('JSON.stringify(configEdits())',context),before);
+});
+
+test("documented configuration metadata has detailed help topics for both roles", async t => {
+  const report=process.env.SGATE_CONFIG_RULES_REPORT;
+  if(!report){t.skip("set SGATE_CONFIG_RULES_REPORT for backend metadata");return}
+  const {context}=await page();
+  const metadata=JSON.parse(fs.readFileSync(report,"utf8"));
+  const fields=(Array.isArray(metadata)?metadata:Object.values(metadata)).flatMap(item=>item.fields || [item]);
+  assert.ok(fields.length>100);
+  for(const field of fields.filter(field=>field?.key)) {
+    context.helpKey=field.key;
+    assert.ok(vm.runInContext('parameterHelpTopics.some(topic=>topic[0].split(" ").includes(helpKey))',context),field.key);
+  }
+});

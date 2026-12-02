@@ -1657,3 +1657,14 @@ main:has(> #overview:not([hidden])) > footer {
 #config-fields .config-family-description { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.7; }
 #config-fields .config-family > .config-subgroup { background: #fff; }
 @media (max-width: 600px) { #config-fields .config-family { padding: 0 10px; } }
+
+.config-parameter-help-link { display: inline-block; margin-left: 10px; font-family: var(--font, sans-serif); font-size: 12px; font-weight: 400; color: var(--green); text-underline-offset: 3px; }
+.config-parameter-help-link:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+#config-parameter-help-body { padding: 0 20px 20px; font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
+#config-parameter-help-body h3 { margin: 20px 0 8px; font-size: 14px; }
+#config-parameter-help-body p { margin: 8px 0; white-space: pre-line; }
+.parameter-help-related { list-style: none; padding: 0; }
+.parameter-help-related li { margin: 12px 0; }
+.parameter-help-related a { color: var(--green); text-underline-offset: 3px; }
+.parameter-help-related span { display: block; color: var(--muted); }
+.parameter-help-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }

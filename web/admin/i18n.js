@@ -3,6 +3,7 @@
 // UI translations only: editable values and protocol/configuration keys are never translated.
 const sgateI18n = (() => {
   const messages = {
+    "返回上个参数": "Previous parameter",
     "为客户端 P2P 提供 TURN 中继、账号与端口配置。": "TURN relay, accounts, and ports for client P2P connections.",
     "服务节点之间的连接、成员表和双向认证证书。": "Connections between servers, membership, and mutual authentication certificates.",
     "客户端接入监听、认证、访问权限与 P2P 发现。": "Client access listeners, authentication, permissions, and P2P discovery.",
