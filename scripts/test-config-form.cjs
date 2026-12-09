@@ -3923,3 +3923,28 @@ test("mesh endpoint Tab accepts its example, invalidates probes and only saves o
  await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
  assert.equal(saved[0],"vpn-server-files");assert.deepEqual(saved[1].members[0].endpoints,["quic://192.0.2.10:8447","tcp://192.0.2.10:8447"]);
 });
+
+for(const field of ["vpn-mesh-access-file","vpn-mesh-members-file"]) test(`${field} explicitly reveals saved KEY and clears it on close`,async()=>{
+ const {context,elements}=await page();context.field=field;
+ vm.runInContext('renderConfigFields([{key:field,value:"saved.json",group:"独立 VPN"}],{},"server")',context);
+ const dialog=elements.get("vpn-managed-file");dialog.showModal=()=>{};dialog.close=()=>dialog.listeners.close();
+ const key="a1".repeat(32),calls=[];let resolveReveal;
+ context.api=async(path,options)=>{
+  calls.push([path,options]);
+  const data={path:"saved.json",revision:"v1",access:[{id:"node-b",ip:"192.0.2.20",has_key:true}],members:[{id:"node-b",endpoints:["tcp://192.0.2.20:8447"]}],member_keys:{"node-b":true}};
+  if(path.includes("reveal_key="))return new Promise(resolve=>{resolveReveal=()=>resolve({...data,access:data.access.map(row=>({...row,key})),members:data.members.map(row=>({...row,key}))})});
+  return data;
+ };
+ await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
+ let row=vm.runInContext('vpnManagedEditor.rows[0]',context);
+ const show=()=>row.element.children.find(child=>child.children?.some(item=>item.className==="mesh-key-actions")).children.find(item=>item.className==="mesh-key-actions").children[0];
+ assert.equal(row.inputs.key.value,"");assert.equal(calls.length,1);
+ const pending=show().listeners.click();assert.equal(show().disabled,true);resolveReveal();await pending;
+ assert.match(calls[1][0],/path=saved.json&revision=v1&reveal_key=node-b/);
+ assert.equal(row.inputs.key.value,key);assert.equal(row.inputs.key.type,"text");
+ await show().listeners.click();assert.equal(row.inputs.key.type,"password");assert.equal(calls.length,2);
+ dialog.close();assert.equal(row.inputs.key.value,"");
+ await vm.runInContext('openVPNManagedFile(configInputs[0])',context);row=vm.runInContext('vpnManagedEditor.rows[0]',context);
+ const late=show().listeners.click();dialog.close();resolveReveal();await late;
+ assert.equal(row.inputs.key.value,"","late response must not refill closed editor");
+});

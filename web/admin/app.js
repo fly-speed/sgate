@@ -145,7 +145,7 @@ $("vpn-ice-help-close").addEventListener("click", () => $("vpn-ice-help").close(
 
 // Documentation uses metadata only; never read editable values or secret contents.
 const parameterHelpTopics = [
-  ["vpn-mesh-access-file vpn-mesh-members-file", "本节点接入授权文件登记对端节点 ID、实际来源外网 IPv4 和独立 KEY；成员文件中的 key 则填写由目标节点签发的 KEY。两端分别授权并交换不同 KEY，不能用 VPN IP 代替外网来源 IP。KEY 为安全随机的 64 个十六进制字符，在线生成后请复制，保存后不回显，已有条目留空保留。修改授权或撤销成员后需应用配置以重建会话；空授权数组拒绝所有接入。探测也校验来源 IP 和 KEY。", "Local access grants register each incoming node ID, actual external source IPv4 and unique KEY. Membership key values are issued by the destination node. Both nodes authorize separately and exchange different keys; VPN addresses are not external source addresses. Generate random 64-character hexadecimal keys, copy new keys before saving, and leave existing keys blank to retain them. Apply grant changes or revocations to rebuild sessions; an empty grants array denies all peers. Probes also verify source IP and KEY."],
+  ["vpn-mesh-access-file vpn-mesh-members-file", "本节点接入授权文件登记对端节点 ID、实际来源外网 IPv4 和独立 KEY；成员文件中的 key 则填写由目标节点签发的 KEY。两端分别授权并交换不同 KEY，不能用 VPN IP 代替外网来源 IP。KEY 为安全随机的 64 个十六进制字符，在线生成后可复制；保存后默认隐藏，可点击“显示 KEY”查看，已有条目留空保留。修改授权或撤销成员后需应用配置以重建会话；空授权数组拒绝所有接入。探测也校验来源 IP 和 KEY。", "Local access grants register each incoming node ID, actual external source IPv4 and unique KEY. Membership key values are issued by the destination node. Both nodes authorize separately and exchange different keys; VPN addresses are not external source addresses. Generate random 64-character hexadecimal keys. Saved keys are hidden by default; click Show KEY to reveal them, or leave existing keys blank to retain them. Apply grant changes or revocations to rebuild sessions; an empty grants array denies all peers. Probes also verify source IP and KEY."],
   ["vpn-mode vpn-network vpn-tun-name vpn-manage-network vpn-client-ip", "先确定运行模式和不与物理网络重叠的 VPN 子网，再配置设备与网络管理。服务端和客户端子网必须一致，客户端地址由服务端分配。自动管理网络需要管理员权限；应用网络设置会重建 VPN，可能中断连接。", "Choose the mode and a VPN subnet that does not overlap physical networks, then configure the device and network management. Both endpoints must use the same subnet; the server assigns client addresses. Automatic network management requires administrator privileges. Applying network changes rebuilds VPN and may interrupt connections."],
   ["vpn-server vpn-quic-listen vpn-udp-listen vpn-tcp-listen vpn-key-file key-file vpn-tls-cert vpn-tls-key", "客户端 URL 的协议、地址和端口必须对应服务端监听。纯 UDP 与 QUIC 使用不同 UDP 端口；TCP/WSS 共用 TLS 监听。共享密钥须两端一致，VPN 密钥或证书留空时按参数说明复用代理设置。只开放实际启用的监听，并同步放行防火墙。", "The client URL scheme, address and port must match a server listener. Raw UDP and QUIC need different UDP ports; TCP/WSS share a TLS listener. Shared keys must match. Empty VPN key or certificate paths reuse proxy settings as described above. Open the enabled listeners in the firewall."],
   ["vpn-require-account vpn-accounts-file vpn-credentials-file vpn-key-file", "VPN 账号与代理账号、网页管理员账号相互独立。服务端配置账号文件后启用账号认证，客户端凭据文件提供一个对应账号；账号认证不能替代传输所需的共享密钥。可先分别保存文件路径，再在应用配置时检查文件内容。", "VPN accounts are separate from proxy and Web administrator accounts. A server account file enables account authentication; the client credentials file supplies a matching account. Account authentication does not replace the transport shared key. Paths can be saved individually before file contents are checked when applying."],
@@ -1516,7 +1516,23 @@ function addVPNManagedRow(model, data = {}) {
       const field = document.createElement("div"), actions = document.createElement("div"), show = document.createElement("button");
       actions.className = "mesh-key-actions"; label.append(name, input); field.append(label, actions);
       show.type = "button"; show.className = "secondary"; localText(show, () => t("显示 KEY"));
-      show.addEventListener("click", () => { if(model.busy)return; input.type = input.type === "password" ? "text" : "password"; localText(show, () => t(input.type === "password" ? "显示 KEY" : "隐藏 KEY")); }); actions.append(show);
+      show.addEventListener("click", async () => {
+        if(model.busy||row.revealing)return;
+        if(input.type==="password"&&!input.value&&data.has_key&&row.inputs.id.value.trim()===data.id){
+          row.revealing=true;show.disabled=true;
+          try{
+            const query=Object.entries({field:model.entry.key,path:model.file.path,revision:model.file.revision,reveal_key:data.id}).map(([key,value])=>key+"="+encodeURIComponent(value)).join("&");
+            const file=await api("vpn-server-files?"+query);
+            if(model!==vpnManagedEditor||model.run!==epoch||model.busy||!model.rows.includes(row)||input.value||row.inputs.id.value.trim()!==data.id)return;
+            const saved=(model.access?file.access:file.members)?.find(item=>item.id===data.id);
+            if(!saved?.key)throw new Error(t("组网 KEY 无效或原 KEY 已变化，请重新打开文件管理。"));
+            input.value=saved.key;
+          }catch(error){if(model===vpnManagedEditor)notice(()=>errorText(error),true);return}
+          finally{row.revealing=false;show.disabled=false}
+        }
+        input.type=input.type==="password"?"text":"password";
+        localText(show,()=>t(input.type==="password"?"显示 KEY":"隐藏 KEY"));
+      }); actions.append(show);
       if (model.access) {
         const generate = document.createElement("button"); generate.type = "button"; generate.className = "secondary"; localText(generate, () => t("生成独立 KEY"));
         generate.addEventListener("click", () => { if(model.busy)return; const bytes = new Uint8Array(32); crypto.getRandomValues(bytes); input.value = Array.from(bytes, byte => byte.toString(16).padStart(2,"0")).join(""); input.type = "text"; localText(show, () => t("隐藏 KEY")); }); actions.append(generate);
@@ -1595,7 +1611,7 @@ async function openVPNManagedFile(entry, onSaved = null, probeFields = null){
     const model={entry,file,onSaved,probeFields,access:entry.key==="vpn-mesh-access-file",mesh:entry.key==="vpn-mesh-members-file",rows:[],busy:false,run};vpnManagedEditor=model;
     $("vpn-managed-file-rows").replaceChildren();
     localText($("vpn-managed-file-title"),()=>t(model.access?"管理本节点接入授权":model.mesh?"在线管理组网成员":"在线管理 TURN 账号"));
-    localText($("vpn-managed-file-help"),()=>t(model.access?"在被连接节点登记接入方的节点 ID、实际来源外网 IPv4 和独立 KEY。新 KEY 请复制到接入方的成员配置；保存后不回显，留空保留。双方分别授权，KEY 互不共用，应用后生效。":model.mesh?"填写节点身份、连接端点、对端签发的接入 KEY 和中继授权；远端地址段由对端自动通告，无需填写。请在本节点设置 vpn-mesh-network 和 vpn-mesh-ip。保存只更新当前节点的成员文件，应用后生效；旧版地址字段会保留用于兼容。":"原密码不会返回浏览器；已有账号留空保留密码。密码至少 12 字节，保存后应用或重启 VPN 生效。"));
+    localText($("vpn-managed-file-help"),()=>t(model.access?"在被连接节点登记接入方的节点 ID、实际来源外网 IPv4 和独立 KEY。新 KEY 请复制到接入方的成员配置；已保存 KEY 可点击显示，留空保留。双方分别授权，KEY 互不共用，应用后生效。":model.mesh?"填写节点身份、连接端点、对端签发的接入 KEY 和中继授权；远端地址段由对端自动通告，无需填写。请在本节点设置 vpn-mesh-network 和 vpn-mesh-ip。保存只更新当前节点的成员文件，应用后生效；旧版地址字段会保留用于兼容。":"原密码不会返回浏览器；已有账号留空保留密码。密码至少 12 字节，保存后应用或重启 VPN 生效。"));
     localText($("vpn-managed-file-add"),()=>t(model.access?"添加接入授权":model.mesh?"添加成员":"添加账号"));
     localText($("vpn-managed-file-status"),()=>file.revision?t("正在编辑已配置文件"):t("保存后创建独立文件；请再保存新路径并应用配置。"));
     const rows=model.access?file.access:model.mesh?file.members:file.users;

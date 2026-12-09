@@ -114,3 +114,47 @@ func TestManagedMeshKeysAreRedactedRetainedAndRevoked(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedMeshRevealOnlyRequestedKey(t *testing.T) {
+	for _, field := range []string{"vpn-mesh-access-file", "vpn-mesh-members-file"} {
+		t.Run(field, func(t *testing.T) {
+			h, cfg := adminFixture(t)
+			h.view.Role = "server"
+			cookie, csrf := setupAccount(t, h, cfg)
+			h.view.ServerVPNFilePaths = func() (map[string]string, error) { return map[string]string{field: ""}, nil }
+			key, other := strings.Repeat("a1", 32), strings.Repeat("b2", 32)
+			list := "members"
+			rows := []map[string]any{{"id": "node-b", "key": key, "endpoints": []string{"tcp://192.0.2.20:8447"}}, {"id": "node-c", "key": other, "endpoints": []string{"tcp://192.0.2.21:8447"}}}
+			if field == "vpn-mesh-access-file" {
+				list = "access"
+				rows = []map[string]any{{"id": "node-b", "ip": "192.0.2.20", "key": key}, {"id": "node-c", "ip": "192.0.2.21", "key": other}}
+			}
+			w := request(h, "PUT", "/api/vpn-server-files", map[string]any{"field": field, "create": true, list: rows}, cookie, csrf, "")
+			if w.Code != 200 {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			var file vpnServerFile
+			if err := json.Unmarshal(w.Body.Bytes(), &file); err != nil {
+				t.Fatal(err)
+			}
+			endpoint := "/api/vpn-server-files?field=" + field + "&path=" + url.QueryEscape(file.Path)
+			reveal := endpoint + "&reveal_key=node-b&revision=" + file.Revision
+			w = request(h, "GET", reveal, nil, cookie, "", "")
+			if w.Code != 200 || !strings.Contains(w.Body.String(), key) || strings.Contains(w.Body.String(), other) || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatal("incorrect key reveal", w.Code)
+			}
+			w = request(h, "GET", endpoint, nil, cookie, "", "")
+			if w.Code != 200 || strings.Contains(w.Body.String(), key) || strings.Contains(w.Body.String(), other) {
+				t.Fatal("default read disclosed key", w.Code)
+			}
+			w = request(h, "GET", reveal, nil, nil, "", "")
+			if w.Code != 401 {
+				t.Fatal("unauthenticated reveal accepted", w.Code)
+			}
+			w = request(h, "GET", endpoint+"&reveal_key=node-b&revision=stale", nil, cookie, "", "")
+			if w.Code != 409 || strings.Contains(w.Body.String(), key) {
+				t.Fatal("stale reveal accepted", w.Code)
+			}
+		})
+	}
+}

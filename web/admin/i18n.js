@@ -13,7 +13,7 @@ const sgateI18n = (() => {
     "生成独立 KEY": "Generate unique KEY",
     "管理本节点接入授权": "Manage local inbound mesh access",
     "添加接入授权": "Add inbound grant",
-    "在被连接节点登记接入方的节点 ID、实际来源外网 IPv4 和独立 KEY。新 KEY 请复制到接入方的成员配置；保存后不回显，留空保留。双方分别授权，KEY 互不共用，应用后生效。": "Register each incoming node identity, actual external source IPv4 and unique KEY on the receiving node. Copy newly generated keys into the caller's member configuration. Saved keys are not returned; blank retains them. Each direction is authorized independently; apply to activate.",
+    "在被连接节点登记接入方的节点 ID、实际来源外网 IPv4 和独立 KEY。新 KEY 请复制到接入方的成员配置；已保存 KEY 可点击显示，留空保留。双方分别授权，KEY 互不共用，应用后生效。": "Register each incoming node identity, actual external source IPv4 and unique KEY on the receiving node. Copy newly generated keys into the caller's member configuration. Click Show KEY to reveal a saved key; blank retains it. Each direction is authorized independently; apply to activate.",
     "组网接入认证失败：请检查实际来源外网 IP 和 KEY。": "Mesh access authentication failed: check the actual external source IP and KEY.",
     "组网 KEY 无效或原 KEY 已变化，请重新打开文件管理。": "Invalid or changed mesh KEY; reopen file management.",
     "接入授权无效：请填写唯一节点 ID、实际来源 IPv4 和独立 64 位十六进制 KEY。": "Invalid access grants: provide unique node IDs, actual source IPv4 addresses and unique 64-character hexadecimal keys.",

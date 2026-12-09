@@ -79,6 +79,11 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 				path = draft
 			}
 			file := vpnServerFile{Path: path, Revision: vpnServerFileRevision(path)}
+			reveal := r.URL.Query().Get("reveal_key")
+			if reveal != "" && (field == "vpn-turn-accounts-file" || file.Revision == "" || r.URL.Query().Get("revision") != file.Revision) {
+				problem(w, 409, "VPN 文件或路径已变化，请关闭后重新打开文件管理。")
+				return
+			}
 			if file.Revision != "" {
 				raw, e := regularRead(path, maxVPNServerFile)
 				if e != nil {
@@ -86,6 +91,10 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				defer clear(raw)
+				if reveal != "" && digest([]byte(path+":"+digest(raw))) != file.Revision {
+					problem(w, 409, "VPN 文件或路径已变化，请关闭后重新打开文件管理。")
+					return
+				}
 				if field == "vpn-mesh-members-file" {
 					file.Members, e = vpn.DecodeMeshMembers(raw)
 					for i := range file.Members {
@@ -94,14 +103,20 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 								file.MemberKeys = map[string]bool{}
 							}
 							file.MemberKeys[file.Members[i].ID] = true
-							file.Members[i].Key = ""
+							if file.Members[i].ID != reveal {
+								file.Members[i].Key = ""
+							}
 						}
 					}
 				} else if field == "vpn-mesh-access-file" {
 					var grants []vpn.MeshAccessGrant
 					grants, e = vpn.DecodeMeshAccess(raw)
 					for _, g := range grants {
-						file.Access = append(file.Access, meshAccessEdit{ID: g.ID, IP: g.IP, HasKey: true})
+						row := meshAccessEdit{ID: g.ID, IP: g.IP, HasKey: true}
+						if g.ID == reveal {
+							row.Key = g.Key
+						}
+						file.Access = append(file.Access, row)
 					}
 				} else {
 					var users map[string]string
