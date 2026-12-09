@@ -42,6 +42,10 @@ async function page() {
       setAttribute(key, value) {
         this[key] = value;
       },
+      dispatchEvent(event) {
+        this.listeners[event.type]?.(event);
+        return !event.defaultPrevented;
+      },
       addEventListener(name, fn) {
         this.listeners[name] = fn;
       },
@@ -66,6 +70,7 @@ async function page() {
     },
     window: { addEventListener() {} },
     URL,
+    Event,
     AbortController,
     setTimeout,
     clearTimeout,
@@ -3856,4 +3861,30 @@ test("inbound mesh grants generate independent keys, retain secrets and permit r
  actions.children[1].listeners.click();const first=row.inputs.key.value;assert.match(first,/^[a-f0-9]{64}$/);actions.children[1].listeners.click();assert.notEqual(row.inputs.key.value,first);
  model.busy=true;const last=row.inputs.key.value;actions.children[1].listeners.click();assert.equal(row.inputs.key.value,last);model.busy=false;
  row.element.remove=()=>{};row.removeButton.listeners.click();await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});assert.deepEqual(saved.access,[]);
+});
+
+test("wizard Tab accepts concrete examples as drafts without blocking navigation or saving", async () => {
+ const {context,elements,calls}=await optionalServerWizardPage();
+ context.examples={"vpn-mesh-node-id":"server-a","vpn-mesh-members-file":"mesh-members.json","vpn-mesh-network":"10.77.0.64/26","vpn-mesh-ip":"10.77.0.65","vpn-mesh-udp-listen":"0.0.0.0:8448","vpn-mesh-tcp-listen":"0.0.0.0:8447"};
+ vm.runInContext('for(const [key,example] of Object.entries(examples)){let field=options.find(f=>f.key===key);if(!field){field={key,value:"",group:"独立 VPN"};options.push(field)}field.example=example}renderConfigFields(options,{},"server")',context);
+ await vm.runInContext('openVPNWizard();',context);
+ vm.runInContext('showVPNWizardStep(2);vpnWizard.optional[2].value="configure";vpnWizard.optional[2].listeners.change()',context);
+ for(const [key,value] of Object.entries(context.examples)){
+  const input=vm.runInContext(`vpnWizard.fields.get(${JSON.stringify(key)}).input`,context);
+  assert.equal(input.value,"");elements.get("vpn-wizard-result").hidden=false;
+  let prevented=false, inputEvents=0;const dispatch=input.dispatchEvent.bind(input);input.dispatchEvent=event=>{if(event.type==="input")inputEvents++;return dispatch(event)};
+  input.listeners.keydown({key:"Tab",preventDefault(){prevented=true}});
+  assert.equal(input.value,value,key);assert.equal(prevented,false,"Tab must keep its normal focus movement");
+  assert.equal(inputEvents,1,"accepted examples emit the same input event as typing");
+ }
+ const edits=JSON.parse(vm.runInContext('JSON.stringify(vpnWizardEdits())',context));
+ for(const [key,value] of Object.entries(context.examples))assert.equal(edits[key],value);
+ assert.equal(calls.some(([path])=>path==="config"),false,"Tab must never auto-save or apply");
+ const input=vm.runInContext('vpnWizard.fields.get("vpn-mesh-node-id").input',context);
+ input.value="custom-node";input.listeners.keydown({key:"Tab"});assert.equal(input.value,"custom-node");
+ input.value="";
+ for(const event of [{key:"Enter"},{key:"Tab",shiftKey:true},{key:"Tab",ctrlKey:true},{key:"Tab",altKey:true},{key:"Tab",metaKey:true},{key:"Tab",isComposing:true},{key:"Tab",defaultPrevented:true}]){input.listeners.keydown(event);assert.equal(input.value,"")}
+ input.disabled=true;input.listeners.keydown({key:"Tab"});assert.equal(input.value,"");input.disabled=false;
+ input.readOnly=true;input.listeners.keydown({key:"Tab"});assert.equal(input.value,"");input.readOnly=false;
+ input.type="password";input.listeners.keydown({key:"Tab"});assert.equal(input.value,"");
 });

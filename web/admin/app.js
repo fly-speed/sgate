@@ -2395,7 +2395,16 @@ function openVPNWizard() {
     }
     input.value = key === "vpn-mode" && entry.overridden ? appliedVPNMode : entry.original;
     const example = parameterHelpFields.get(key)?.example;
-    if (server && vpnWizardFieldStep(key) && example) input.setAttribute("placeholder", example);
+    if (server && vpnWizardFieldStep(key) && example) {
+      input.setAttribute("placeholder", example);
+      input.addEventListener("keydown", event => {
+        if (event.key !== "Tab" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey ||
+            event.defaultPrevented || event.isComposing || input.value !== "" || input.disabled || input.readOnly ||
+            entry.secret || entry.rule.choices || ["password", "hidden", "file", "checkbox"].includes(input.type)) return;
+        input.value = example;
+        input.dispatchEvent(new Event("input", {bubbles:true}));
+      });
+    }
     if (key === "vpn-ip-whitelist") {
       localAttr(input, "placeholder", () => t("例如：192.0.2.10,198.51.100.0/24,203.0.113.10-203.0.113.20"));
     }
