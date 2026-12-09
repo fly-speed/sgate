@@ -39,6 +39,7 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 		Members  *[]meshMemberEdit `json:"members,omitempty"`
 		Access   *[]meshAccessEdit `json:"access,omitempty"`
 		Field    string            `json:"field"`
+		Path     string            `json:"path,omitempty"`
 		Revision string            `json:"revision"`
 		Content  string            `json:"content"`
 		Create   bool              `json:"create"`
@@ -69,6 +70,13 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				problem(w, 400, "无效的 VPN 文件类型")
 				return
+			}
+			if draft := r.URL.Query().Get("path"); draft != "" && draft != path {
+				if h.vpnDraftFiles[draft] != field {
+					problem(w, 409, "VPN 文件或路径已变化，请关闭后重新打开文件管理。")
+					return
+				}
+				path = draft
 			}
 			file := vpnServerFile{Path: path, Revision: vpnServerFileRevision(path)}
 			if file.Revision != "" {
@@ -130,6 +138,13 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := paths[input.Field]
+	if input.Path != "" && input.Path != path {
+		if h.vpnDraftFiles[input.Path] != input.Field {
+			problem(w, 409, "VPN 文件或路径已变化，请关闭后重新打开文件管理。")
+			return
+		}
+		path = input.Path
+	}
 	current := vpnServerFileRevision(path)
 	creating := input.Create && (input.Field == "vpn-tls-cert" || input.Field == "vpn-tls-key" || managedVPNFile(input.Field))
 	if (creating && current != "") || (!creating && current == "") || current != input.Revision {
@@ -180,6 +195,12 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		problem(w, 500, "无法覆盖服务端 VPN 文件")
 		return
+	}
+	if creating && managedVPNFile(input.Field) {
+		if h.vpnDraftFiles == nil {
+			h.vpnDraftFiles = make(map[string]string)
+		}
+		h.vpnDraftFiles[path] = input.Field
 	}
 	h.credentialFilesPending = true
 	reply(w, 200, vpnServerFile{Path: path, Revision: digest([]byte(path + ":" + digest(data)))})

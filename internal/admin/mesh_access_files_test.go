@@ -3,6 +3,7 @@ package admin
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -25,8 +26,9 @@ func TestManagedMeshKeysAreRedactedRetainedAndRevoked(t *testing.T) {
 			} else {
 				row["endpoints"] = []string{"tcp://192.0.2.20:8447"}
 			}
+			draftPath := ""
 			save := func(rows []map[string]any, revision string, create bool) *httptest.ResponseRecorder {
-				return request(h, "PUT", "/api/vpn-server-files", map[string]any{"field": field, list: rows, "revision": revision, "create": create}, cookie, csrf, "")
+				return request(h, "PUT", "/api/vpn-server-files", map[string]any{"field": field, list: rows, "revision": revision, "create": create, "path": draftPath}, cookie, csrf, "")
 			}
 			w := save([]map[string]any{row}, "", true)
 			if w.Code != 200 || strings.Contains(w.Body.String(), key) {
@@ -34,16 +36,48 @@ func TestManagedMeshKeysAreRedactedRetainedAndRevoked(t *testing.T) {
 			}
 			var f vpnServerFile
 			json.Unmarshal(w.Body.Bytes(), &f)
-			paths[field] = f.Path
-			read := request(h, "GET", "/api/vpn-server-files?field="+field, nil, cookie, "", "")
+			draftPath = f.Path
+			// Reopen and keep editing before saving the path into configuration.
+			if paths[field] != "" {
+				t.Fatal("creation changed configured path")
+			}
+			for _, badPath := range []string{f.Path + ".other", h.view.AppConfigPath} {
+				bad := request(h, "GET", "/api/vpn-server-files?field="+field+"&path="+url.QueryEscape(badPath), nil, cookie, "", "")
+				if bad.Code != 409 {
+					t.Fatal("unissued path accepted", bad.Code)
+				}
+				bad = request(h, "PUT", "/api/vpn-server-files", map[string]any{"field": field, "path": badPath, "revision": f.Revision, list: []map[string]any{row}}, cookie, csrf, "")
+				if bad.Code != 409 {
+					t.Fatal("unissued update accepted", bad.Code)
+				}
+			}
+			otherField := "vpn-mesh-members-file"
+			if field == otherField {
+				otherField = "vpn-mesh-access-file"
+			}
+			paths[otherField] = ""
+			bad := request(h, "GET", "/api/vpn-server-files?field="+otherField+"&path="+url.QueryEscape(f.Path), nil, cookie, "", "")
+			if bad.Code != 409 {
+				t.Fatal("cross-field path accepted", bad.Code)
+			}
+			read := request(h, "GET", "/api/vpn-server-files?field="+field+"&path="+url.QueryEscape(draftPath), nil, cookie, "", "")
 			if read.Code != 200 || strings.Contains(read.Body.String(), key) || !strings.Contains(read.Body.String(), "node-b") {
 				t.Fatal("key disclosure or missing row", read.Code, read.Body.String())
 			}
 			row["key"] = ""
 			row["keep_key"] = true
+			if field == "vpn-mesh-access-file" {
+				row["ip"] = "192.0.2.21"
+			} else {
+				row["endpoints"] = []string{"tcp://192.0.2.21:8447"}
+			}
 			w = save([]map[string]any{row}, f.Revision, false)
 			if w.Code != 200 {
 				t.Fatal(w.Code, w.Body.String())
+			}
+			stale := save([]map[string]any{row}, f.Revision, false)
+			if stale.Code != 409 {
+				t.Fatal("stale draft edit accepted", stale.Code)
 			}
 			json.Unmarshal(w.Body.Bytes(), &f)
 			data, _ := os.ReadFile(f.Path)
@@ -51,7 +85,7 @@ func TestManagedMeshKeysAreRedactedRetainedAndRevoked(t *testing.T) {
 				t.Fatal("retained key lost or edit flags persisted")
 			}
 			row["id"] = "other-node"
-			bad := save([]map[string]any{row}, f.Revision, false)
+			bad = save([]map[string]any{row}, f.Revision, false)
 			if bad.Code != 400 {
 				t.Fatal("key retained across identity change", bad.Code)
 			}

@@ -3573,7 +3573,7 @@ test("TURN online editor keeps existing passwords on the server and saves added 
  assert.equal(dialog.open,false);assert.equal(elements.get("vpn-managed-file-rows").children.length,0);
 });
 
-test("mesh editor creates JSON and requires saving the returned path before reopening", async () => {
+test("mesh editor reopens its saved draft and rejects manually changed paths", async () => {
  const {context,elements}=await page();
  vm.runInContext('renderConfigFields([{key:"vpn-mesh-members-file",value:"",group:"独立 VPN"}],{},"server")',context);
  const dialog=vm.runInContext('$("vpn-managed-file")',context);dialog.showModal=()=>{dialog.open=true};dialog.close=()=>{dialog.open=false;dialog.listeners.close()};
@@ -3585,7 +3585,16 @@ test("mesh editor creates JSON and requires saving the returned path before reop
  await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
  assert.equal(saved.create,true);assert.deepEqual(saved.members,[{id:"server-a",endpoints:["quic://192.0.2.10:8447","tcp://192.0.2.10:8447"],relay:true,key:"",keep_key:false}]);
  assert.equal(vm.runInContext('configInputs[0].input.value',context),"/config/members-1.json");
- context.api=()=>{throw new Error("must save pending path first")};
+ context.api=async(path,options)=>{
+  if(!options){assert.equal(path,"vpn-server-files?field=vpn-mesh-members-file&path=%2Fconfig%2Fmembers-1.json");return {path:"/config/members-1.json",revision:"v1",members:[{id:"server-a",endpoints:["tcp://192.0.2.10:8447"]}],member_keys:{"server-a":true}};}
+  saved=JSON.parse(options.body);return {path:"/config/members-1.json",revision:"v2"};
+ };
+ await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
+ assert.equal(vm.runInContext('vpnManagedEditor.rows[0].inputs.id.value',context),"server-a");
+ await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
+ assert.equal(saved.path,"/config/members-1.json");assert.equal(saved.revision,"v1");assert.equal(saved.create,undefined);assert.equal(saved.members[0].keep_key,true);
+ vm.runInContext('configInputs[0].input.value="/arbitrary.json"',context);
+ context.api=()=>{throw new Error("must not open manually changed path")};
  await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
  assert.match(vm.runInContext('configInputs[0].error.textContent',context),/先保存文件路径/);
  assert.equal(vm.runInContext('configInputs[0].uploadFile.accept',context),".json,application/json");
@@ -3697,6 +3706,7 @@ async function optionalServerWizardPage(existing = false) {
     {key:"vpn-mesh-node-id",value:""},
     {key:"vpn-mesh-listen",value:"0.0.0.0:8447",validation:{type:"listen"}},
     {key:"vpn-mesh-members-file",value:""},
+    {key:"vpn-mesh-access-file",value:""},
     {key:"vpn-mesh-ca",value:"mesh-default/mesh-ca.pem"},
     {key:"vpn-mesh-cert",value:"mesh-default/server-a.pem"},
     {key:"vpn-mesh-key",value:"mesh-default/server-a.key"},
@@ -3767,22 +3777,29 @@ test("server wizard configures mesh and P2P, locates optional errors and retains
   assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-mesh-node-id").input.value',context),"node-a");
 });
 
-test("server wizard online TURN account creation fills its draft path without applying settings",async()=>{
+for(const managedKey of ["vpn-turn-accounts-file","vpn-mesh-access-file","vpn-mesh-members-file"]) test(`server wizard ${managedKey} reopens saved draft without applying settings`,async()=>{
   const {context,elements,calls}=await optionalServerWizardPage();
   context.api=async(path,options)=>{
     const body=options?JSON.parse(options.body):null;calls.push([path,body]);
-    if(path==="vpn-server-files?field=vpn-turn-accounts-file")return {path:"",users:[]};
+    if(path===`vpn-server-files?field=${managedKey}`)return {path:"",users:[]};
+    if(path===`vpn-server-files?field=${managedKey}&path=%2Fsrv%2Fnew-turn.json`)return {path:"/srv/new-turn.json",revision:"file-v1",users:[{username:"turn-user",has_password:true}],access:[{id:"node-b",ip:"192.0.2.20",has_key:true}],members:[{id:"node-b",endpoints:["tcp://192.0.2.20:8447"]}],member_keys:{"node-b":true}};
     if(path==="vpn-server-files"&&options)return {path:"/srv/new-turn.json",revision:"file-v1"};
     throw new Error("unexpected request: "+path);
   };
   const dialog=elements.get("vpn-managed-file");dialog.showModal=()=>{dialog.open=true};dialog.close=()=>{dialog.open=false};
-  await vm.runInContext('vpnWizard.fields.get("vpn-turn-accounts-file").row.children[1].children[3].listeners.click()',context);
-  vm.runInContext('vpnManagedEditor.rows[0].inputs.username.value="turn-user";vpnManagedEditor.rows[0].inputs.password.value="temporary-password"',context);
+  context.managedKey=managedKey;
+  await vm.runInContext('vpnWizard.fields.get(managedKey).row.children[1].children[3].listeners.click()',context);
+  vm.runInContext('for(const [key,input] of Object.entries(vpnManagedEditor.rows[0].inputs))input.value=key==="username"?"turn-user":key==="password"?"temporary-password":key==="id"?"node-b":key==="ip"?"192.0.2.20":key==="key"?"a1".repeat(32):key==="endpoints"?"tcp://192.0.2.20:8447":""',context);
   await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
-  assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-turn-accounts-file").input.value',context),"/srv/new-turn.json");
+  assert.equal(vm.runInContext('vpnWizard.fields.get(managedKey).input.value',context),"/srv/new-turn.json");
+  await vm.runInContext('vpnWizard.fields.get(managedKey).row.children[1].children[3].listeners.click()',context);
+  assert.equal(dialog.open,true);
+  await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
+  assert.equal(calls.at(-1)[1].path,"/srv/new-turn.json");
+  assert.equal(calls.at(-1)[1].create,undefined);
   assert.equal(calls.some(([path])=>path==="config"),false);
-  vm.runInContext('vpnWizard.optional[3].value="configure";vpnWizard.optional[3].listeners.change()',context);
-  assert.equal(JSON.parse(vm.runInContext('JSON.stringify(vpnWizardEdits())',context))["vpn-turn-accounts-file"],"/srv/new-turn.json");
+  vm.runInContext('vpnWizard.optional[2].value="configure";vpnWizard.optional[2].listeners.change();vpnWizard.optional[3].value="configure";vpnWizard.optional[3].listeners.change()',context);
+  assert.equal(JSON.parse(vm.runInContext('JSON.stringify(vpnWizardEdits())',context))[managedKey],"/srv/new-turn.json");
 });
 
 async function meshProbeEditorPage() {
@@ -3887,4 +3904,22 @@ test("wizard Tab accepts concrete examples as drafts without blocking navigation
  input.disabled=true;input.listeners.keydown({key:"Tab"});assert.equal(input.value,"");input.disabled=false;
  input.readOnly=true;input.listeners.keydown({key:"Tab"});assert.equal(input.value,"");input.readOnly=false;
  input.type="password";input.listeners.keydown({key:"Tab"});assert.equal(input.value,"");
+});
+
+test("mesh endpoint Tab accepts its example, invalidates probes and only saves on explicit submit",async()=>{
+ const {context,row,elements}=await meshProbeEditorPage();
+ const model=vm.runInContext('vpnManagedEditor',context),input=row.inputs.endpoints;
+ let saved;context.api=async(path,options)=>{saved=[path,JSON.parse(options.body)];return {path:"members.json",revision:"r2"}};
+ input.value="";row.probeResults.hidden=false;const generation=row.probeGeneration||0;
+ let prevented=false;input.listeners.keydown({key:"Tab",preventDefault(){prevented=true}});
+ assert.equal(input.value,"quic://192.0.2.10:8447, tcp://192.0.2.10:8447");
+ assert.equal(prevented,false);assert.equal(row.probeResults.hidden,true);assert.equal(row.probeGeneration,generation+1);
+ assert.equal(saved,undefined,"Tab does not probe or save");
+ input.value="quic://198.51.100.10:9447";input.listeners.keydown({key:"Tab"});assert.equal(input.value,"quic://198.51.100.10:9447");
+ input.value="";input.listeners.keydown({key:"Tab",shiftKey:true});assert.equal(input.value,"");
+ model.busy=true;input.listeners.keydown({key:"Tab"});assert.equal(input.value,"");model.busy=false;
+ assert.equal(row.inputs.key.listeners.keydown,undefined,"retained KEY hints must not become credentials");
+ input.listeners.keydown({key:"Tab"});
+ await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
+ assert.equal(saved[0],"vpn-server-files");assert.deepEqual(saved[1].members[0].endpoints,["quic://192.0.2.10:8447","tcp://192.0.2.10:8447"]);
 });

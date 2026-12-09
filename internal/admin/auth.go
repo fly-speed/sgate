@@ -67,6 +67,8 @@ type Handler struct {
 	attempts                 map[string]attempt
 	authGate                 chan struct{}
 	probeGate                chan struct{}
+	// Only files issued by this handler may be edited before their path is saved.
+	vpnDraftFiles map[string]string // path -> configuration field
 }
 
 func randomToken() (string, error) {

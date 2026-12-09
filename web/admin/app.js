@@ -1469,6 +1469,17 @@ async function importVPNConfigKey(entry) {
   }
 }
 
+// Only concrete examples opt in; instructional and secret placeholders stay untouched.
+function acceptExampleOnTab(input, example, canAccept = () => true) {
+  input.addEventListener("keydown", event => {
+    if (event.key !== "Tab" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey ||
+        event.defaultPrevented || event.isComposing || input.value !== "" || input.disabled || input.readOnly ||
+        ["password", "hidden", "file", "checkbox"].includes(input.type) || !canAccept()) return;
+    input.value = example;
+    input.dispatchEvent(new Event("input", {bubbles:true}));
+  });
+}
+
 let vpnManagedEditor = null;
 let vpnManagedRowSequence = 0;
 function addVPNManagedRow(model, data = {}) {
@@ -1486,7 +1497,10 @@ function addVPNManagedRow(model, data = {}) {
     if(key==="key"){input.maxLength=64;if(data.has_key)localAttr(input,"placeholder",()=>t("留空保留原 KEY"))}
     if(key==="username"){input.maxLength=128;input.readOnly=!!data.has_password}
     if(key==="pool")input.placeholder="10.77.0.64/26";
-    if(key==="endpoints")input.placeholder="quic://192.0.2.10:8447, tcp://192.0.2.10:8447";
+    if(key==="endpoints") {
+      input.placeholder="quic://192.0.2.10:8447, tcp://192.0.2.10:8447";
+      acceptExampleOnTab(input, input.placeholder, () => !model.busy);
+    }
     row.inputs[key]=input;
     if (model.mesh && key === "endpoints") {
       const field = document.createElement("div"), controls = document.createElement("div"), probe = document.createElement("button"), results = document.createElement("div");
@@ -1571,10 +1585,11 @@ async function probeVPNMeshRow(model, row) {
 }
 async function openVPNManagedFile(entry, onSaved = null, probeFields = null){
   if(configSaving||serviceRestarting)return;
-  if(entry.dirty){setConfigError(entry.input,t("请先保存文件路径，再打开在线编辑。"),entry.error);return}
+  const draft=entry.managedFile?.path===entry.input.value?entry.managedFile:null;
+  if(entry.dirty&&!draft){setConfigError(entry.input,t("请先保存文件路径，再打开在线编辑。"),entry.error);return}
   const run=epoch;configSaving=true;setConfigBusy(true);
   try{
-    const file=await api("vpn-server-files?field="+encodeURIComponent(entry.key));
+    const file=await api("vpn-server-files?field="+encodeURIComponent(entry.key)+(draft?"&path="+encodeURIComponent(draft.path):""));
     if(run!==epoch||!configInputs.includes(entry))return;
     if(entry.overridden&&!file.revision)throw new Error(t("VPN 文件或路径已变化，或文件不可覆盖，请重新打开向导"));
     const model={entry,file,onSaved,probeFields,access:entry.key==="vpn-mesh-access-file",mesh:entry.key==="vpn-mesh-members-file",rows:[],busy:false,run};vpnManagedEditor=model;
@@ -1600,13 +1615,15 @@ $("vpn-managed-file-form").addEventListener("submit",async event=>{
   for(const row of model.rows){for(const input of Object.values(row.inputs))input.disabled=true;row.removeButton.disabled=true;if(row.probeButton)row.probeButton.disabled=true}
   for(const id of ["vpn-managed-file-add","vpn-managed-file-save","vpn-managed-file-close"])$(id).disabled=true;
   try{
-    const payload={field:model.entry.key,revision:model.file.revision||"",...(!model.file.revision?{create:true}:{})};
+    const payload={field:model.entry.key,revision:model.file.revision||"",...(model.entry.managedFile?.path===model.file.path?{path:model.file.path}:{}),...(!model.file.revision?{create:true}:{})};
     if(model.access)payload.access=model.rows.map(({inputs:i,hasKey})=>({id:i.id.value.trim(),ip:i.ip.value.trim(),key:i.key.value.trim(),keep_key:hasKey&&!i.key.value.trim()}));
     else if(model.mesh)payload.members=model.rows.map(({inputs:i,legacyAddresses,hasKey})=>({id:i.id.value.trim(),...(legacyAddresses||{}),endpoints:i.endpoints.value.split(/[,\n]/).map(v=>v.trim()).filter(Boolean),relay:i.relay.checked,key:i.key.value.trim(),keep_key:hasKey&&!i.key.value.trim()}));
     else payload.users=model.rows.map(({inputs:i,hasPassword})=>({username:i.username.value,password:i.password.value,keep_password:hasPassword&&!i.password.value}));
     const result=await api("vpn-server-files",{method:"PUT",body:JSON.stringify(payload)});
     if(model.run!==epoch||!configInputs.includes(model.entry))return;
     const entry=model.entry;entry.input.value=entry.uploadedPath=result.path;entry.dirty=entry.input.value!==entry.original;
+    entry.managedFile=result;
+    setConfigError(entry.input,"",entry.error);
     invalidateVPNProbe();localText($("pending-label"),()=>entry.dirty?t("有未保存修改"):t("已保存 · 待应用"));
     model.onSaved?.(result);
     notice(()=>t("文件已保存，请保存路径并应用配置。"));$("vpn-managed-file").close();
@@ -2254,7 +2271,7 @@ function renderVPNServerFileControl(key, input) {
     localText(manage, () => t("在线创建 / 编辑"));
     manage.addEventListener("click", () => {
       const wizard = vpnWizard, field = wizard.fields.get(key), entry = field.entry;
-      if (input.value !== (field.displayedPath ?? entry.original)) {
+      if (input.value !== (field.displayedPath ?? entry.original) && input.value !== entry.managedFile?.path) {
         vpnWizardResult(() => t("请先保存文件路径，再打开在线编辑。"), true); return;
       }
       return openVPNManagedFile(entry, result => {
@@ -2397,13 +2414,7 @@ function openVPNWizard() {
     const example = parameterHelpFields.get(key)?.example;
     if (server && vpnWizardFieldStep(key) && example) {
       input.setAttribute("placeholder", example);
-      input.addEventListener("keydown", event => {
-        if (event.key !== "Tab" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey ||
-            event.defaultPrevented || event.isComposing || input.value !== "" || input.disabled || input.readOnly ||
-            entry.secret || entry.rule.choices || ["password", "hidden", "file", "checkbox"].includes(input.type)) return;
-        input.value = example;
-        input.dispatchEvent(new Event("input", {bubbles:true}));
-      });
+      acceptExampleOnTab(input, example, () => !entry.secret && !entry.rule.choices);
     }
     if (key === "vpn-ip-whitelist") {
       localAttr(input, "placeholder", () => t("例如：192.0.2.10,198.51.100.0/24,203.0.113.10-203.0.113.20"));
