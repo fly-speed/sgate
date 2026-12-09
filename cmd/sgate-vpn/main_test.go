@@ -60,3 +60,19 @@ func TestVPNClientToClientOption(t *testing.T) {
 		t.Fatal(disabled, err)
 	}
 }
+
+func TestMeshAccessFileConfigPathAndOverride(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "vpn.cf")
+	if err := os.WriteFile(path, []byte("mesh-access-file = inbound.json\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := parse([]string{"-config", path})
+	if err != nil || got.meshAccess != filepath.Join(dir, "inbound.json") {
+		t.Fatal(got.meshAccess, err)
+	}
+	got, err = parse([]string{"-config", path, "-mesh-access-file", "/tmp/override.json"})
+	if err != nil || got.meshAccess != "/tmp/override.json" {
+		t.Fatal(got.meshAccess, err)
+	}
+}

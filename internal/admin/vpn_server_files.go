@@ -22,10 +22,12 @@ import (
 const maxVPNServerFile = 256 << 10
 
 type vpnServerFile struct {
-	Path     string           `json:"path"`
-	Revision string           `json:"revision,omitempty"`
-	Members  []vpn.MeshMember `json:"members,omitempty"`
-	Users    []turnFileUser   `json:"users,omitempty"`
+	Path       string           `json:"path"`
+	Revision   string           `json:"revision,omitempty"`
+	Access     []meshAccessEdit `json:"access,omitempty"`
+	MemberKeys map[string]bool  `json:"member_keys,omitempty"`
+	Members    []vpn.MeshMember `json:"members,omitempty"`
+	Users      []turnFileUser   `json:"users,omitempty"`
 }
 
 func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
@@ -34,11 +36,13 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Field    string          `json:"field"`
-		Revision string          `json:"revision"`
-		Content  string          `json:"content"`
-		Create   bool            `json:"create"`
-		Users    *[]turnFileUser `json:"users,omitempty"`
+		Members  *[]meshMemberEdit `json:"members,omitempty"`
+		Access   *[]meshAccessEdit `json:"access,omitempty"`
+		Field    string            `json:"field"`
+		Revision string            `json:"revision"`
+		Content  string            `json:"content"`
+		Create   bool              `json:"create"`
+		Users    *[]turnFileUser   `json:"users,omitempty"`
 	}
 	if r.Method == http.MethodPut && !decode(w, r, &input, 2*maxVPNServerFile+1024) {
 		return
@@ -57,7 +61,7 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodGet {
 		if field := r.URL.Query().Get("field"); field != "" {
-			if field != "vpn-mesh-members-file" && field != "vpn-turn-accounts-file" {
+			if field != "vpn-mesh-members-file" && field != "vpn-turn-accounts-file" && field != "vpn-mesh-access-file" {
 				problem(w, 400, "无效的 VPN 文件类型")
 				return
 			}
@@ -76,6 +80,21 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 				defer clear(raw)
 				if field == "vpn-mesh-members-file" {
 					file.Members, e = vpn.DecodeMeshMembers(raw)
+					for i := range file.Members {
+						if file.Members[i].Key != "" {
+							if file.MemberKeys == nil {
+								file.MemberKeys = map[string]bool{}
+							}
+							file.MemberKeys[file.Members[i].ID] = true
+							file.Members[i].Key = ""
+						}
+					}
+				} else if field == "vpn-mesh-access-file" {
+					var grants []vpn.MeshAccessGrant
+					grants, e = vpn.DecodeMeshAccess(raw)
+					for _, g := range grants {
+						file.Access = append(file.Access, meshAccessEdit{ID: g.ID, IP: g.IP, HasKey: true})
+					}
 				} else {
 					var users map[string]string
 					users, e = vpn.DecodeTURNAccounts(raw)
@@ -120,6 +139,19 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 			problem(w, 409, "VPN 文件或路径已变化，或文件不可覆盖，请重新打开向导")
 		}
 		return
+	}
+	if input.Members != nil || input.Access != nil {
+		if input.Content != "" || input.Users != nil {
+			problem(w, 400, "无效的 VPN 文件类型")
+			return
+		}
+		data, e := encodeMeshFile(input.Field, input.Members, input.Access, path, current != "")
+		if e != nil {
+			problem(w, 400, "组网 KEY 无效或原 KEY 已变化，请重新打开文件管理。")
+			return
+		}
+		defer clear(data)
+		input.Content = string(data)
 	}
 	if input.Users != nil {
 		if input.Field != "vpn-turn-accounts-file" || input.Content != "" {
@@ -251,6 +283,10 @@ func validateVPNServerFile(field, content string) ([]byte, string) {
 			}
 		}
 		return nil, "请上传有效的未加密 PEM 私钥"
+	case "vpn-mesh-access-file":
+		if _, err := vpn.DecodeMeshAccess([]byte(content)); err != nil {
+			return nil, "接入授权无效：请填写唯一节点 ID、实际来源 IPv4 和独立 64 位十六进制 KEY。"
+		}
 	case "vpn-mesh-members-file":
 		if _, err := vpn.DecodeMeshMembers([]byte(content)); err != nil {
 			return nil, "成员表无效：请检查唯一节点身份、外层端点和旧版地址字段"
@@ -274,13 +310,13 @@ type turnFileUser struct {
 
 func managedVPNFile(field string) bool {
 	switch field {
-	case "vpn-mesh-members-file", "vpn-turn-accounts-file", "vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key":
+	case "vpn-mesh-access-file", "vpn-mesh-members-file", "vpn-turn-accounts-file", "vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key":
 		return true
 	}
 	return false
 }
 func vpnFileExtension(field string) string {
-	if field == "vpn-mesh-members-file" || field == "vpn-turn-accounts-file" {
+	if field == "vpn-mesh-access-file" || field == "vpn-mesh-members-file" || field == "vpn-turn-accounts-file" {
 		return ".json"
 	}
 	return ".pem"

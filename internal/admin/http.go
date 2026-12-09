@@ -117,6 +117,8 @@ func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		h.clientKey(w, r)
 	case r.URL.Path == "/api/vpn-client-file" && r.Method == "POST":
 		h.importVPNClientFile(w, r)
+	case r.URL.Path == "/api/vpn-mesh-probe" && r.Method == "POST":
+		h.testMeshEndpoints(w, r)
 	case r.URL.Path == "/api/vpn-server-files" && (r.Method == "GET" || r.Method == "PUT"):
 		h.vpnServerFiles(w, r)
 	case r.URL.Path == "/api/vpn-accounts" && (r.Method == "GET" || r.Method == "PUT"):

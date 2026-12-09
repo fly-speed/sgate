@@ -62,7 +62,7 @@ func (c *controller) serverVPNFilePaths() (map[string]string, error) {
 			}
 		}
 	}
-	for _, key := range []string{"vpn-mesh-members-file", "vpn-turn-accounts-file", "vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key"} {
+	for _, key := range []string{"vpn-mesh-access-file", "vpn-mesh-members-file", "vpn-turn-accounts-file", "vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key"} {
 		path, present := values[key]
 		if slices.Contains(c.overrides, key) {
 			path = fs.Lookup(key).Value.String()

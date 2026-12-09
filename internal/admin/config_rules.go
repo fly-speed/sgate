@@ -74,7 +74,7 @@ func configurationRules() map[string]configRule {
 	add("vpn-mesh-network", configRule{Type: "text", Hint: "本节点规范 IPv4 子网（/16～/30）；与整体网段及其它节点的关系在启用或应用时检查。"})
 	add("vpn-mesh-ip", configRule{Type: "text", Hint: "本节点 IPv4 主机地址；留空使用本节点子网第一个可用地址。"})
 	add("vpn-mesh-node-id vpn-peer-interface", configRule{Type: "text", Hint: "组网节点证书身份或 P2P 物理网卡。"})
-	add("vpn-mesh-members-file vpn-mesh-ca vpn-mesh-cert vpn-mesh-key", configRule{Type: "file", Hint: "集群成员配置或专用双向认证文件，相对本配置目录解析。"})
+	add("vpn-mesh-access-file vpn-mesh-members-file vpn-mesh-ca vpn-mesh-cert vpn-mesh-key", configRule{Type: "file", Hint: "集群成员配置或专用双向认证文件，相对本配置目录解析。"})
 	add("vpn-mode", configRule{Type: "enum", Choices: []string{"disabled", "both", "only"}, Hint: "关闭 / 代理与 VPN 共存 / 仅 VPN；客户端应用配置后需手动启动 VPN，服务端自动监听。"})
 	add("vpn-queue-max-age", configRule{Type: "duration", Min: "0", Max: "60000000000", Hint: "发送队列过期时间，0 关闭过期丢弃（默认），最多 1m；弱网 TCP 建议保持 0，队列容量仍有限制。"})
 	add("vpn-udp-send-interval", configRule{Type: "duration", Min: "0", Max: "10000000", Hint: "纯 UDP VPN 每条连接发送大包的最小间隔，0 关闭，最多 10ms。"})
@@ -279,7 +279,7 @@ func validateFormAddress(value string, listen bool) error {
 func argumentOptions(role string) map[string]configRule {
 	options := map[string]configRule{}
 	clientOnly := " vpn-ice-policy vpn-ice-servers-file vpn-peer-mode vpn-peer-interface vpn-credentials-file vpn-server vpn-client-ip vpn-tls-ca vpn-tls-skip-verify vpn-routes vpn-ip-whitelist vpn-dns vpn-dns-service vpn-block-ipv6 quic-mode username proxies proxies-file addr send-addr allow-reverse tls-ca reconnect-min reconnect-max offline-timeout "
-	serverOnly := " vpn-turn-listen vpn-turn-tcp-listen vpn-turn-tls-listen vpn-turn-public-ip vpn-turn-realm vpn-turn-accounts-file vpn-turn-min-port vpn-turn-max-port vpn-mesh-relay vpn-mesh-network vpn-mesh-ip vpn-mesh-enabled vpn-mesh-node-id vpn-mesh-listen vpn-mesh-udp-listen vpn-mesh-tcp-listen vpn-mesh-members-file vpn-mesh-ca vpn-mesh-cert vpn-mesh-key vpn-internet-egress vpn-peer-listen vpn-accounts-file vpn-quic-listen vpn-udp-listen vpn-tcp-listen vpn-tls-cert vpn-tls-key vpn-max-clients vpn-egress-interface vpn-allow-private vpn-allow-client-to-client quic-listen accounts-file target allowed-targets path tls-cert tls-key session-ttl max-sessions "
+	serverOnly := " vpn-turn-listen vpn-turn-tcp-listen vpn-turn-tls-listen vpn-turn-public-ip vpn-turn-realm vpn-turn-accounts-file vpn-turn-min-port vpn-turn-max-port vpn-mesh-relay vpn-mesh-network vpn-mesh-ip vpn-mesh-enabled vpn-mesh-node-id vpn-mesh-listen vpn-mesh-udp-listen vpn-mesh-tcp-listen vpn-mesh-access-file vpn-mesh-members-file vpn-mesh-ca vpn-mesh-cert vpn-mesh-key vpn-internet-egress vpn-peer-listen vpn-accounts-file vpn-quic-listen vpn-udp-listen vpn-tcp-listen vpn-tls-cert vpn-tls-key vpn-max-clients vpn-egress-interface vpn-allow-private vpn-allow-client-to-client quic-listen accounts-file target allowed-targets path tls-cert tls-key session-ttl max-sessions "
 	for key, rule := range configRules {
 		if (strings.Contains(key, "_") && key != "master_service") || key == "master_args" || strings.HasPrefix(key, "app_") {
 			continue

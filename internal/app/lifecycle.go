@@ -135,6 +135,7 @@ func (c *controller) managementView() admin.View {
 		MappingCandidate:     c.mappingCandidate,
 		TestProxy:            c.testProxy,
 		TestVPN:              c.testVPN,
+		TestMeshEndpoints:    c.testMeshEndpoints,
 		ValidateServerVPN:    c.validateServerVPN,
 		ValidateVPNMesh:      c.validateVPNMesh,
 		ControlVPN:           c.controlVPN,

@@ -3578,7 +3578,7 @@ test("mesh editor creates JSON and requires saving the returned path before reop
  for(const [key,value] of Object.entries({id:"server-a",endpoints:"quic://192.0.2.10:8447, tcp://192.0.2.10:8447"}))row.inputs[key].value=value;
  row.inputs.relay.checked=true;
  await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
- assert.equal(saved.create,true);assert.deepEqual(JSON.parse(saved.content),[{id:"server-a",endpoints:["quic://192.0.2.10:8447","tcp://192.0.2.10:8447"],relay:true}]);
+ assert.equal(saved.create,true);assert.deepEqual(saved.members,[{id:"server-a",endpoints:["quic://192.0.2.10:8447","tcp://192.0.2.10:8447"],relay:true,key:"",keep_key:false}]);
  assert.equal(vm.runInContext('configInputs[0].input.value',context),"/config/members-1.json");
  context.api=()=>{throw new Error("must save pending path first")};
  await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
@@ -3778,4 +3778,82 @@ test("server wizard online TURN account creation fills its draft path without ap
   assert.equal(calls.some(([path])=>path==="config"),false);
   vm.runInContext('vpnWizard.optional[3].value="configure";vpnWizard.optional[3].listeners.change()',context);
   assert.equal(JSON.parse(vm.runInContext('JSON.stringify(vpnWizardEdits())',context))["vpn-turn-accounts-file"],"/srv/new-turn.json");
+});
+
+async function meshProbeEditorPage() {
+ const state=await page(),{context,elements}=state;
+ context.fields=[{key:"vpn-mesh-members-file",value:""},{key:"vpn-mesh-ca",value:"draft-ca.pem"},{key:"vpn-mesh-cert",value:"draft-cert.pem"},{key:"vpn-mesh-key",value:"draft-key.pem"}].map(field=>({...field,group:"独立 VPN"}));
+ vm.runInContext('renderConfigFields(fields,{},"server");drawChart=()=>{}',context);
+ const dialog=vm.runInContext('$("vpn-managed-file")',context);dialog.showModal=()=>{dialog.open=true};dialog.close=()=>{dialog.open=false;dialog.listeners.close()};
+ context.api=async()=>({path:"",members:[{id:"server-b",endpoints:["quic://192.0.2.20:8447","tcp://192.0.2.20:8447"]}]});
+ await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
+ return {...state,row:vm.runInContext('vpnManagedEditor.rows[0]',context)};
+}
+
+test("mesh endpoint probe uses member drafts and certificates without saving and translates results",async()=>{
+ const {context,row}=await meshProbeEditorPage();
+ const edits=vm.runInContext('JSON.stringify(configEdits())',context),calls=[];
+ context.api=async(path,options)=>{calls.push([path,JSON.parse(options.body)]);return {results:[{endpoint:"quic://192.0.2.20:8447",transport:"quic",stage:"quic",ok:true,elapsed_ms:12,vpn_ip:"10.89.2.1",node_network:"10.89.2.0/24",vpn_network:"10.89.0.0/16"},{endpoint:"tcp://192.0.2.20:8447",transport:"tcp",stage:"tls",ok:false,elapsed_ms:3,error:"certificate mismatch"}]}};
+ await row.probeButton.listeners.click();
+ assert.equal(calls.length,1);assert.equal(calls[0][0],"vpn-mesh-probe");
+ assert.deepEqual(calls[0][1],{id:"server-b",endpoints:["quic://192.0.2.20:8447","tcp://192.0.2.20:8447"],fields:{"vpn-mesh-ca":"draft-ca.pem","vpn-mesh-cert":"draft-cert.pem","vpn-mesh-key":"draft-key.pem"}});
+ assert.equal(row.probeResults.children[0].children.length,2);
+ assert.match(row.probeResults.children[0].children[0].textContent,/可达.*12 ms/);
+ assert.match(row.probeResults.children[0].children[1].textContent,/探测未通过.*certificate mismatch/);
+ const addresses=row.probeResults.children[0].children[0].children[0];
+ assert.equal(addresses.children[1].textContent,"10.89.2.1");
+ assert.equal(addresses.children[3].textContent,"10.89.2.0/24");
+ assert.equal(addresses.children[5].textContent,"10.89.0.0/16");
+ assert.equal(row.probeButton.disabled,false);
+ vm.runInContext('sgateI18n.setLanguage("en")',context);
+ assert.equal(row.probeResults.children[0].children.length,2);
+ assert.match(row.probeResults.children[0].children[0].textContent,/Reachable/);
+ assert.equal(addresses.children[0].textContent,"Node VPN IP");
+ assert.equal(addresses.children[1].textContent,"10.89.2.1");
+ assert.match(row.probeResults.children[1].textContent,/WebSocket/);
+ assert.equal(vm.runInContext('JSON.stringify(configEdits())',context),edits);
+});
+
+test("mesh endpoint probe discards results after editing or closing and handles request failures",async()=>{
+ const {context,row,elements}=await meshProbeEditorPage();
+ let finish;context.api=()=>new Promise(resolve=>{finish=resolve});
+ const pending=row.probeButton.listeners.click();assert.equal(row.probeButton.disabled,true);
+ row.inputs.id.value="server-c";row.inputs.id.listeners.input();assert.equal(row.probeResults.hidden,true);
+ finish({results:[{endpoint:"old",ok:true,stage:"quic",elapsed_ms:1}]});await pending;
+ assert.equal(row.probeResults.hidden,true);assert.equal(row.probeButton.disabled,false);
+ context.api=async()=>{throw new Error("probe service unavailable")};
+ await row.probeButton.listeners.click();assert.match(row.probeResults.children[0].textContent,/probe service unavailable/);
+ context.api=()=>new Promise(resolve=>{finish=resolve});
+ const closing=row.probeButton.listeners.click();elements.get("vpn-managed-file-close").listeners.click();
+ finish({results:[{endpoint:"old",ok:true,stage:"quic",elapsed_ms:1}]});await closing;
+ assert.equal(vm.runInContext('vpnManagedEditor',context),null);
+});
+
+test("mesh probe keeps missing or rejected peer addresses out of the result display",async()=>{
+ const {context,row}=await meshProbeEditorPage();
+ context.api=async()=>({results:[
+  {endpoint:"quic://192.0.2.20:8447",ok:true,stage:"quic",elapsed_ms:4,info_error:"对端未提供地址信息，可能需要升级服务端。"},
+  {endpoint:"tcp://192.0.2.20:8447",ok:false,stage:"tls",elapsed_ms:2,error:"certificate mismatch",vpn_ip:"untrusted-value",node_network:"untrusted",vpn_network:"untrusted"}
+ ]});
+ await row.probeButton.listeners.click();
+ const items=row.probeResults.children[0].children;
+ assert.match(items[0].children[0].textContent,/未提供地址信息/);
+ assert.equal(items[1].children.length,0);
+ assert.doesNotMatch(items.map(item=>item.textContent).join(" "),/untrusted/);
+});
+
+test("inbound mesh grants generate independent keys, retain secrets and permit revoking all", async () => {
+ const {context,elements}=await page();context.crypto=require("node:crypto").webcrypto;
+ vm.runInContext('renderConfigFields([{key:"vpn-mesh-access-file",value:"access.json",group:"独立 VPN"}],{},"server")',context);
+ const dialog=vm.runInContext('$("vpn-managed-file")',context);dialog.showModal=()=>{};dialog.close=()=>dialog.listeners.close();
+ let saved;context.api=async(_,options)=>{if(!options)return {path:"access.json",revision:"v1",access:[{id:"node-b",ip:"192.0.2.20",has_key:true}]};saved=JSON.parse(options.body);return {path:"access.json",revision:"v2"}};
+ await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
+ let model=vm.runInContext('vpnManagedEditor',context),row=model.rows[0];assert.equal(row.inputs.key.value,"");assert.equal(row.inputs.key.type,"password");
+ await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
+ assert.deepEqual(saved.access,[{id:"node-b",ip:"192.0.2.20",key:"",keep_key:true}]);assert.equal(row.inputs.key.value,"");
+ await vm.runInContext('openVPNManagedFile(configInputs[0])',context);model=vm.runInContext('vpnManagedEditor',context);row=model.rows[0];
+ const actions=row.element.children.find(field=>field.children?.some(child=>child.className==="mesh-key-actions")).children.find(child=>child.className==="mesh-key-actions");
+ actions.children[1].listeners.click();const first=row.inputs.key.value;assert.match(first,/^[a-f0-9]{64}$/);actions.children[1].listeners.click();assert.notEqual(row.inputs.key.value,first);
+ model.busy=true;const last=row.inputs.key.value;actions.children[1].listeners.click();assert.equal(row.inputs.key.value,last);model.busy=false;
+ row.element.remove=()=>{};row.removeButton.listeners.click();await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});assert.deepEqual(saved.access,[]);
 });

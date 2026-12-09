@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -22,31 +23,34 @@ import (
 // All four mesh transports authenticate the node certificate against the mesh
 // CA. UDP uses certificate-based DTLS, never the client VPN's shared PSK.
 type meshConnection struct {
+	probe bool
 	connection
 	certs []*x509.Certificate
 	wire  string
 }
 
 type meshListener struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	quic     *overlayListener
-	udp      net.Listener
-	tcp      net.Listener
-	http     *http.Server
-	incoming chan *meshConnection
-	active   sync.Map
-	mu       sync.Mutex
-	closed   bool
-	wg       sync.WaitGroup
-	once     sync.Once
-	config   *MeshConfig
-	stats    *Stats
+	network   netip.Prefix
+	probeGate chan struct{}
+	ctx       context.Context
+	cancel    context.CancelFunc
+	quic      *overlayListener
+	udp       net.Listener
+	tcp       net.Listener
+	http      *http.Server
+	incoming  chan *meshConnection
+	active    sync.Map
+	mu        sync.Mutex
+	closed    bool
+	wg        sync.WaitGroup
+	once      sync.Once
+	config    *MeshConfig
+	stats     *Stats
 }
 
-func listenMeshTransports(c *MeshConfig, stats *Stats) (*meshListener, error) {
+func listenMeshTransports(c *MeshConfig, stats *Stats, network netip.Prefix) (*meshListener, error) {
 	ctx, cancel := context.WithCancel(context.Background())
-	l := &meshListener{ctx: ctx, cancel: cancel, incoming: make(chan *meshConnection, 64), config: c, stats: stats}
+	l := &meshListener{ctx: ctx, cancel: cancel, incoming: make(chan *meshConnection, 64), config: c, stats: stats, network: network, probeGate: make(chan struct{}, 16)}
 	ok := false
 	defer func() {
 		if !ok {
@@ -56,7 +60,7 @@ func listenMeshTransports(c *MeshConfig, stats *Stats) (*meshListener, error) {
 	if c.Listen != "" {
 		t := c.TLS.Clone()
 		t.MinVersion = tls.VersionTLS13
-		t.NextProtos = []string{meshProtocol}
+		t.NextProtos = []string{meshProbeProtocol, meshProtocol}
 		t.ClientAuth = tls.RequireAndVerifyClientCert
 		var err error
 		l.quic, err = listenOverlay(c.Listen, t, quicConfig())
@@ -71,7 +75,17 @@ func listenMeshTransports(c *MeshConfig, stats *Stats) (*meshListener, error) {
 				if err != nil {
 					return
 				}
-				l.publish(&meshConnection{connection: quicConnection{q}, certs: q.ConnectionState().TLS.PeerCertificates, wire: "quic"})
+				conn := &meshConnection{connection: quicConnection{q}, certs: q.ConnectionState().TLS.PeerCertificates, wire: "quic"}
+				if q.ConnectionState().TLS.NegotiatedProtocol == meshProbeProtocol {
+					if !l.admit() {
+						q.CloseWithError(1, "mesh stopped")
+						continue
+					}
+					l.active.Store(conn, conn)
+					go func() { defer l.wg.Done(); defer l.active.Delete(conn); l.serveProbeConnection(conn) }()
+					continue
+				}
+				l.publish(conn)
 			}
 		}()
 	}
@@ -84,6 +98,7 @@ func listenMeshTransports(c *MeshConfig, stats *Stats) (*meshListener, error) {
 		for _, o := range meshDTLSSecurity(c.TLS) {
 			options = append(options, o)
 		}
+		options = append(options, dtls.WithSupportedProtocols(meshProbeProtocol, meshProtocol, udpReliableControlProtocol))
 		l.udp, err = dtls.ListenWithOptions("udp4", a, options...)
 		if err != nil {
 			return nil, err
@@ -210,6 +225,11 @@ func (l *meshListener) acceptUDP() {
 				}
 				certs = append(certs, cert)
 			}
+			if state.NegotiatedProtocol == meshProbeProtocol {
+				conn := &meshConnection{connection: newUDPConnectionMode(c, l.stats, true, true), certs: certs, wire: "udp"}
+				l.serveProbeConnection(conn)
+				return
+			}
 			if !l.knownDialer(certs) {
 				raw.Close()
 				return
@@ -241,6 +261,10 @@ func (l *meshListener) serveReliable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer l.wg.Done()
+	if r.URL.Path == "/mesh/probe" {
+		l.serveProbeHTTP(w, r)
+		return
+	}
 	if r.Method != "GET" || r.URL.Path != "/mesh" || r.URL.RawQuery != "" || r.TLS == nil || !l.knownDialer(r.TLS.PeerCertificates) {
 		http.Error(w, "mesh node authentication required", 403)
 		return
@@ -333,6 +357,9 @@ func (l *meshListener) Close() error {
 }
 
 func dialMeshTransport(ctx context.Context, n MeshMember, endpoint string, base *tls.Config, stats *Stats) (*meshConnection, error) {
+	return dialMeshTransportMode(ctx, n, endpoint, base, stats, false)
+}
+func dialMeshTransportMode(ctx context.Context, n MeshMember, endpoint string, base *tls.Config, stats *Stats, probe bool) (*meshConnection, error) {
 	wire, address, err := meshEndpoint(endpoint)
 	if err != nil {
 		return nil, err
@@ -340,6 +367,9 @@ func dialMeshTransport(ctx context.Context, n MeshMember, endpoint string, base 
 	t := base.Clone()
 	t.MinVersion = tls.VersionTLS13
 	t.NextProtos = []string{meshProtocol}
+	if probe {
+		t.NextProtos = []string{meshProbeProtocol, meshProtocol}
+	}
 	t.ServerName = n.ID
 	t.VerifyConnection = func(state tls.ConnectionState) error {
 		if len(state.PeerCertificates) == 0 || len(state.PeerCertificates[0].DNSNames) != 1 || state.PeerCertificates[0].DNSNames[0] != n.ID {
@@ -352,7 +382,7 @@ func dialMeshTransport(ctx context.Context, n MeshMember, endpoint string, base 
 		if err != nil {
 			return nil, err
 		}
-		return &meshConnection{connection: quicConnection{c}, certs: c.ConnectionState().TLS.PeerCertificates, wire: wire}, nil
+		return &meshConnection{probe: c.ConnectionState().TLS.NegotiatedProtocol == meshProbeProtocol, connection: quicConnection{c}, certs: c.ConnectionState().TLS.PeerCertificates, wire: wire}, nil
 	}
 	if wire == "udp" {
 		a, err := net.ResolveUDPAddr("udp4", address)
@@ -367,6 +397,9 @@ func dialMeshTransport(ctx context.Context, n MeshMember, endpoint string, base 
 		options := []dtls.ClientOption{dtls.WithServerName(n.ID)}
 		for _, o := range meshDTLSSecurity(t) {
 			options = append(options, o)
+		}
+		if probe {
+			options = append(options, dtls.WithSupportedProtocols(meshProbeProtocol, meshProtocol))
 		}
 		raw, err := dtls.ClientWithOptions(netctx.NewPacketReadBatch(socket, reliableBatchPackets, 8192), a, options...)
 		if err != nil {
@@ -391,7 +424,7 @@ func dialMeshTransport(ctx context.Context, n MeshMember, endpoint string, base 
 			raw.Close()
 			return nil, errors.New("mesh certificate identity mismatch")
 		}
-		return &meshConnection{connection: newUDPConnectionMode(raw, stats, true, true), certs: certs, wire: wire}, nil
+		return &meshConnection{probe: state.NegotiatedProtocol == meshProbeProtocol, connection: newUDPConnectionMode(raw, stats, true, true), certs: certs, wire: wire}, nil
 	}
 	c, err := dialReliable(ctx, Config{Address: address, Transport: wire, TLS: t}, true, meshProtocol, "/mesh")
 	if err != nil {

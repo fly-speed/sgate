@@ -27,6 +27,7 @@ import (
 )
 
 type options struct {
+	meshAccess                                                                                            string
 	meshNetwork, meshIP                                                                                   string
 	meshRelay                                                                                             bool
 	meshUDPListen, meshTCPListen                                                                          string
@@ -64,6 +65,7 @@ func parse(args []string) (options, error) {
 	fs.StringVar(&o.meshNetwork, "mesh-network", "", "local node subnet within network; advertised automatically")
 	fs.StringVar(&o.meshIP, "mesh-ip", "", "local node VPN IP; empty uses the subnet first host")
 	fs.BoolVar(&o.meshRelay, "mesh-relay", false, "allow this node to relay mesh traffic")
+	fs.StringVar(&o.meshAccess, "mesh-access-file", "", "inbound mesh node IDs, source IPv4 addresses and unique access keys JSON")
 	fs.StringVar(&o.meshID, "mesh-node-id", "", "mesh node certificate DNS identity; empty disables")
 	fs.StringVar(&o.meshListen, "mesh-listen", "0.0.0.0:8447", "separate mesh QUIC listener")
 	fs.StringVar(&o.meshUDPListen, "mesh-udp-listen", "", "certificate-authenticated DTLS mesh listener")
@@ -116,7 +118,7 @@ func parse(args []string) (options, error) {
 		return o, errors.New("role must be client or server")
 	}
 	if configPath := fs.Lookup("config").Value.String(); configPath != "" {
-		for _, path := range []*string{&o.iceFile, &o.turnAccounts, &o.accountsFile, &o.credentialsFile, &o.meshMembers, &o.meshCA, &o.meshCert, &o.meshKey} {
+		for _, path := range []*string{&o.iceFile, &o.turnAccounts, &o.accountsFile, &o.credentialsFile, &o.meshAccess, &o.meshMembers, &o.meshCA, &o.meshCert, &o.meshKey} {
 			if *path != "" && !filepath.IsAbs(*path) {
 				*path = filepath.Join(filepath.Dir(configPath), *path)
 			}
@@ -283,6 +285,9 @@ func run(args []string) error {
 			return err
 		}
 		config.Mesh.UDPListen, config.Mesh.TCPListen = o.meshUDPListen, o.meshTCPListen
+		if err = config.Mesh.LoadAccess(o.meshAccess); err != nil {
+			return err
+		}
 		config.Mesh.LocalRelay = o.meshRelay
 		if err = config.Mesh.ConfigureAddresses(network, o.meshNetwork, o.meshIP); err != nil {
 			return err

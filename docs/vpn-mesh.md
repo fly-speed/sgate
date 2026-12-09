@@ -54,6 +54,7 @@ ICE 策略在尝试 P2P 时使用，不能替代 `vpn-peer-mode = auto`。`all` 
 | `vpn-mesh-network` | 未设置 | 本节点独立子网，如 `10.77.16.0/24`；必须属于整体 `vpn-network` |
 | `vpn-mesh-ip` | 未设置 | 本节点 VPN IP；留空使用本节点子网第一个可用地址 |
 | `vpn-mesh-relay` | `false` | 允许本节点中继；其它节点还需在成员表授权 |
+| `vpn-mesh-access-file` | 未设置 | 本节点接入授权文件，启用组网时必填 |
 | `vpn-mesh-members-file` | 未设置 | 必须提供真实成员表，例如 `mesh-members.json` |
 | `vpn-mesh-listen` | `0.0.0.0:8447` | QUIC 监听 |
 | `vpn-mesh-udp-listen` | 未设置 | 默认关闭 UDP/DTLS 监听，示例 `0.0.0.0:8448` |
@@ -67,6 +68,12 @@ ICE 策略在尝试 P2P 时使用，不能替代 `vpn-peer-mode = auto`。`all` 
 ### 文件上传与在线管理
 
 成员表 `vpn-mesh-members-file` 和 TURN 账号文件 `vpn-turn-accounts-file` 都支持「上传文件」和「在线创建 / 编辑」。成员编辑器可添加、删除和修改节点 ID、多个外层端点及中继授权；节点 VPN IP 与子网在本节点参数中设置并自动通告；TURN 编辑器可添加、删除账号、更新密码。原 TURN 密码不返回浏览器，已有账号留空保留原密码，新增密码须为 12～1024 字节。
+
+成员窗口在“外层端点”旁提供“探测连通性”按钮。由当前服务节点使用未保存的节点 ID、端点列表及当前 CA/节点证书/私钥路径发起检测，命令行覆盖仍优先；每次最多 8 个端点并行探测，单端点最多 4 秒。逐项显示协议、结果、耗时和错误；修改 ID 或端点、删除成员或关闭窗口后，不再显示对应旧结果。参数页和服务端向导内的在线成员编辑均可使用，无需先保存成员文件或启用 VPN。
+
+探测成功后逐端点显示对端当前运行的节点 VPN IP、节点地址段和整体 VPN 网段。QUIC/UDP 使用独立的只读探测协议，TCP/WSS 使用同一 TLS 监听上的只读 `/mesh/probe` 接口；双方均须提供组网 CA 信任的有效节点证书。读取信息不受普通组网连接 ID 排序方向限制，且不会进入数据组网会话。接收端校验证书身份、返回节点 ID、IPv4 地址及网段关系；不展示未通过校验的数据。旧版节点仍可返回传输可达结果，同时标明地址信息不可用、可能需要升级。旧静态模式会将节点地址段标注为客户端地址池，避免误认为节点 IP 必须位于该池内。
+
+TCP/WSS 仍不验证 WebSocket 升级；探测不验证成员准入或实际组网路由，因此“可达”不代表组网或内网业务已就绪。探测不会写入配置、创建 TUN、建立组网会话或替换已有连接；需先提供可用的组网 CA、节点证书和私钥。
 
 上传和「保存文件」立即写入文件；未配置文件时会在配置目录创建随机名称、权限受限的新文件，并把新路径填入参数草稿，之后还需保存路径并应用或重启 VPN。已经修改但未保存的路径须先保存再在线编辑。保存使用文件版本校验，遇到并发修改会拒绝覆盖；错误不会清空当前编辑内容。成员表只写当前节点，不会自动同步到其它节点。启用时仍会检查证书身份、VPN 网段和成员表是否一致。
 
@@ -106,7 +113,7 @@ TURN 账号文件格式如下，示例密码必须替换：
 
 节点 IP 可留空，默认使用本节点子网第一个可用地址；该 IP 和子网网络/广播地址不会分配给客户端。其余可用地址由该节点独立分配，例如 A 的客户端从 `10.77.16.2` 开始。各子网必须位于 `vpn-network` 内，且节点之间不能重叠。
 
-前端参数入口为「VPN 参数 → 服务节点组网 → 节点地址与通告」，服务端向导的可选组网步骤也包含这两个参数。成员编辑弹窗只填写节点 ID、外层端点和中继授权，无需填写任何远端 IP 或地址池；本节点可以不出现在成员文件中，由运行时补入本节点身份。
+前端参数入口为「VPN 参数 → 服务节点组网 → 节点地址与通告」，服务端向导的可选组网步骤也包含这两个参数。成员编辑弹窗填写节点 ID、外层端点、对端签发的 KEY 和中继授权，无需填写任何远端 IP 或地址池；本节点可以不出现在成员文件中，由运行时补入本节点身份。
 
 连接建立时，节点通过双向证书认证的 QUIC、UDP/DTLS、TCP 或 WSS 控制通道通告本节点子网和 IP。通告由节点自身证书私钥签名，接收端检查成员授权、签名、证书身份、有效期、整体网段和重叠冲突；冲突通告不会覆盖已有地址归属，诊断显示在节点拓扑的连接信息中。通告定期续期，过期记录会清理；可用路径随断链及拓扑变化撤销。普通节点只能通告自己，中继节点可转发其它成员的原始签名通告，支持 A→C→B；不能改写通告的来源和地址。各节点需保持系统时间准确。
 
@@ -118,13 +125,13 @@ TURN 账号文件格式如下，示例密码必须替换：
 
 ```json
 [
-  {"id":"server-a","endpoint":"192.0.2.10:8447"},
-  {"id":"server-b","endpoint":"198.51.100.20:8447"},
-  {"id":"server-c","endpoint":"203.0.113.30:8447"}
+  {"id":"server-a","endpoint":"192.0.2.10:8447","key":"<KEY issued by server-a>"},
+  {"id":"server-b","endpoint":"198.51.100.20:8447","key":"<KEY issued by server-b>"},
+  {"id":"server-c","endpoint":"203.0.113.30:8447","key":"<KEY issued by server-c>"}
 ]
 ```
 
-公网示例地址必须替换成实际可达地址。`endpoint` 使用虚拟网段之外的 IPv4 字面量及端口。兼容原有 `IP:port`（QUIC），也可写 `quic://IP:port`、`udp://IP:port`、`tcp://IP:port`、`wss://IP:port/mesh`。TCP 始终使用 TLS，UDP 使用节点证书双向认证的 DTLS。节点 ID 为小写 DNS 名字格式；节点证书必须恰好有该 ID 一个 DNS SAN，由组网 CA 签发，同时具有 `serverAuth` 和 `clientAuth` 用途。各节点只部署自身私钥，CA 私钥不部署到业务节点。
+公网示例地址必须替换成实际可达地址，KEY 占位符必须替换为对端签发的 64 个十六进制字符；本节点条目可省略，本节点无需填写 KEY。`endpoint` 使用虚拟网段之外的 IPv4 字面量及端口。兼容原有 `IP:port`（QUIC），也可写 `quic://IP:port`、`udp://IP:port`、`tcp://IP:port`、`wss://IP:port/mesh`。TCP 始终使用 TLS，UDP 使用节点证书双向认证的 DTLS。节点 ID 为小写 DNS 名字格式；节点证书必须恰好有该 ID 一个 DNS SAN，由组网 CA 签发，同时具有 `serverAuth` 和 `clientAuth` 用途。各节点只部署自身私钥，CA 私钥不部署到业务节点。
 
 服务端 A 集成配置：
 
@@ -143,6 +150,7 @@ vpn-mesh-network = 10.77.16.0/24
 vpn-mesh-ip = 10.77.16.1
 vpn-mesh-listen = 0.0.0.0:8447
 vpn-mesh-members-file = mesh-members.json
+vpn-mesh-access-file = mesh-access.json
 vpn-mesh-ca = mesh-ca.pem
 vpn-mesh-cert = server-a.pem
 vpn-mesh-key = server-a.key
@@ -152,7 +160,7 @@ vpn-allow-client-to-client = true
 vpn-peer-listen = 0.0.0.0:8446
 ```
 
-B、C 换成各自 ID、证书、本节点地址段和 VPN IP。成员表只需维护身份、端点和中继授权。`vpn-mesh-*` 文件的相对路径按主配置目录解析。组网证书与客户端接入的 `vpn-tls-*` 是两套独立配置。
+B、C 换成各自 ID、证书、本节点地址段和 VPN IP。成员表维护身份、端点、对端签发的 KEY 和中继授权。`vpn-mesh-*` 文件的相对路径按主配置目录解析。组网证书与客户端接入的 `vpn-tls-*` 是两套独立配置。
 
 `vpn-peer-listen` 缺省为 `0.0.0.0:8446`，显式设为空字符串可关闭；已有配置中显式留空的值继续保留。启用该监听需要 VPN TLS 证书。
 
@@ -315,7 +323,7 @@ vpn-turn-max-port = 65535
 
 本机测试使用真实加密连接和内存 TUN，覆盖零客户端三节点互通、跨节点中转和 P2P（包含纯 UDP 与混合接入）、源地址校验、互访关闭、模拟 UDP 过滤打洞及断路回退、未授权证书、辅助控制私钥绑定、控制断线回退与恢复及过期授权拒绝；网络命令测试验证组网专用模式不改默认路由、DNS 或 NAT。这不替代真实公网 NAT、目标系统路由和防火墙验证，也不承诺跨地区性能。
 
-独立 `sgate-vpn` 参数去掉 `vpn-` 前缀：`mesh-node-id`、`mesh-network`、`mesh-ip`、`mesh-relay`、`mesh-listen`、`mesh-udp-listen`、`mesh-tcp-listen`、`mesh-members-file`、`mesh-ca`、`mesh-cert`、`mesh-key`、`internet-egress`、`peer-listen`、`peer-mode`、`peer-interface`；网段参数仍为 `vpn-network`。
+独立 `sgate-vpn` 参数去掉 `vpn-` 前缀：`mesh-node-id`、`mesh-network`、`mesh-ip`、`mesh-relay`、`mesh-listen`、`mesh-udp-listen`、`mesh-tcp-listen`、`mesh-members-file`、`mesh-access-file`、`mesh-ca`、`mesh-cert`、`mesh-key`、`internet-egress`、`peer-listen`、`peer-mode`、`peer-interface`；网段参数仍为 `vpn-network`。
 
 新增独立命令参数同样去掉 `vpn-`：`ice-policy`、`ice-servers-file`、`turn-listen`、`turn-tcp-listen`、`turn-tls-listen`、`turn-public-ip`、`turn-realm`、`turn-accounts-file`、`turn-min-port`、`turn-max-port`。本机测试另覆盖标准 STUN Binding、TURN UDP/TCP/TLS 真分配与断开回退、四种接入的模拟换网自动重连、地址保留及选路滞回。实际公网 NAT 穿透成功率和目标机器换网路由仍需部署验证。
 
@@ -400,3 +408,36 @@ Linux 的并行 TLS 发送条带缩为 4096 字节，让一批数据更早分散
 这是当前服务节点的局部视图：灰色表示从本节点当前不可达，不代表该机器全局离线；对端通告也不代表完整的集群拓扑。只有已建立直连且支持邻接通告的对端才提供邻接信息，通告超过 15 秒会失效，旧版本对端的直连状态仍正常展示。旧版本本地服务端未提供本节点标识时，界面会提示更新，不会猜测本节点身份。
 
 拓扑最多显示组网支持的 64 个成员；多节点和窄屏可滚动查看，节点支持键盘选择，状态更新会保留所选节点。界面支持中英文，停用 VPN 或客户端角色下隐藏该服务节点拓扑。
+
+
+## 服务节点接入认证：来源 IP 与独立 KEY
+
+启用组网必须配置 `vpn-mesh-access-file`，并为成员表中的每个远端节点设置 `key`。升级已有组网时，先在两端创建授权、交换 KEY，再应用配置；缺少授权配置会阻止启用，不会自动降级认证。组网关闭时可分别保存参数，无需提前补齐所有文件。
+
+每条链路同时验证组网 CA、节点证书 DNS SAN、成员身份、实际连接来源 IPv4 和 KEY。接收节点自行签发授权；来源 IP 取自实际连接，不能填写对端 VPN IP、不能信任代理头。经过 NAT 时填写 NAT 后的公网出口 IP；出口变化后需要更新授权。当前每个节点身份对应一个精确 IPv4，不支持 CIDR、动态域名或通配地址。多个节点共用公网出口时，以不同身份和独立 KEY 区分。
+
+例如 B（180.76.140.113）允许 A（39.97.46.27）接入：在 B 的 `vpn-mesh-access-file` 在线创建一条 `id=server-a`、`ip=39.97.46.27`，点击「生成独立 KEY」得到 **K_BA**。将该 KEY 填入 A 的 `vpn-mesh-members-file` 中 `id=server-b` 的 `key`。反方向在 A 创建对 B 的授权，产生另一个 **K_AB**，填到 B 的 `server-a` 成员中。两个 KEY 各自独立，不能共用。组网链路是双向数据通道，因此两端都需要完成授权，即使按节点 ID 顺序只由一端发起连接。
+
+B 的接入授权文件示例（占位 KEY 必须替换为安全随机生成的 64 个十六进制字符）：
+
+```json
+[
+  {"id":"server-a","ip":"39.97.46.27","key":"<K_BA: 64 hexadecimal characters>"}
+]
+```
+
+A 的成员文件相应条目：
+
+```json
+[
+  {"id":"server-b","endpoints":["quic://180.76.140.113:8447"],"key":"<K_BA: 64 hexadecimal characters>"}
+]
+```
+
+前端入口是「VPN 参数 → 服务节点组网 → 组网开关与成员」。接入授权文件支持上传与在线编辑，组网配置向导也包含这一项。KEY 以密码框输入，新生成的 KEY 可显示并复制；保存后不会回显，已有条目留空保留原 KEY。修改节点 ID 时不能沿用旧身份的 KEY。删除授权条目可撤销接入，空数组 `[]` 表示拒绝全部节点。授权文件和包含 KEY 的成员文件应按私密凭据管理；在线创建文件权限为 0600。
+
+QUIC、UDP/DTLS、TCP/TLS、WSS 均执行同一认证策略。KEY 仅用于连接控制面的 HMAC-SHA256 挑战应答，不以明文传到远端；证明绑定双方身份与本次连接挑战，防止复制应答重放。数据面继续使用现有加密通道，不对每个数据包额外执行 KEY 查表或认证计算。
+
+「探测连通性」也验证接收节点的 IP+KEY 授权，优先使用编辑框中新输入的 KEY，否则使用本机已保存的对应成员 KEY。失败显示接入认证阶段，且不返回对端 VPN IP 或网段；成功仍只说明端点和授权可用，不代表路由或 WSS 升级一定成功。A→C→B 中继分别验证 A–C、C–B 的直接链路授权；B 看到的直接外层来源是 C，原始内层来源仍由既有签名通告和源地址归属检查验证。
+
+保存文件后点击「应用」才更新运行中的 VPN。授权文件内容变化、KEY 轮换与撤销均会触发组网会话重建；只保存文件而未应用时，运行会话仍使用原授权快照。

@@ -13,6 +13,8 @@ import (
 const meshProtocol = "sgate-mesh-v1"
 
 type meshHello struct {
+	Access      bool                      `json:"access,omitempty"`
+	Nonce       string                    `json:"nonce,omitempty"`
 	ID          string                    `json:"id"`
 	Address     *meshAddressAdvertisement `json:"address,omitempty"`
 	Network     string                    `json:"network"`
@@ -112,7 +114,7 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 	return out
 }
 func listenMesh(s *Server) (*meshNetwork, error) {
-	l, e := listenMeshTransports(s.cfg.Mesh, s.cfg.Stats)
+	l, e := listenMeshTransports(s.cfg.Mesh, s.cfg.Stats, s.cfg.Network)
 	if e != nil {
 		return nil, e
 	}
@@ -215,6 +217,13 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 			return false
 		}
 	}
+	if m.s.cfg.Mesh.access != nil {
+		h.Access = true
+		h.Nonce = meshNonce()
+		if h.Nonce == "" {
+			return false
+		}
+	}
 	var remote meshHello
 	if dial {
 		e = writeJSONLimit(st, h, 64<<10)
@@ -228,6 +237,10 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 		}
 	}
 	if e != nil || remote.ID != n.ID || remote.Network != h.Network || remote.MTU != h.MTU || !c.supportsPackets() {
+		return false
+	}
+	if err := m.s.cfg.Mesh.authenticateMesh(c, st, n, h, remote); err != nil {
+		m.setAddressError(n.ID, err)
 		return false
 	}
 	if m.s.cfg.Mesh.addresses != nil {

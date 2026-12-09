@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 // and Pool are legacy static ownership fields; new configurations learn them
 // from signed announcements. The local identity can be synthesized at startup.
 type MeshMember struct {
+	Key       string       `json:"key,omitempty"`
 	ID        string       `json:"id"`
 	Relay     bool         `json:"relay,omitempty"`
 	IP        netip.Addr   `json:"ip"`
@@ -31,6 +33,7 @@ type MeshMember struct {
 }
 
 type MeshConfig struct {
+	access         *meshAccessPolicy
 	LocalNetwork   netip.Prefix
 	LocalIP        netip.Addr
 	LocalRelay     bool
@@ -166,6 +169,12 @@ func (m *MeshConfig) validateMembers(network netip.Prefix) error {
 	for i, n := range m.Members {
 		if !regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`).MatchString(n.ID) || len(n.ID) > 253 || ids[n.ID] || ((n.IP.IsValid() || n.Pool.IsValid()) && ((!n.IP.Is4() || n.IP.IsUnspecified() || n.IP.IsMulticast() || (network.IsValid() && !meshHost(network, n.IP))) || !n.Pool.IsValid() || !n.Pool.Addr().Is4() || n.Pool != n.Pool.Masked() || (network.IsValid() && n.Pool.Bits() < network.Bits()) || n.Pool.Bits() > 30 || (network.IsValid() && !network.Contains(n.Pool.Addr())))) {
 			return errors.New("invalid or duplicate mesh member/address pool")
+		}
+		if n.Key != "" {
+			key, e := hex.DecodeString(n.Key)
+			if e != nil || len(key) != 32 {
+				return errors.New("mesh member access KEY must be 256-bit hexadecimal")
+			}
 		}
 		ids[n.ID] = true
 		endpoints := n.endpoints()

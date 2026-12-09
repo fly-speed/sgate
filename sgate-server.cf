@@ -162,6 +162,8 @@ service sgate-server {
     vpn-mode = disabled
     # Enable server mesh after configuring node identity, membership and mesh certificates.
     vpn-mesh-enabled = false
+    # Required for mesh: inbound node identities, actual source IPv4 and unique 256-bit keys.
+    vpn-mesh-access-file =
     # Local node subnet within vpn-network; advertised to authenticated mesh peers.
     vpn-mesh-network =
     # Local node VPN IP; empty uses the first host of vpn-mesh-network.

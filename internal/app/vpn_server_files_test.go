@@ -132,7 +132,11 @@ func TestMeshActivationDoesNotRequireUnrelatedVPNInitialization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	content := "vpn-mode = disabled\nvpn-mesh-enabled = true\nvpn-mesh-node-id = server-a\nvpn-mesh-members-file = " + members + "\nvpn-mesh-ca = " + filepath.Join(base, "mesh-ca.pem") + "\nvpn-mesh-cert = " + filepath.Join(base, "server-a.pem") + "\nvpn-mesh-key = " + filepath.Join(base, "server-a.key") + "\nvpn-key-file = missing-shared.key\nvpn-accounts-file = missing-accounts.json\nvpn-tls-cert = missing-vpn.pem\nvpn-tls-key = missing-vpn.key\n"
+	access := filepath.Join(dir, "access.json")
+	if err := os.WriteFile(access, []byte("[]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	content := "vpn-mesh-access-file = " + access + "\nvpn-mode = disabled\nvpn-mesh-enabled = true\nvpn-mesh-node-id = server-a\nvpn-mesh-members-file = " + members + "\nvpn-mesh-ca = " + filepath.Join(base, "mesh-ca.pem") + "\nvpn-mesh-cert = " + filepath.Join(base, "server-a.pem") + "\nvpn-mesh-key = " + filepath.Join(base, "server-a.key") + "\nvpn-key-file = missing-shared.key\nvpn-accounts-file = missing-accounts.json\nvpn-tls-cert = missing-vpn.pem\nvpn-tls-key = missing-vpn.key\n"
 	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
