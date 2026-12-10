@@ -100,17 +100,19 @@ Set the application addresses, key and proxy password first. Client management d
 
 Management does not validate `Origin`, `Sec-Fetch-Site` or a proxy peer allowlist. Deployment configuration controls access policies. Administrator passwords, setup tokens, login sessions and CSRF validation remain in effect.
 
-The application directly uses the first `X-Forwarded-Proto` value when it is `http` or `https` to determine the public protocol and cookie Secure flag. If no recognized value is supplied, it falls back to the actual connection's TLS state. No `admin_trusted_proxies` setting is needed. For public HTTP with HTTPS upstream:
+See the [Web management reverse proxy guide (Chinese)](web-admin-nginx.md) for a complete HTTPS virtual host, verification steps and the 2026-12-10 incident analysis.
+
+The application directly uses the first `X-Forwarded-Proto` value when it is `http` or `https` to determine the public protocol and cookie Secure flag. If no recognized value is supplied, it falls back to the actual connection's TLS state. No `admin_trusted_proxies` setting is needed. Inside an existing HTTPS server block, proxy management to a local HTTP backend as follows:
 
 ```nginx
-location / {
-    proxy_pass https://127.0.0.1:8082;
-    proxy_set_header Host $http_host;
+location ^~ /admin/ {
+    proxy_pass http://127.0.0.1:8081;
+    proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
 }
 ```
 
-Match the backend address and protocol to your deployment. Omitting the trailing slash from `proxy_pass` preserves the server's `/admin/` prefix. Client management uses the same protocol handling. Set `X-Forwarded-Proto` only once in Nginx.
+Match the backend address and protocol to your deployment independently of the public HTTPS scheme. Using an HTTPS upstream URL for an HTTP backend causes 502 responses, with errors such as `SSL_do_handshake()` / `wrong version number`. Omitting the trailing slash from `proxy_pass` preserves the server's `/admin/` prefix. Client management uses the same protocol handling. Overwrite incoming `X-Forwarded-Proto` values and set the header only once in Nginx.
 
 If you forget the server Web administrator password, stop the server first (`bin/sgate-server-stop.sh` under acl_master, or Ctrl+C for a foreground process). Run these commands as the service user:
 

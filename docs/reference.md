@@ -179,17 +179,19 @@ python3 scripts/test-merged-standalone.py --client bin/sgate-client --server bin
 
 通过 Nginx 访问管理页时，程序不校验 `Origin`、`Sec-Fetch-Site` 或代理来源白名单，相关访问策略由部署配置管理。管理员密码、初始化令牌、登录会话和 CSRF 校验仍然生效。
 
-程序直接使用 `X-Forwarded-Proto` 的首个 `http` / `https` 值确定外部协议及登录 Cookie 的 Secure 属性；没有有效协议值时，按实际回源连接是否使用 TLS 判断。无需配置 `admin_trusted_proxies`。例如外部 HTTP、内部 HTTPS：
+完整的 HTTPS 虚拟主机配置、应用步骤、验证命令和 502 故障记录见 [Nginx Web 管理反向代理指南](web-admin-nginx.md)。管理入口与下文业务 `/tunnel` 的代理配置分别说明。
+
+程序直接使用 `X-Forwarded-Proto` 的首个 `http` / `https` 值确定外部协议及登录 Cookie 的 Secure 属性；没有有效协议值时，按实际回源连接是否使用 TLS 判断。无需配置 `admin_trusted_proxies`。例如在已有 HTTPS `server` 块中，将管理入口转发给本机 HTTP 8081：
 
 ```nginx
-location / {
-    proxy_pass https://127.0.0.1:8082;
-    proxy_set_header Host $http_host;
+location ^~ /admin/ {
+    proxy_pass http://127.0.0.1:8081;
+    proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
 }
 ```
 
-后端地址和协议按实际监听配置。`proxy_pass` 不带末尾 `/`，以保留服务端管理入口的 `/admin/` 路径；客户端管理同样适用。Nginx 中只需设置一次 `X-Forwarded-Proto`。
+后端地址和协议按实际监听配置，外部 HTTPS 与后端协议独立；HTTP 后端误写为 `https://` 会导致 502，日志可能显示 `SSL_do_handshake()` / `wrong version number`。`proxy_pass` 不带末尾 `/`，以保留服务端管理入口的 `/admin/` 路径；客户端管理同样适用。Nginx 应覆盖传入的 `X-Forwarded-Proto`，只设置一次。
 
 忘记服务端 Web 管理员密码时，可在服务器终端上重新创建管理员。先停止服务端（acl_master 托管时运行 `bin/sgate-server-stop.sh`；前台运行时按 Ctrl+C），然后以服务运行用户执行：
 
