@@ -14,6 +14,12 @@ import (
 func (c *Config) LoadAccountFile(path string, server bool) error {
 	if path == "" {
 		if c.RequireAccount {
+			if server {
+				// A server may be initialized before its first VPN account.
+				// Keep authentication mandatory and reject every client until
+				// an administrator installs an account snapshot.
+				return c.setAccounts("", []tunnel.Account{}, true)
+			}
 			return errors.New("VPN account authentication requires a dedicated account file")
 		}
 		return nil
@@ -43,7 +49,10 @@ func (c *Config) setAccounts(path string, accounts []tunnel.Account, server bool
 		}
 		c.Username, c.Password = accounts[0].Username, accounts[0].Password
 	}
-	c.accountPath = filepath.Clean(path)
+	c.accountPath = ""
+	if path != "" {
+		c.accountPath = filepath.Clean(path)
+	}
 	c.RequireAccount = true
 	data, err := json.Marshal(accounts)
 	if err != nil {

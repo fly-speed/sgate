@@ -281,9 +281,6 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 		accountPath = filepath.Join(filepath.Dir(get("config")), accountPath)
 	}
 	if !skipAccounts {
-		if p.Role == "server" && p.Config.RequireAccount && accountPath == "" {
-			return nil, invalidFields("已启用 VPN 账号认证，请先在第二步新增 VPN 账号，或在 VPN 参数页配置专用账号文件。", accountField, "vpn-require-account")
-		}
 		if err := p.Config.LoadAccountFile(accountPath, p.Role == "server"); err != nil {
 			return nil, invalidFields("无法加载 VPN 专用账号文件："+err.Error(), accountField, "vpn-require-account")
 		}

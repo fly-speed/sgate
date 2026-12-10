@@ -9,6 +9,58 @@ import (
 	"sgate/internal/vpn"
 )
 
+func TestVPNServerDeferredAccountCreation(t *testing.T) {
+	c := newController(t, "server", "master_service = 127.0.0.1:0\ntarget = 127.0.0.1:9\n")
+	for key, value := range map[string]string{
+		"vpn-mode": "both", "vpn-require-account": "true", "vpn-accounts-file": "",
+		"vpn-quic-listen": "", "vpn-peer-listen": "", "vpn-udp-listen": "127.0.0.1:0", "vpn-manage-network": "false",
+	} {
+		setConfig(t, c, key, value)
+	}
+	prepared, err := c.prepareSavedVPN()
+	if err != nil {
+		t.Fatal("zero-account configuration must apply", err)
+	}
+	c.current.vpn = prepared
+	c.worker.startVPNWithDevice(c.ctx, prepared, func(string) (vpnDevice, error) {
+		return &vpnTestDevice{done: make(chan struct{})}, nil
+	})
+	worker := c.worker.vpn
+	deadline := time.Now().Add(3 * time.Second)
+	h := worker.snapshot()
+	for h.State == "starting" && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+		h = worker.snapshot()
+	}
+	if h.State != "listening" {
+		t.Fatal(h)
+	}
+	client := vpn.Config{Address: h.UDPAddress, Transport: "udp", Key: prepared.Config.Key, Network: prepared.Config.Network, MTU: prepared.Config.MTU}
+	for _, credentials := range [][2]string{{"", ""}, {"alice", "test-secret"}} {
+		client.Username, client.Password = credentials[0], credentials[1]
+		if result := vpn.Probe(c.ctx, client); result.OK || result.Stage != "auth" {
+			t.Fatal("uninitialized server must reject clients", result)
+		}
+	}
+	view, err := c.manageVPNAccounts(nil)
+	if err != nil || len(view.Accounts) != 0 || !c.current.vpn.Config.RequireAccount {
+		t.Fatal("skipping must preserve empty accounts and required authentication", err)
+	}
+	saved, err := c.manageVPNAccounts(&admin.VPNAccountChange{Revision: view.Revision, Action: "create", Username: "alice", Password: "test-secret"})
+	if err != nil || !saved.LiveApplied {
+		t.Fatal("first account must apply live", err)
+	}
+	if result := vpn.Probe(c.ctx, client); !result.OK {
+		t.Fatal("account created later must authenticate", result)
+	}
+	if c.worker.vpn != worker || worker.snapshot().Generation != h.Generation {
+		t.Fatal("creating first account restarted VPN")
+	}
+	if pending, _, err := c.vpnRestartPending(); pending || err != nil {
+		t.Fatal("creating first account left a pending restart", pending, err)
+	}
+}
+
 func TestVPNAccountChangesUpdateRunningServer(t *testing.T) {
 	c := newController(t, "server", "master_service = 127.0.0.1:0\ntarget = 127.0.0.1:9\n")
 	setConfig(t, c, "vpn-mode", "both")

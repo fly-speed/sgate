@@ -115,3 +115,50 @@ func TestVPNClientCredentialsRelativePathAndFailClosed(t *testing.T) {
 		t.Fatal("required credentials fell back after removing the path")
 	}
 }
+
+func TestVPNDeferredServerAccountsRejectAllTransports(t *testing.T) {
+	s, base, _ := fixtureWire(t, 4, NoiseConfig{}, "mixed", func(c *Config) {
+		c.RequireAccount = true
+		if err := c.LoadAccountFile("", true); err != nil {
+			t.Fatal(err)
+		}
+		if !c.RequireAccount || c.VerifyAccount == nil || c.accountPath != "" {
+			t.Fatal("deferred accounts changed authentication or file path")
+		}
+	})
+	for _, mode := range []string{"tcp", "wss", "udp", "quic"} {
+		t.Run(mode, func(t *testing.T) {
+			c := base
+			c.RequireAccount = false
+			c.Transport = mode
+			switch mode {
+			case "udp":
+				c.Address = s.UDPAddr().String()
+			case "tcp", "wss":
+				c.Address = s.TCPAddr().String()
+			}
+			c.Host = c.Address
+			for _, credentials := range [][2]string{{"", ""}, {"alice", "test-secret"}} {
+				c.Username, c.Password = credentials[0], credentials[1]
+				if result := Probe(context.Background(), c); result.OK || result.Stage != "auth" {
+					t.Fatal("server with no accounts admitted a client", result)
+				}
+			}
+		})
+	}
+	if len(s.Clients()) != 0 {
+		t.Fatal("rejected clients reserved VPN addresses")
+	}
+	var config Config
+	config.RequireAccount = true
+	if err := config.LoadAccountFile(filepath.Join(t.TempDir(), "missing.json"), true); err == nil {
+		t.Fatal("explicit missing account file must still fail validation")
+	}
+	bad := filepath.Join(t.TempDir(), "bad.json")
+	if err := os.WriteFile(bad, []byte("invalid json"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.LoadAccountFile(bad, true); err == nil {
+		t.Fatal("explicit invalid account file must still fail validation")
+	}
+}

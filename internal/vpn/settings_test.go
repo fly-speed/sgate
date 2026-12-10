@@ -264,8 +264,8 @@ func TestServerParameterPreflightChecksFilesBeforeAccountStep(t *testing.T) {
 	if err := ValidateServerParameters(fs); err != nil {
 		t.Fatal("account must be deferred to step 2", err)
 	}
-	if _, err := Prepare("server", fs); err == nil {
-		t.Fatal("full validation must require account file")
+	if prepared, err := Prepare("server", fs); err != nil || !prepared.Config.RequireAccount || prepared.Config.VerifyAccount == nil || prepared.Config.VerifyAccount("alice", nil, nil) {
+		t.Fatal("full validation must permit deferred accounts without admitting clients", err)
 	}
 	_, other, _ := ed25519.GenerateKey(rand.Reader)
 	raw, _ = x509.MarshalPKCS8PrivateKey(other)
