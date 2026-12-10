@@ -1772,6 +1772,13 @@ main:has(> #overview:not([hidden])) > footer {
   .mesh-address-actions > button { flex: 1 1 auto; }
 }
 
+/* Match the parameter-page planner without inheriting wizard-wide spacing. */
+.vpn-wizard-mesh-step .vpn-wizard-card { max-width: 1040px; }
+#vpn-wizard .mesh-address-planner :is(input:not([type="checkbox"]), select, button) { min-height: 40px; }
+#vpn-wizard .mesh-address-planner label { display: flex; gap: 6px; }
+#vpn-wizard .mesh-address-manual-field > label { gap: 3px; }
+#vpn-wizard .mesh-address-planner .mesh-address-overall > button { min-height: 28px; }
+
 .mesh-connect-mode, .mesh-connect-help { grid-column: 1 / -1; }
 .mesh-connect-mode select { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--ink); font: inherit; }
 .mesh-connect-help { margin: 0; }
@@ -1780,3 +1787,8 @@ main:has(> #overview:not([hidden])) > footer {
 .mesh-connection-guide > p, .mesh-connection-cards p { color: var(--muted); line-height: 1.7; }
 .mesh-connection-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px; }
 .mesh-connection-cards > div { padding: 14px; background: #f4f8f7; border-radius: 8px; min-width: 0; }
+
+.vpn-wizard-file-status { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: #f5f9f8; }
+.vpn-wizard-file-status > p { flex: 1 1 240px; min-width: 0; margin: 0; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.vpn-wizard-file-status > button { flex: none; }
+.vpn-wizard-file-status.bad { color: #b42318; background: #fff7f5; border-color: #f4c7bf; }

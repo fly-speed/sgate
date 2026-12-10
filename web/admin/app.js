@@ -383,7 +383,7 @@ function renderMeshAddressPlanner(parent, fields, wizard = false) {
     save.disabled = readOnly() || isSimple && !!plan.error || !previewChanged && !network.dirty && !ip.dirty;
     localText(savedStatus, () => t([network, ip].some(f => f.input.value !== (f.original ?? f.entry?.original ?? "")) ? "当前地址草稿（未保存）：" : "当前已保存地址：") +
       (network.input.value || "—") + " · " + (ip.input.value || t("子网第一个可用地址")) +
-      (previewChanged ? " · " + t("预览尚未填入；保存节点地址会同时填入并保存网段和 VPN IP。") : ""));
+      (previewChanged ? " · " + t(wizard ? "预览尚未填入，请先点击“填入地址草稿”。" : "预览尚未填入；保存节点地址会同时填入并保存网段和 VPN IP。") : ""));
   };
   const recommend = button("推荐可用编号", () => {
     if (overridden()) { update(); return; }
@@ -441,38 +441,33 @@ function renderMeshAddressPlanner(parent, fields, wizard = false) {
     return !!valid && !conflicts.length;
   };
   const check = button("检查当前地址冲突", checkAddresses, "address-check");
-  if (wizard) {
-    const example = node("p", "muted mesh-address-example");
-    localText(example, () => t("示例：整体网段 10.77.0.0/16，本节点地址段 10.77.0.64/26，VPN IP 10.77.0.65。其它节点使用不同且不重叠的子网。"));
-    manual.append(network.row, ip.row, example);
-    for (const field of [network, ip]) field.reveal = () => { mode.value = "manual"; update(); };
-  } else {
-    for (const [text, field, suffix] of [["本节点地址段", network, "network"], ["本节点 VPN IP", ip, "ip"]]) {
-      // Move the real field into the planner: one input and one draft per key.
-      const row = node("div", "mesh-address-manual-field"), input = field.input;
-      input.id = prefix + "-mesh-manual-" + suffix;
-      const help = node("small", "muted", "manual-" + suffix + "-help");
-      const definition = parameterHelpFields.get(field.key) || {key:field.key};
-      input.placeholder = definition.example || input.placeholder || "";
-      input.setAttribute("aria-describedby", help.id + " " + field.error.id);
-      const heading = node("label"), caption = node("span"), keyLabel = node("small", "mesh-address-key");
-      heading.htmlFor = input.id; localText(caption, () => t(text));
-      caption.append(configParameterHelpLink(definition)); keyLabel.textContent = field.key;
-      heading.append(caption, keyLabel);
-      if (field.overridden) {
-        const badge = node("span", "override-badge"); localText(badge, () => t("命令行优先")); heading.append(badge);
-      }
-      const controls = node("div", "mesh-address-field-controls"); controls.append(input, field.saveButton);
-      localText(help, () => configDescription(field, configRole));
-      input.addEventListener("keydown", event => { if (event.key === "Enter" && !event.isComposing) event.preventDefault(); });
-      if (input.placeholder) acceptExampleOnTab(input, input.placeholder);
-      field.reveal = () => { mode.value = "manual"; update(); };
-      row.append(heading, controls, help, field.error); manual.append(row);
+  for (const [text, field, suffix] of [["本节点地址段", network, "network"], ["本节点 VPN IP", ip, "ip"]]) {
+    // Both views keep their real controls and drafts; only their layout is shared.
+    const row = wizard ? field.row : node("div"), input = field.input;
+    row.className = "mesh-address-manual-field"; row.replaceChildren();
+    input.id = prefix + "-mesh-manual-" + suffix;
+    const help = node("small", "muted", "manual-" + suffix + "-help");
+    const definition = parameterHelpFields.get(field.entry?.key || field.key) || {key:field.entry?.key || field.key};
+    input.placeholder = definition.example || input.placeholder || "";
+    input.setAttribute("aria-describedby", help.id + " " + field.error.id);
+    const heading = node("label"), caption = node("span"), keyLabel = node("small", "mesh-address-key");
+    heading.htmlFor = input.id; localText(caption, () => t(text));
+    caption.append(configParameterHelpLink(definition)); keyLabel.textContent = definition.key;
+    heading.append(caption, keyLabel);
+    if (field.overridden || field.entry?.overridden) {
+      const badge = node("span", "override-badge"); localText(badge, () => t("命令行优先")); heading.append(badge);
     }
-    const example = node("p", "muted mesh-address-example");
-    localText(example, () => t("示例：整体网段 10.77.0.0/16，本节点地址段 10.77.0.64/26，VPN IP 10.77.0.65。其它节点使用不同且不重叠的子网。"));
-    manual.append(example);
+    const controls = node("div", "mesh-address-field-controls"); controls.append(input);
+    if (!wizard) controls.append(field.saveButton);
+    localText(help, () => configDescription(field.entry || field, configRole));
+    input.addEventListener("keydown", event => { if (event.key === "Enter" && !event.isComposing) event.preventDefault(); });
+    if (!wizard && input.placeholder) acceptExampleOnTab(input, input.placeholder);
+    field.reveal = () => { mode.value = "manual"; update(); };
+    row.append(heading, controls, help, field.error); manual.append(row);
   }
+  const example = node("p", "muted mesh-address-example");
+  localText(example, () => t("示例：整体网段 10.77.0.0/16，本节点地址段 10.77.0.64/26，VPN IP 10.77.0.65。其它节点使用不同且不重叠的子网。"));
+  manual.append(example);
   status.setAttribute("aria-live", "polite");
   localText(limits, () => t(wizard ? "切换模式和推荐编号不修改地址；填写仅更新草稿，最后保存并应用后生效。冲突检查仅覆盖已知节点，未通告节点仍需协调地址。" : "保存节点地址仅保存 vpn-mesh-network 和 vpn-mesh-ip，不保存其他草稿，也不立即应用。保存后请应用配置；冲突检查仅覆盖已知节点。"));
   const headingContent = node("div", "mesh-address-heading"), footer = node("div", "mesh-address-footer");
@@ -1537,6 +1532,7 @@ function setConfigBusy(busy) {
   updateProxyMappingMode(busy);
   for (const id of ["save-config", "apply-config", "reload-config"]) $(id).disabled = busy;
   updateVPNProbeButton();
+  updateVPNWizardNavigation();
   for (const refresh of new Set(configInputs.map(e => e.refreshMeshAddressPlanner).filter(Boolean))) refresh();
 }
 
@@ -2437,11 +2433,12 @@ function setVPNWizardPasswordVisible(visible) {
 }
 
 function showVPNWizardStep(step) {
+  $("vpn-wizard").classList.toggle("vpn-wizard-mesh-step", !!vpnWizard?.server && step === 2);
   vpnWizard.step = step;
   setVPNWizardPasswordVisible(false);
   const finish = vpnWizardFinishStep(), done = finish + 1;
   const titles = vpnWizard.server
-    ? ["监听参数", "VPN 账号", "服务节点内网组网（可选）", "P2P NAT 穿透（可选）", "保存与应用", "配置完成"]
+    ? ["监听参数", "VPN 账号（可选）", "服务节点内网组网（可选）", "P2P NAT 穿透（可选）", "保存与应用", "配置完成"]
     : ["连接参数", "VPN 账号", "测试与应用", "配置完成"];
   localText($("vpn-wizard-step"), () => Math.min(step + 1, done) + " / " + done + " · " + t(titles[step]));
   $("vpn-wizard-parameters").hidden = step !== 0;
@@ -2451,7 +2448,7 @@ function showVPNWizardStep(step) {
   $("vpn-wizard-finish").hidden = step !== finish;
   $("vpn-wizard-back").hidden = step === 0 || step === done;
   $("vpn-wizard-next").hidden = step >= finish;
-  $("vpn-wizard-skip").hidden = !vpnWizard.server || ![2, 3].includes(step);
+  $("vpn-wizard-skip").hidden = !vpnWizard.server || ![1, 2, 3].includes(step);
   $("vpn-wizard-test").hidden = $("vpn-wizard-apply-start").hidden = vpnWizard.server || step !== finish;
   $("vpn-wizard-apply").hidden = step !== finish;
   $("vpn-wizard-connection").hidden = !vpnWizard.watchConnection || step < finish;
@@ -2464,6 +2461,7 @@ function showVPNWizardStep(step) {
     const item = document.createElement("p");
     localText(item, () => t(title) + " · " + t(vpnWizard.optional[stage].value === "configure" ? "配置此功能" : "跳过，保留已有配置")); summary.append(item);
   }
+  updateVPNWizardNavigation();
   $("vpn-wizard-step").focus();
 }
 
@@ -2612,7 +2610,24 @@ function renderVPNServerFileControl(key, input) {
   return controls;
 }
 
+function updateVPNWizardNavigation() {
+  if (!vpnWizard) return;
+  const loading = vpnWizard.server && vpnWizard.serverFilesState === "loading";
+  const notReady = vpnWizard.server && vpnWizard.serverFilesState !== "ready";
+  const busy = vpnWizard.busy || configSaving || serviceRestarting;
+  $("vpn-wizard-next").disabled = !!(busy || notReady);
+  $("vpn-wizard-next").setAttribute("aria-busy", String(loading));
+  localText($("vpn-wizard-next"), () => t(loading ? "正在加载…" : "下一步"));
+  if (vpnWizard.filesNotice) vpnWizard.filesNotice.retry.disabled = !!(busy || loading);
+}
+
 async function loadVPNServerFiles(wizard) {
+  if (wizard !== vpnWizard || wizard.serverFilesState === "loading" || wizard.busy) return;
+  const {panel, message, retry} = wizard.filesNotice;
+  wizard.serverFilesState = "loading";
+  panel.hidden = false; retry.hidden = true; panel.classList.toggle("bad", false);
+  localText(message, () => t("正在读取服务端证书及文件路径，请稍候…"));
+  updateVPNWizardNavigation();
   try {
     const files = await api("vpn-server-files");
     if (wizard !== vpnWizard) return;
@@ -2626,8 +2641,13 @@ async function loadVPNServerFiles(wizard) {
         localText(field.upload, () => t(file.revision ? "上传覆盖" : "上传文件"));
       }
     }
+    wizard.serverFilesState = "ready"; panel.hidden = true;
   } catch (error) {
-    if (wizard === vpnWizard) vpnWizardResult(() => errorText(error), true);
+    if (wizard !== vpnWizard) return;
+    wizard.serverFilesState = "error"; retry.hidden = false; panel.classList.toggle("bad", true);
+    localText(message, () => t("证书及文件路径读取失败，请重试加载后继续。") + " · " + errorText(error));
+  } finally {
+    if (wizard === vpnWizard) updateVPNWizardNavigation();
   }
 }
 
@@ -2678,14 +2698,24 @@ function openVPNWizard() {
   const server = state.role === "server";
   if (!server) container.append(connection);
   const labels = server ? {...vpnServerWizardLabels, ...vpnServerMeshWizardLabels, ...vpnServerP2PWizardLabels} : vpnWizardLabels;
-  vpnWizard = {revision, server, labels, fields: new Map(), imports: new Map(), serverFiles: {}, account: null, busy: false};
-  if (server) renderVPNWizardOptionalSteps();
+  vpnWizard = {revision, server, labels, fields: new Map(), imports: new Map(), serverFiles: {}, serverFilesState:server ? "pending" : "ready", account: null, busy: false};
+  if (server) {
+    renderVPNWizardOptionalSteps();
+    const wizard = vpnWizard, panel = document.createElement("div"), message = document.createElement("p"), retry = document.createElement("button");
+    panel.className = "vpn-wizard-file-status"; panel.id = "vpn-wizard-file-status"; panel.hidden = true;
+    message.id = "vpn-wizard-file-message"; message.setAttribute("role", "status"); message.setAttribute("aria-live", "polite");
+    retry.id = "vpn-wizard-file-retry"; retry.type = "button"; retry.className = "secondary"; retry.hidden = true;
+    localText(retry, () => t("重试加载"));
+    retry.addEventListener("click", () => { if (wizard.serverFilesState === "error" && !configSaving && !serviceRestarting) return loadVPNServerFiles(wizard); });
+    panel.append(message, retry); container.append(panel); wizard.filesNotice = {panel, message, retry};
+    $("vpn-wizard-next").setAttribute("aria-describedby", message.id);
+  } else $("vpn-wizard-next").setAttribute("aria-describedby", "");
   localText($("vpn-wizard-intro"), () => t(server ? "配置服务端 VPN 的监听、认证和虚拟网络，可选配置服务节点组网及 P2P NAT 穿透。" : "按服务端提供的信息配置客户端 VPN。"));
   localText($("vpn-wizard-parameters-help"), () => t(server
     ? "至少配置一个监听地址。QUIC、TCP 和 WSS 需要证书和私钥，可复用现有 TLS 配置。上传会立即覆盖当前文件，包括代理共用的文件。证书与私钥必须配对后再应用。"
     : "导入的文件会立即保存到客户端配置目录，点击保存并应用后才会使用新路径。"));
   localText($("vpn-wizard-credentials-help"), () => t(server
-    ? "可新增 VPN 专用账号。仅使用共享密钥时可跳过；新增账号后，客户端需提供匹配的用户名和密码。账号会立即保存。"
+    ? "可直接跳过，稍后在“VPN 账号”中配置。跳过仅清除本步未保存的输入，不修改已有账号或认证要求；新增账号会立即保存。"
     : "服务端要求 VPN 账号时，请保存凭据后继续；仅使用共享密钥时可跳过。凭据保存后立即写入文件。"));
   localText($("vpn-wizard-finish-help"), () => t(server
     ? "应用后服务端会自动监听。应用时会一并应用磁盘上待生效的配置，可能中断现有连接。"
@@ -2974,7 +3004,7 @@ async function runVPNWizard(action, details) {
   const wizard = vpnWizard;
   const start = action === "apply-start";
   const testing = action === "test" || action === "address-test";
-  if (!wizard || wizard.busy || vpnAccountsBusy || configSaving || serviceRestarting ||
+  if (!wizard || wizard.busy || wizard.server && wizard.serverFilesState !== "ready" || vpnAccountsBusy || configSaving || serviceRestarting ||
       (start && vpnControlBusy) || (wizard.server && (start || testing)) ||
       state.role !== (wizard.server ? "server" : "client")) return;
   const controls = $("vpn-wizard").querySelectorAll("button, input, select");
@@ -3140,7 +3170,7 @@ async function runVPNWizard(action, details) {
 }
 
 function nextVPNWizardStep() {
-  if (!vpnWizard || vpnWizard.busy || configSaving || serviceRestarting) return;
+  if (!vpnWizard || vpnWizard.busy || configSaving || serviceRestarting || vpnWizard.server && vpnWizard.serverFilesState !== "ready") return;
   if (vpnWizard.step === 0) {
     for (const {file, secret} of vpnWizard.imports.values()) {
       if (file.value || secret?.value.trim()) {
@@ -3173,7 +3203,13 @@ function nextVPNWizardStep() {
 }
 $("vpn-wizard-next").addEventListener("click", nextVPNWizardStep);
 $("vpn-wizard-skip").addEventListener("click", () => {
-  if (!vpnWizard?.server || vpnWizard.busy || ![2, 3].includes(vpnWizard.step)) return;
+  if (!vpnWizard?.server || vpnWizard.busy || configSaving || serviceRestarting || ![1, 2, 3].includes(vpnWizard.step)) return;
+  if (vpnWizard.step === 1) {
+    $("vpn-wizard-user").value = $("vpn-wizard-password").value = "";
+    setConfigError($("vpn-wizard-user"), "");
+    setConfigError($("vpn-wizard-password"), "", $("vpn-wizard-password-error"));
+    return showVPNWizardStep(2);
+  }
   const choice = vpnWizard.optional[vpnWizard.step]; choice.value = "skip"; choice.fields.hidden = true;
   return nextVPNWizardStep();
 });

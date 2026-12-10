@@ -3025,7 +3025,7 @@ test("server wizard requires six password characters when adding an account", as
   const {context, elements} = await page();
   vm.runInContext(`
     state = {authenticated:true,role:"server"}; revision = "v1";
-    vpnWizard = {server:true,revision:"v1",fields:new Map(),imports:new Map(),busy:false};
+    vpnWizard = {server:true,revision:"v1",fields:new Map(),imports:new Map(),busy:false,serverFilesState:"ready"};
     renderVPNWizardAccount({path:"accounts.json",revision:"a1",accounts:[]});
   `,context);
   elements.get("vpn-wizard").querySelectorAll = () => [];
@@ -4276,4 +4276,105 @@ test("mesh addresses have one editor inside planner and errors reveal that edito
  vm.runInContext('configInputs[2].input.value="10.77.1.8";configInputs[2].input.dispatchEvent(new Event("input"))',context);
  await vm.runInContext('configInputs[2].saveButton.listeners.click()',context);
  assert.deepEqual(body.fields,{'vpn-mesh-ip':'10.77.1.8'});
+});
+
+test("server wizard can skip account creation with no accounts or with existing accounts",async()=>{
+ for(const accounts of [[],[{username:'existing-user'}]]){
+  const {context,elements,calls}=await optionalServerWizardPage();
+  await elements.get('vpn-wizard-next').listeners.click();
+  context.savedAccounts={revision:'accounts-original',accounts};
+  vm.runInContext('renderVPNWizardAccount(savedAccounts)',context);
+  assert.equal(elements.get('vpn-wizard-skip').hidden,false);
+  assert.match(elements.get('vpn-wizard-step').textContent,/VPN 账号（可选）/);
+  elements.get('vpn-wizard-user').value='unfinished-user';elements.get('vpn-wizard-password').value='x';
+  vm.runInContext('setConfigError($("vpn-wizard-password"),"too short",$("vpn-wizard-password-error"));setVPNWizardPasswordVisible(true)',context);
+  const count=calls.length;
+  await elements.get('vpn-wizard-skip').listeners.click();
+  assert.equal(vm.runInContext('vpnWizard.step',context),2);
+  assert.equal(elements.get('vpn-wizard-user').value,'');assert.equal(elements.get('vpn-wizard-password').value,'');
+  assert.equal(elements.get('vpn-wizard-password-error').hidden,true);
+  assert.equal(vm.runInContext('vpnWizard.account===savedAccounts',context),true);
+  assert.equal(calls.length,count);
+  await elements.get('vpn-wizard-back').listeners.click();
+  assert.equal(vm.runInContext('vpnWizard.step',context),1);
+  await elements.get('vpn-wizard-next').listeners.click();
+  assert.equal(vm.runInContext('vpnWizard.step',context),2);
+ }
+});
+
+test("skipping the server account step does not bypass final authentication validation",async()=>{
+ const {context,elements}=await optionalServerWizardPage();
+ await elements.get('vpn-wizard-next').listeners.click();
+ vm.runInContext('vpnWizard.busy=true',context);
+ await elements.get('vpn-wizard-skip').listeners.click();
+ assert.equal(vm.runInContext('vpnWizard.step',context),1);
+ vm.runInContext('vpnWizard.busy=false',context);
+ await elements.get('vpn-wizard-skip').listeners.click();
+ await elements.get('vpn-wizard-skip').listeners.click();
+ let validated=false,puts=0;
+ context.api=async(path,options)=>{
+  if(path==='vpn-server-validate'){validated=true;const e=new Error('Required VPN accounts are missing');e.fieldErrors={'vpn-require-account':'Required VPN accounts are missing'};throw e}
+  if(options?.method==='PUT')puts++;
+ };
+ await elements.get('vpn-wizard-skip').listeners.click();
+ assert.equal(validated,true);assert.equal(puts,0);
+ assert.equal(vm.runInContext('vpnWizard.step',context),1);
+ assert.match(elements.get('vpn-wizard-result').textContent,/Required VPN accounts/);
+});
+
+test("server wizard blocks Next until async certificate paths finish loading",async()=>{
+ const {context,elements}=await optionalServerWizardPage();
+ context.options.push(...[{key:'vpn-tls-cert',value:'/saved/server.pem'},{key:'vpn-tls-key',value:'/saved/server.key'}].map(f=>({...f,group:'独立 VPN'})));
+ vm.runInContext('renderConfigFields(options,{},"server")',context);
+ let resolveFiles;const delayed=new Promise(resolve=>resolveFiles=resolve);const requests=[];
+ context.api=async(path,options)=>{requests.push(path);if(path==='vpn-server-files')return delayed;if(path==='vpn-server-validate')return {ok:true};if(path==='vpn-accounts')return {revision:'a1',accounts:[]};throw new Error(path)};
+ const opening=vm.runInContext('openVPNWizard()',context);
+ assert.equal(elements.get('vpn-wizard-next').disabled,true);
+ assert.equal(elements.get('vpn-wizard-next')['aria-busy'],'true');
+ assert.match(elements.get('vpn-wizard-next').textContent,/加载/);
+ await elements.get('vpn-wizard-next').listeners.click();
+ assert.deepEqual(requests,['vpn-server-files']);
+ assert.equal(vm.runInContext('vpnWizard.step',context),0);
+ assert.equal(elements.get('vpn-wizard-result').hidden,true);
+ resolveFiles({'vpn-tls-cert':{path:'/saved/server.pem',revision:'cert1'},'vpn-tls-key':{path:'/saved/server.key',revision:'key1'}});
+ await opening;
+ assert.equal(elements.get('vpn-wizard-next').disabled,false);
+ assert.equal(elements.get('vpn-wizard-next')['aria-busy'],'false');
+ assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-tls-key").input.value',context),'/saved/server.key');
+ assert.equal(vm.runInContext('vpnWizard.filesNotice.panel.hidden',context),true);
+ await elements.get('vpn-wizard-next').listeners.click();
+ assert.equal(vm.runInContext('vpnWizard.step',context),1);
+});
+
+test("failed wizard path loading stays blocked and retries without duplicate requests or lost edits",async()=>{
+ const {context,elements}=await optionalServerWizardPage();
+ let attempts=0,resolveRetry;
+ const delayed=new Promise(resolve=>resolveRetry=resolve);
+ context.api=async(path)=>{assert.equal(path,'vpn-server-files');attempts++;if(attempts===1)throw new Error('request timed out');return delayed};
+ await vm.runInContext('openVPNWizard()',context);
+ assert.equal(elements.get('vpn-wizard-next').disabled,true);
+ assert.equal(vm.runInContext('vpnWizard.filesNotice.retry.hidden',context),false);
+ assert.match(vm.runInContext('vpnWizard.filesNotice.message.textContent',context),/读取失败.*request timed out/);
+ await elements.get('vpn-wizard-next').listeners.click();assert.equal(attempts,1);
+ vm.runInContext('vpnWizard.fields.get("vpn-quic-listen").input.value="0.0.0.0:9444"',context);
+ const retry=vm.runInContext('vpnWizard.filesNotice.retry.listeners.click()',context);
+ await vm.runInContext('vpnWizard.filesNotice.retry.listeners.click()',context);
+ assert.equal(attempts,2);assert.equal(elements.get('vpn-wizard-next').disabled,true);
+ resolveRetry({});await retry;
+ assert.equal(elements.get('vpn-wizard-next').disabled,false);
+ assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-quic-listen").input.value',context),'0.0.0.0:9444');
+});
+
+test("stale file responses cannot unlock a newly opened wizard",async()=>{
+ const {context,elements}=await optionalServerWizardPage();
+ let firstResolve,secondResolve,count=0;
+ const first=new Promise(resolve=>firstResolve=resolve),second=new Promise(resolve=>secondResolve=resolve);
+ context.api=async()=>++count===1?first:second;
+ const old=vm.runInContext('openVPNWizard()',context);
+ const current=vm.runInContext('openVPNWizard()',context);
+ firstResolve({});await old;
+ assert.equal(elements.get('vpn-wizard-next').disabled,true);
+ assert.equal(vm.runInContext('vpnWizard.serverFilesState',context),'loading');
+ secondResolve({});await current;
+ assert.equal(elements.get('vpn-wizard-next').disabled,false);
 });
