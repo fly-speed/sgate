@@ -279,6 +279,149 @@ function updateConfigSections(open = false) {
 }
 
 // 字段值由服务端解析；浏览器不解析或拼接 .cf，避免破坏引号、注释与密码。
+// Address planning edits drafts only. Never infer a new cluster envelope from a node number.
+function meshIPv4(value) {
+  const parts=String(value).split(".");
+  if(parts.length!==4||parts.some(p=>! /^(0|[1-9][0-9]{0,2})$/.test(p)||Number(p)>255))return null;
+  return parts.reduce((n,p)=>n*256+Number(p),0);
+}
+function meshPrefix(value) {
+  const parts=String(value).split("/"),ip=meshIPv4(parts[0]);
+  if(parts.length!==2||ip===null||! /^(0|[1-9][0-9]?)$/.test(parts[1]))return null;
+  const bits=Number(parts[1]);if(bits>32)return null;
+  const size=2**(32-bits);if(ip%size)return null;
+  return {start:ip,end:ip+size-1,bits};
+}
+function meshAddressConflicts(network,ip,nodes=[]) {
+  const prefix=meshPrefix(network),addr=meshIPv4(ip),conflicts=[];
+  for(const node of nodes){
+    if(node.self)continue;
+    const peer=meshPrefix(node.pool),peerIP=meshIPv4(node.ip);
+    if((prefix&&peer&&prefix.start<=peer.end&&peer.start<=prefix.end)||
+       (prefix&&peerIP!==null&&peerIP>=prefix.start&&peerIP<=prefix.end)||
+       (addr!==null&&peer&&addr>=peer.start&&addr<=peer.end)||
+       (addr!==null&&addr===peerIP))conflicts.push(node.id+" ("+(node.pool||node.ip)+")");
+  }
+  return conflicts;
+}
+function meshAddressPlan(envelope,number,nodes=[]) {
+  const overall=meshPrefix(envelope);
+  if(!overall||overall.bits!==16)return {error:t("简易分配需要规范的 /16 整体 VPN 网段；请先规划并手动设置 vpn-network，现有地址不会自动修改。")};
+  if(!/^[1-9][0-9]{0,2}$/.test(String(number))||Number(number)>254)return {error:t("节点编号须为 1～254 的整数。")};
+  const base=envelope.split(".").slice(0,2).join(".")+"."+Number(number);
+  const network=base+".0/24",ip=base+".1",conflicts=meshAddressConflicts(network,ip,nodes);
+  return {network,ip,clients:base+".2 – "+base+".254",conflicts,error:conflicts.length?t("地址与已知节点冲突：")+conflicts.join(", "):""};
+}
+function meshRecommendedNumber(envelope,nodes=[]) {
+  for(let number=1;number<=254;number++)if(!meshAddressPlan(envelope,number,nodes).error)return number;
+  return null;
+}
+function meshKnownNodes() { return previous?.health?.vpn?.mesh_nodes||[]; }
+function renderMeshAddressPlanner(parent, fields, wizard = false) {
+  const network = fields.get("vpn-mesh-network"), ip = fields.get("vpn-mesh-ip"), overall = fields.get("vpn-network");
+  if (!network || !ip || !overall) return;
+  const prefix = wizard ? "wizard" : "config";
+  const node = (tag, className, id) => {
+    const el = document.createElement(tag); el.className = className || "";
+    if (id) el.id = prefix + "-mesh-" + id;
+    return el;
+  };
+  const box = node("div", "mesh-address-planner", "address-planner");
+  const title = node("h4"), header = node("div", "mesh-address-header"), mode = node("select", "", "address-mode");
+  const number = node("input", "", "node-number"), simple = node("div", "mesh-address-simple", "address-simple");
+  const manual = node("div", "mesh-address-manual", "address-manual"), status = node("p", "muted", "address-status");
+  const preview = node("dl", "mesh-address-preview", "address-preview"), note = node("p", "muted"), limits = node("p", "muted mesh-address-limits");
+  const actions = node("div", "mesh-address-actions"), numberRow = node("div", "mesh-address-number-row");
+  const label = (text, input) => {
+    const el = node("label"), span = node("span"); localText(span, () => t(text)); el.append(span, input); return el;
+  };
+  const button = (text, action, id) => {
+    const b = node("button", "secondary", id); b.type = "button";
+    localText(b, () => t(text)); b.addEventListener("click", action); return b;
+  };
+  localText(title, () => t("节点地址分配"));
+  for (const [value, text] of [["simple", "简易地址分配"], ["manual", "高级手动配置"]]) {
+    const option = node("option"); option.value = value; localText(option, () => t(text)); mode.append(option);
+  }
+  mode.value = network.input.value || ip.input.value ? "manual" : "simple";
+  number.type = "number"; number.min = "1"; number.max = "254"; number.step = "1"; number.value = "1";
+  const current = meshPrefix(network.input.value), envelope = meshPrefix(overall.input.value);
+  if (current?.bits === 24 && envelope?.bits === 16 && current.start >= envelope.start && current.end <= envelope.end) {
+    const n = (current.start - envelope.start) / 256; if (n >= 1 && n <= 254) number.value = String(n);
+  }
+  const readOnly = () => [overall, network, ip].some(f => f.input.disabled || f.entry?.overridden || f.readOnly) || configSaving || serviceRestarting || wizard && vpnWizard?.busy;
+  const overridden = () => overall.overridden || overall.entry?.overridden;
+  const planFor = () => overridden() ? {error:t("vpn-network 由命令行覆盖，请核对实际整体网段并使用高级手动配置。")} : meshAddressPlan(overall.input.value, number.value, meshKnownNodes());
+  const overallValue = node("strong"), overallRow = node("div", "mesh-address-overall"), overallLabel = node("span");
+  localText(overallLabel, () => t("整体 VPN 网段"));
+  const locate = button("定位整体 VPN 网段", () => {
+    if (wizard) showVPNWizardStep(0); else { revealConfigSection("vpn"); revealConfigField(overall); }
+    overall.input.focus();
+  });
+  overallRow.append(overallLabel, overallValue, locate);
+  const previewValues = [];
+  for (const [text, key] of [["本节点地址段", "vpn-mesh-network"], ["本节点 VPN IP", "vpn-mesh-ip"], ["客户端地址范围", ""]]) {
+    const item = node("div"), term = node("dt"), value = node("dd"), caption = node("span"); localText(caption, () => t(text)); term.append(caption);
+    if (key) { const keyLabel = node("small"); keyLabel.textContent = key; term.append(keyLabel); }
+    item.append(term, value); preview.append(item); previewValues.push(value);
+  }
+  const update = () => {
+    const isSimple = mode.value === "simple", plan = planFor();
+    simple.hidden = !isSimple; manual.hidden = isSimple;
+    overallValue.textContent = overall.input.value || "—";
+    [plan.network, plan.ip, plan.clients].forEach((value, index) => previewValues[index].textContent = value || "—");
+    localText(note, () => t(isSimple
+      ? "选择节点编号预览 /24 网段，点击“填入地址草稿”后才会更新本节点地址。"
+      : "直接填写本节点地址段和 VPN IP；支持 /26 等自定义子网，VPN IP 留空时使用该子网第一个可用地址。"));
+    localText(status, () => isSimple ? plan.error || t("与当前已知节点无地址冲突。") : t("节点子网须位于整体 VPN 网段内，且不能与其它节点重叠；VPN IP 须属于本节点子网。"));
+    status.classList.toggle("bad", isSimple && !!plan.error); fill.hidden = !isSimple; fill.disabled = readOnly() || !!plan.error;
+  };
+  const recommend = button("推荐可用编号", () => {
+    if (overridden()) { update(); return; }
+    const value = meshRecommendedNumber(overall.input.value, meshKnownNodes());
+    if (value === null) {
+      localText(status, () => meshAddressPlan(overall.input.value, 1).error || t("没有可推荐的编号，请检查已知节点网段或使用高级手动配置。"));
+      status.classList.toggle("bad", true); return;
+    }
+    number.value = String(value); update();
+  }, "address-recommend");
+  const fill = button("填入地址草稿", () => {
+    const plan = planFor(); if (readOnly() || plan.error) { update(); return; }
+    for (const [field, value] of [[network, plan.network], [ip, plan.ip]]) {
+      field.input.value = value; field.input.dispatchEvent(new Event("input", {bubbles:true}));
+    }
+    update(); localText(status, () => t("已填入网段和 VPN IP 草稿；请检查后显式保存并应用。"));
+  }, "address-fill");
+  const check = button("检查当前地址冲突", () => {
+    const pool = meshPrefix(network.input.value), addr = meshIPv4(ip.input.value || ""), total = meshPrefix(overall.input.value);
+    const valid = pool && total && pool.bits >= total.bits && pool.bits <= 30 && pool.start >= total.start && pool.end <= total.end &&
+      (ip.input.value === "" || addr !== null && addr > pool.start && addr < pool.end);
+    const conflicts = meshAddressConflicts(network.input.value, ip.input.value, meshKnownNodes());
+    localText(status, () => !valid ? t("请检查 vpn-network、vpn-mesh-network 和 vpn-mesh-ip：节点子网须在整体范围内，VPN IP 须为节点子网内可用主机地址。") : conflicts.length ? t("地址与已知节点冲突：") + conflicts.join(", ") : t("与当前已知节点无地址冲突。"));
+    status.classList.toggle("bad", !valid || !!conflicts.length);
+    if (!valid && wizard) { mode.value = "manual"; simple.hidden = true; manual.hidden = false; (!pool ? network : ip).input.focus(); }
+  }, "address-check");
+  if (wizard) {
+    const example = node("p", "muted mesh-address-example");
+    localText(example, () => t("示例：整体网段 10.77.0.0/16，本节点地址段 10.77.0.64/26，VPN IP 10.77.0.65。其它节点使用不同且不重叠的子网。"));
+    manual.append(network.row, ip.row, example);
+    for (const field of [network, ip]) field.reveal = () => { mode.value = "manual"; update(); };
+  } else {
+    const help = node("p", "muted"); localText(help, () => t("当前地址保持不变，可直接编辑原始参数。")); manual.append(help);
+    for (const [text, field] of [["本节点地址段", network], ["本节点 VPN IP", ip]]) manual.append(button(text, () => { revealConfigField(field); field.input.focus(); }));
+  }
+  status.setAttribute("aria-live", "polite");
+  localText(limits, () => t("切换模式和推荐编号不修改地址；填写仅更新草稿，最后保存并应用后生效。冲突检查仅覆盖已知节点，未通告节点仍需协调地址。"));
+  header.append(title, label("地址分配方式", mode)); numberRow.append(label("节点编号", number), recommend);
+  simple.append(numberRow, preview); actions.append(fill, check);
+  box.append(header, overallRow, note, simple, manual, actions, status, limits); parent.append(box);
+  const refresh = () => { update(); fill.hidden = mode.value !== "simple"; };
+  number.addEventListener("keydown", event => { if (event.key === "Enter" && !event.isComposing) event.preventDefault(); });
+  mode.addEventListener("change", refresh); number.addEventListener("input", refresh);
+  for (const field of [overall, network, ip]) field.input.addEventListener("input", refresh);
+  refresh();
+}
+
 function renderConfigFields(fields, runtime, role) {
   configRole = role || state.role || "";
   if (configRole === "client") fields = fields.filter(field => field.key !== "server");
@@ -539,6 +682,10 @@ function renderConfigFields(fields, runtime, role) {
     }
     row.append(label, editor, actions);
     (subgroup || group).append(row);
+  }
+  if(configRole==="server"){
+    const target=configInputs.find(e=>e.key==="vpn-mesh-network")?.groups.at(-1);
+    if(target)renderMeshAddressPlanner(target,new Map(configInputs.map(entry=>[entry.key,entry])));
   }
   updateConfigSections();
   updateProxyMappingMode();
@@ -882,6 +1029,10 @@ function configRelationErrors(values) {
     const keys = ["admin_users_file", "admin_session_dir", "admin_setup_token_file"];
     if (new Set(keys.map((key) => values[key])).size < 3)
       fail(keys, t("账号、会话和初始化令牌的存储路径不能相同"));
+  }
+  if(values["vpn-mesh-network"] && (values["vpn-mesh-node-id"] || /^(true|1|t)$/i.test(values["vpn-mesh-enabled"]||"")) && !/^(false|0|f)$/i.test(values["vpn-mesh-enabled"]||"")) {
+    const conflicts=meshAddressConflicts(values["vpn-mesh-network"],values["vpn-mesh-ip"],meshKnownNodes());
+    if(conflicts.length)for(const key of ["vpn-mesh-network","vpn-mesh-ip"])errors.set(key,t("地址与已知节点冲突：")+conflicts.join(", "));
   }
   return errors;
 }
@@ -1552,21 +1703,42 @@ function addVPNManagedRow(model, data = {}) {
   if (row.probeResults) row.element.append(row.probeResults);
   row.removeButton=remove;model.rows.push(row);$("vpn-managed-file-rows").append(row.element);
 }
+function meshProbeDraftFields(model) {
+  return model.probeFields ? model.probeFields() : Object.fromEntries(configInputs
+    .filter(entry => ["vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key", "vpn-network", "vpn-mesh-network"].includes(entry.key))
+    .map(entry => [entry.key, entry.input.value]));
+}
+function appendMeshProbeFieldErrors(container, errors) {
+  for (const [key, message] of Object.entries(errors || {})) {
+    const entry = configInputs.find(item => item.key === key);
+    if (!entry || !["vpn-network", "vpn-mesh-network", "vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key"].includes(key)) continue;
+    const block = document.createElement("p"), detail = document.createElement("span"), locate = document.createElement("button");
+    localText(detail, () => key + " · " + t(message));
+    locate.type = "button"; locate.className = "secondary";
+    localText(locate, () => t("定位参数") + " · " + key);
+    locate.addEventListener("click", () => {
+      $("vpn-managed-file").close();
+      showAdminTab("configuration", entry.section || "vpn");
+      revealConfigField(entry); setConfigError(entry.input, t(message), entry.error);
+      entry.input.focus(); entry.input.scrollIntoView?.({block:"center"});
+    });
+    block.append(detail, locate); container.append(block);
+  }
+}
 async function probeVPNMeshRow(model, row) {
   if (model !== vpnManagedEditor || model.busy || row.probing || !model.rows.includes(row)) return;
   const id = row.inputs.id.value.trim(), raw = row.inputs.endpoints.value;
   const endpoints = raw.split(/[,\n]/).map(value => value.trim()).filter(Boolean);
   const generation = row.probeGeneration || 0;
+  const draftFields = JSON.stringify(meshProbeDraftFields(model));
   const current = () => model === vpnManagedEditor && model.rows.includes(row) && model.run === epoch &&
-    generation === (row.probeGeneration || 0) && id === row.inputs.id.value.trim() && raw === row.inputs.endpoints.value;
+    generation === (row.probeGeneration || 0) && id === row.inputs.id.value.trim() && raw === row.inputs.endpoints.value && draftFields === JSON.stringify(meshProbeDraftFields(model));
   row.probeResults.replaceChildren(); row.probeResults.hidden = false;
   const message = render => { const text = document.createElement("p"); localText(text, render); row.probeResults.replaceChildren(); row.probeResults.append(text); };
   if (!id || !endpoints.length || endpoints.length > 8) {
     message(() => t("请填写有效节点 ID 和 1～8 个 IPv4 外层端点（QUIC、UDP、TCP 或 WSS）")); return;
   }
-  const fields = model.probeFields ? model.probeFields() : Object.fromEntries(configInputs
-    .filter(entry => ["vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key"].includes(entry.key))
-    .map(entry => [entry.key, entry.input.value]));
+  const fields = meshProbeDraftFields(model);
   if(row.inputs.key?.value.trim())fields["vpn-mesh-peer-key"]=row.inputs.key.value.trim();
   row.probing = true; row.probeButton.disabled = true;
   localText(row.probeButton, () => t("探测中…"));
@@ -1578,25 +1750,26 @@ async function probeVPNMeshRow(model, row) {
     const list = document.createElement("ul");
     for (const target of result.results || []) {
       const item = document.createElement("li"); item.className = target.ok ? "good" : "bad";
-      localText(item, () => target.endpoint + " · " + t(target.ok ? "可达" : "探测未通过") + " · " + (target.stage || "transport").toUpperCase() +
+      localText(item, () => target.endpoint + " · " + t(target.ok ? (target.address_check === "passed" ? "端点与组网地址检查通过" : "可达") : "探测未通过") + " · " + (target.stage || "transport").toUpperCase() +
         " · " + target.elapsed_ms + " ms" + (target.error ? " · " + t(target.error) : ""));
-      if (target.ok && target.vpn_ip && target.node_network && target.vpn_network) {
+      if ((target.ok || target.address_check === "failed") && target.vpn_ip && target.node_network && target.vpn_network) {
         const addresses = document.createElement("dl"); addresses.className = "mesh-endpoint-addresses";
-        for (const [title, value] of [["节点 VPN IP", target.vpn_ip], [target.legacy ? "客户端地址池（旧静态模式）" : "节点地址段", target.node_network], ["整体 VPN 网段", target.vpn_network]]) {
+        for (const [title, value] of [["节点 VPN IP", target.vpn_ip], [target.legacy ? "客户端地址池（旧静态模式）" : "节点地址段", target.node_network], ["整体 VPN 网段", target.vpn_network], ...(target.local_vpn_network ? [["本节点整体 VPN 网段", target.local_vpn_network], ["本节点地址段", target.local_node_network]] : [])]) {
           const name = document.createElement("dt"), content = document.createElement("dd");
           localText(name, () => t(title)); content.textContent = value; addresses.append(name, content);
         }
         item.append(addresses);
-      } else if (target.ok) {
+      } else if (target.ok || target.address_check === "unavailable") {
         const unavailable = document.createElement("small");
         localText(unavailable, () => t(target.info_error || "对端未提供地址信息，可能需要升级服务端。")); item.append(unavailable);
       }
+      appendMeshProbeFieldErrors(item, target.field_errors);
       list.append(item);
     }
     const note = document.createElement("small");
-    localText(note, () => t("地址信息来自对端当前运行配置，并校验节点身份和地址格式。TCP/WSS 不验证 WebSocket 升级；探测验证接入授权，不验证路由，不保存配置，不建立组网会话。"));
+    localText(note, () => t("地址检查比较本节点当前填写的参数与对端运行配置，检查整体 VPN 网段一致性和双方节点网段重叠；命令行覆盖仍优先。检查通过不代表路由已连通。TCP/WSS 不验证 WebSocket 升级；探测不保存配置、不建立组网会话。"));
     row.probeResults.append(list, note);
-  } catch (error) { if (current()) message(() => errorText(error)); }
+  } catch (error) { if (current()) { message(() => errorText(error)); appendMeshProbeFieldErrors(row.probeResults, error.fieldErrors); } }
   finally { row.probing = false; row.probeButton.disabled = !!model.busy; localText(row.probeButton, () => t("探测连通性")); }
 }
 async function openVPNManagedFile(entry, onSaved = null, probeFields = null){
@@ -1624,8 +1797,13 @@ $("vpn-managed-file-add").addEventListener("click",()=>{if(vpnManagedEditor&&!vp
 $("vpn-managed-file-close").addEventListener("click",()=>{if(!vpnManagedEditor?.busy)$("vpn-managed-file").close()});
 $("vpn-managed-file").addEventListener("cancel",event=>{if(vpnManagedEditor?.busy)event.preventDefault()});
 $("vpn-managed-file").addEventListener("close",()=>{for(const row of vpnManagedEditor?.rows||[]){if(row.inputs.password)row.inputs.password.value="";if(row.inputs.key)row.inputs.key.value=""};vpnManagedEditor=null;$("vpn-managed-file-rows").replaceChildren()});
+// An input's Enter key must not activate the form's default Save button.
+// Keyboard activation remains available when the Save button itself is focused.
+$("vpn-managed-file-form").addEventListener("keydown",event=>{
+  if(event.key==="Enter"&&!event.isComposing&&event.target?.tagName==="INPUT")event.preventDefault();
+});
 $("vpn-managed-file-form").addEventListener("submit",async event=>{
-  event.preventDefault();const model=vpnManagedEditor;if(!model||model.busy)return;
+  event.preventDefault();const model=vpnManagedEditor;if(!model||model.busy||event.submitter!==$("vpn-managed-file-save"))return;
   if(!model.rows.length&&!model.access){localText($("vpn-managed-file-status"),()=>t("至少保留一个条目。"));return}
   model.busy=configSaving=true;setConfigBusy(true);
   for(const row of model.rows){for(const input of Object.values(row.inputs))input.disabled=true;row.removeButton.disabled=true;if(row.probeButton)row.probeButton.disabled=true}
@@ -1804,6 +1982,9 @@ function updateVPNProbeButton() {
   localAttr(p.button, "aria-label", label);
 }
 function invalidateVPNProbe() {
+  for (const row of vpnManagedEditor?.rows || []) if (row.probeResults) {
+    row.probeGeneration = (row.probeGeneration || 0) + 1; row.probeResults.hidden = true;
+  }
   const p=vpnProbeState;if(!p)return;p.version++;p.result.hidden=true;updateVPNProbeButton();
 }
 async function testVPNConnection() {
@@ -2066,7 +2247,7 @@ const vpnServerMeshWizardLabels = {
   "vpn-mesh-enabled": "开启服务节点组网", "vpn-mesh-node-id": "组网节点 ID",
   "vpn-mesh-network": "本节点地址段", "vpn-mesh-ip": "本节点 VPN IP", "vpn-mesh-relay": "允许本节点中继",
   "vpn-mesh-listen": "组网 QUIC 监听", "vpn-mesh-udp-listen": "组网 UDP 监听", "vpn-mesh-tcp-listen": "组网 TCP / WSS 监听",
-  "vpn-mesh-access-file": "本节点接入授权文件", "vpn-mesh-members-file": "组网成员文件", "vpn-mesh-ca": "组网 CA 证书", "vpn-mesh-cert": "组网节点证书", "vpn-mesh-key": "组网节点私钥",
+  "vpn-mesh-ca": "组网 CA 证书", "vpn-mesh-cert": "组网节点证书", "vpn-mesh-key": "组网节点私钥",
   "vpn-internet-egress": "客户端互联网出口",
 };
 const vpnServerP2PWizardLabels = {
@@ -2099,14 +2280,14 @@ function renderVPNWizardOptionalSteps() {
       const option = document.createElement("option"); option.value = value; localText(option, () => t(text)); choice.append(option);
     }
     choice.value = "skip";
-    localText(note, () => t("跳过不会关闭或修改已配置功能；填写的参数仅在最后保存并应用时启用。上传或在线编辑会立即写入文件。")); note.className = "muted";
+    localText(note, () => t(step === 2 ? "本步骤配置本节点的组网基础参数，不会自动开启组网。完成向导后，请前往 VPN 参数 → 服务节点组网，配置本节点接入授权文件和组网成员文件，再开启组网并应用。" : "跳过不会关闭或修改已配置功能；填写的参数仅在最后保存并应用时启用。上传或在线编辑会立即写入文件。")); note.className = "muted";
     fields.hidden = true; fields.className = "vpn-wizard-optional-fields";
     choice.addEventListener("change", () => {
       fields.hidden = choice.value !== "configure";
       if (choice.value === "configure") {
         const key = step === 2 ? "vpn-mesh-enabled" : "vpn-allow-client-to-client";
         const field = vpnWizard.fields.get(key);
-        if (field && !field.entry.overridden) field.input.value = "true";
+        if (step === 3 && field && !field.entry.overridden) field.input.value = "true";
         const peer = vpnWizard.fields.get("vpn-peer-listen");
         if (step === 3 && peer && !peer.entry.overridden && !peer.input.value) peer.input.value = "0.0.0.0:8446";
       }
@@ -2123,7 +2304,7 @@ function renderVPNWizardOptionalSteps() {
   }
 }
 const vpnServerWizardDefaults = {"vpn-udp-listen":"0.0.0.0:8445", "vpn-tcp-listen":"0.0.0.0:8444"};
-const vpnServerWizardFiles = new Set(["vpn-tls-cert", "vpn-tls-key", "vpn-key-file", "vpn-mesh-access-file", "vpn-mesh-members-file", "vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key", "vpn-turn-accounts-file"]);
+const vpnServerWizardFiles = new Set(["vpn-tls-cert", "vpn-tls-key", "vpn-key-file", "vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key", "vpn-turn-accounts-file"]);
 let vpnWizard = null;
 
 function setVPNWizardPasswordVisible(visible) {
@@ -2150,6 +2331,8 @@ function showVPNWizardStep(step) {
   $("vpn-wizard-apply").hidden = step !== finish;
   $("vpn-wizard-connection").hidden = !vpnWizard.watchConnection || step < finish;
   $("vpn-wizard-overview").hidden = step !== done;
+  $("vpn-wizard-mesh-reminder").hidden = !vpnWizard.server || step !== done;
+  $("vpn-wizard-mesh-settings").hidden = !vpnWizard.server || step !== done;
   $("vpn-wizard-result").hidden = true;
   const summary = $("vpn-wizard-optional-summary"); summary.replaceChildren(); summary.hidden = !vpnWizard.server;
   if (vpnWizard.server) for (const [stage, title] of [[2, "服务节点内网组网（可选）"], [3, "P2P NAT 穿透（可选）"]]) {
@@ -2191,6 +2374,7 @@ function showVPNWizardFieldErrors(error, fallbackKey) {
   for (const [key, message] of Object.entries(errors)) {
     const field = vpnWizard.fields.get(key);
     if (!field) continue;
+    field.reveal?.();
     for (const input of vpnWizardErrorInputs(key)) {
       setConfigError(input, t(message));
       if (!first && !input.hidden && input.type !== "hidden") first = input;
@@ -2555,6 +2739,7 @@ function openVPNWizard() {
       control.addEventListener("input", () => clearVPNWizardFieldError(key));
     }
   }
+  if(server)renderMeshAddressPlanner(vpnWizard.optional[2].fields,vpnWizard.fields,true);
   if (server) { const fields = vpnWizard.optional[3].fields; fields.append(fields.turn); }
   showVPNWizardStep(0);
   renderVPNWizardConnection(vpnControlHealth);
@@ -2876,6 +3061,12 @@ $("vpn-wizard-test").addEventListener("click", () => runVPNWizard("test"));
 $("vpn-wizard-apply").addEventListener("click", () => runVPNWizard("apply"));
 $("vpn-wizard-apply-start").addEventListener("click", () => runVPNWizard("apply-start"));
 $("vpn-wizard-overview").addEventListener("click", () => showAdminTab("overview"));
+$("vpn-wizard-mesh-settings").addEventListener("click", () => {
+  if (!vpnWizard?.server) return;
+  showAdminTab("configuration", "vpn");
+  const entry = configInputs.find(item => item.key === "vpn-mesh-access-file");
+  if (entry) { revealConfigField(entry); entry.input.focus(); entry.input.scrollIntoView?.({block:"center"}); }
+});
 bindVPNPasswordToggle($("vpn-wizard-password"), $("vpn-wizard-toggle-password"));
 $("vpn-wizard-password").addEventListener("input", () => {
   const password = $("vpn-wizard-password");
@@ -3314,6 +3505,49 @@ function renderVPNOverlay(v) {
  localText(summary,()=>t("服务端组网发送/接收：")+units(q.overlay_tx_ip_bytes||0)+" / "+units(q.overlay_rx_ip_bytes||0)+" · "+t("客户端直连发送/接收：")+units(q.direct_tx_ip_bytes||0)+" / "+units(q.direct_rx_ip_bytes||0)+" · "+t("换网恢复：")+(q.network_changes||0));container.append(summary);
  if(v.turn){const turn=document.createElement("p");turn.className="muted";turn.textContent="TURN · "+[v.turn.udp,v.turn.tcp,v.turn.tls].filter(Boolean).join(" / ")+" · "+v.turn.allocations;container.append(turn)}
 }
+// Rates are local link payload rates, not remote destination throughput.
+function meshTrafficRates(data, last) {
+ const before=new Map((last?.health?.vpn?.mesh_nodes||[]).map(n=>[n.id,n]));
+ const result=Object.create(null);
+ for(const node of data.health?.vpn?.mesh_nodes||[]){
+  const old=before.get(node.id),now=node.traffic,prev=old?.traffic;
+  const sample={time_ms:data.time_ms};result[node.id]=sample;
+  if(!node.online||node.hops!==1||!now||!prev||!now.generation||now.generation!==prev.generation||data.health.vpn.generation!==last?.health?.vpn?.generation||data.time_ms<=last.time_ms)continue;
+  const seconds=(data.time_ms-last.time_ms)/1000;
+  for(const [key,field] of [["meshTX","tx_ip_bytes"],["meshRX","rx_ip_bytes"]]){
+   sample[key]=Number.isFinite(now[field])&&Number.isFinite(prev[field])&&now[field]>=prev[field]?(now[field]-prev[field])/seconds:null;
+  }
+ }
+ return result;
+}
+function renderMeshTraffic(data,rates){
+ const box=$("vpn-mesh-traffic");if(!box)return;
+ box.replaceChildren();const vpn=data.health?.vpn;
+ box.hidden=!vpn?.enabled||vpn.role!=="server"||!vpn.mesh_nodes?.length;if(box.hidden)return;
+ const title=document.createElement("h3");localText(title,()=>t("服务节点实时流量"));box.append(title);
+ const summary=document.createElement("p");summary.className="muted";
+ const speed=v=>Number.isFinite(v)?units(v,true):t("采样中/未提供");
+ localText(summary,()=>t("发送")+" "+speed(rates?.meshTX)+" · "+t("接收")+" "+speed(rates?.meshRX)+t(" · 累计发送 ")+units(vpn.stats?.overlay_tx_ip_bytes||0)+t(" · 累计接收 ")+units(vpn.stats?.overlay_rx_ip_bytes||0));box.append(summary);
+ const table=document.createElement("table"),head=document.createElement("thead"),tr=document.createElement("tr");
+ for(const label of ["服务节点","连接状态","发送速率","接收速率","累计发送","累计接收"]){const th=document.createElement("th");localText(th,()=>t(label));tr.append(th)}head.append(tr);table.append(head);
+ const body=document.createElement("tbody");
+ for(const node of vpn.mesh_nodes.filter(n=>!n.self)){
+  const row=document.createElement("tr"),direct=node.online&&node.hops===1&&node.traffic;
+  const values=[()=>node.id+(node.ip?" / "+node.ip:""),()=>!node.online?t("离线"):node.hops>1?t("中继可达")+" · "+node.next_hop:(node.transport||"").toUpperCase(),()=>direct?speed(rates?.byMeshNode?.[node.id]?.meshTX):"—",()=>direct?speed(rates?.byMeshNode?.[node.id]?.meshRX):"—",()=>direct?units(node.traffic.tx_ip_bytes):"—",()=>direct?units(node.traffic.rx_ip_bytes):"—"];
+  for(const value of values){const td=document.createElement("td");localText(td,value);row.append(td)}body.append(row);
+ }
+ table.append(body);box.append(table);
+ const note=document.createElement("p");note.className="muted";localText(note,()=>t("按本节点收发方向统计 IP 负载，不含协议开销、探测与控制消息；包含中继转发。中继目的节点的流量计入下一跳链路，不重复计数。链路重连后该链路累计清零，VPN 重建后组网累计清零。"));box.append(note);
+}
+function renderMeshPeers(data){
+ const select=$("traffic-mesh-node"),selected=select.value||"";select.replaceChildren();
+ const add=(value,label)=>{const option=document.createElement("option");option.value=value;localText(option,label);select.append(option)};
+ add("",()=>t("全部相邻服务节点"));
+ const nodes=(data?.health?.vpn?.mesh_nodes||[]).filter(n=>!n.self);
+ for(const node of nodes)add(node.id,()=>node.id+(node.hops>1?" · "+t("中继可达"):!node.online?" · "+t("离线"):""));
+ if(selected&&!nodes.some(n=>n.id===selected))add(selected,()=>selected+t("（已离线）"));select.value=selected;
+}
+
 function renderVPNClients(v) {
  renderVPNOverlay(v);
  const container=$("vpn-clients");if(!container)return;
@@ -3339,6 +3573,7 @@ async function poll(run) {
     if (rates) {
       rates.byIP = peerTrafficRates(data, previous);
       rates.byVPNIP = vpnClientTrafficRates(data, previous);
+      rates.byMeshNode = meshTrafficRates(data, previous);
     }
     if (!rates && previous) points = []; // 重启或计数回退后清除上一进程的时间序列。
     previous = data;
@@ -3354,6 +3589,7 @@ async function poll(run) {
     localText($("vpn-queue-summary"),()=>vpnQueueObservationText(data.health?.vpn));
     if($("vpn-summary")) localText($("vpn-summary"), () => vpnObservationText(data.health?.vpn));
     renderVPNClients(data.health?.vpn);
+    renderMeshTraffic(data,rates);
     if($("quic-summary")) localText($("quic-summary"), () => quicObservationText(data));
     localText($("noise-observation"), () => noiseObservationText(data, rates));
     localText($("noise-activity"), () => noiseActivityText(data.noise_activity));
@@ -3449,15 +3685,28 @@ function renderTrafficPeers(data) {
     option(selected, () => peerLabel(selected) + t("（已离线）"));
   select.value = selected;
   renderVPNPeers(data);
+  renderMeshPeers(data);
   renderTrafficScope(data);
 }
 function renderTrafficScope(data = previous) {
+  const isMesh = $("traffic-source").value === "mesh";
+  $("traffic-mesh-node").hidden = !isMesh;
+  $("traffic-metric").hidden = isMesh;
+  $("noise-observation").hidden = isMesh;
+  $("noise-activity").hidden = isMesh;
+  $("traffic-filter-help").hidden = isMesh;
   const isVPN = $("traffic-source").value === "vpn";
   $("traffic-vpn-transport").hidden = !isVPN;
   $("traffic-vpn-ip").hidden = !isVPN || data?.health?.vpn?.role !== "server";
-  $("traffic-ip").hidden = isVPN;
-  $("traffic-ip").disabled = isVPN;
-  $("traffic-transport").hidden = isVPN || ["noise", "business"].includes($("traffic-metric").value);
+  $("traffic-ip").hidden = isVPN || isMesh;
+  $("traffic-ip").disabled = isVPN || isMesh;
+  $("traffic-transport").hidden = isMesh || isVPN || ["noise", "business"].includes($("traffic-metric").value);
+  if(isMesh){
+    const id=$("traffic-mesh-node").value,node=data?.health?.vpn?.mesh_nodes?.find(n=>n.id===id);
+    const stats=id?node?.traffic:data?.health?.vpn?.stats;
+    localText($("traffic-ip-summary"),()=> (id||t("全部相邻服务节点"))+t(" · 累计发送 ")+(id&&!stats?"—":units(stats?.[id?"tx_ip_bytes":"overlay_tx_ip_bytes"]||0))+t(" · 累计接收 ")+(id&&!stats?"—":units(stats?.[id?"rx_ip_bytes":"overlay_rx_ip_bytes"]||0))+(id&&node?.hops>1?" · "+t("流量计入下一跳链路")+" "+node.next_hop:""));
+    return;
+  }
   if (isVPN) {
     const ip = $("traffic-vpn-ip").hidden ? "" : $("traffic-vpn-ip").value;
     const client = data?.health?.vpn?.clients?.find((client) => client.vpn_ip === ip);
@@ -3479,6 +3728,10 @@ function renderTrafficScope(data = previous) {
     : t("全部连接 IP"));
 }
 function chartSamples() {
+  if($("traffic-source").value==="mesh"){
+    const id=$("traffic-mesh-node").value;
+    return id?points.map(p=>p.byMeshNode?.[id]||{time_ms:p.time_ms}):points;
+  }
   if ($("traffic-source").value === "vpn") {
     const ip = $("traffic-vpn-ip").hidden ? "" : $("traffic-vpn-ip").value;
     const transport = $("traffic-vpn-transport").value || "all";
@@ -3505,8 +3758,8 @@ function vpnChartSample(point, ip, transport) {
 function trafficTotals(data) {
   const vpn = data.health?.vpn?.stats;
   return {
-    tx: data.tx_bytes + (vpn?.tx_ip_bytes ?? 0) + (vpn?.noise_tx_bytes ?? 0),
-    rx: data.rx_bytes + (vpn?.rx_ip_bytes ?? 0) + (vpn?.noise_rx_bytes ?? 0),
+    tx: data.tx_bytes + (vpn?.tx_ip_bytes ?? 0) + (vpn?.noise_tx_bytes ?? 0) + (vpn?.overlay_tx_ip_bytes ?? 0),
+    rx: data.rx_bytes + (vpn?.rx_ip_bytes ?? 0) + (vpn?.noise_rx_bytes ?? 0) + (vpn?.overlay_rx_ip_bytes ?? 0),
   };
 }
 // 独立计算细分负载速率，不能从总流量曲线的高度推断噪音有无。
@@ -3535,7 +3788,7 @@ function trafficRates(data, last) {
     }
   }
   const vpnRates = {};
-  for (const [key, field] of [["vpnTX", "tx_ip_bytes"], ["vpnRX", "rx_ip_bytes"], ["vpnNoiseTX", "noise_tx_bytes"], ["vpnNoiseRX", "noise_rx_bytes"]]) {
+  for (const [key, field] of [["vpnTX", "tx_ip_bytes"], ["vpnRX", "rx_ip_bytes"], ["vpnNoiseTX", "noise_tx_bytes"], ["vpnNoiseRX", "noise_rx_bytes"], ["meshTX", "overlay_tx_ip_bytes"], ["meshRX", "overlay_rx_ip_bytes"]]) {
     const next = data.health?.vpn?.stats?.[field], before = last.health?.vpn?.stats?.[field];
     vpnRates[key] = Number.isFinite(next) && Number.isFinite(before) && next >= before && data.health?.vpn?.generation === last.health?.vpn?.generation ? (next - before) / seconds : null;
   }
@@ -3550,8 +3803,8 @@ function trafficRates(data, last) {
     vpnTotalRX,
     vpnRole: data.health?.vpn?.role,
     vpnTransport: data.health?.vpn?.transport,
-    totalTX: (tx ?? 0) + (vpnTotalTX ?? 0),
-    totalRX: (rx ?? 0) + (vpnTotalRX ?? 0),
+    totalTX: (tx ?? 0) + (vpnTotalTX ?? 0) + (vpnRates.meshTX ?? 0),
+    totalRX: (rx ?? 0) + (vpnTotalRX ?? 0) + (vpnRates.meshRX ?? 0),
     time_ms: data.time_ms,
     tx,
     rx,
@@ -3628,6 +3881,7 @@ function noiseActivityText(activity) {
   );
 }
 function chartMetric() {
+  if($("traffic-source").value==="mesh")return {keys:["meshTX","meshRX"],labels:["组网发送","组网接收"],title:t("服务节点组网带宽")};
   const metric = $("traffic-metric").value;
   if ($("traffic-source").value === "vpn") {
     switch (metric) {
@@ -3893,9 +4147,9 @@ function drawChart() {
   }
   drawChartHover(c, geometry, metric, max);
 }
-for (const id of ["traffic-source", "traffic-metric", "traffic-transport", "traffic-ip", "traffic-vpn-ip", "traffic-vpn-transport"]) {
+for (const id of ["traffic-source", "traffic-metric", "traffic-transport", "traffic-ip", "traffic-vpn-ip", "traffic-vpn-transport", "traffic-mesh-node"]) {
   $(id).addEventListener("change", () => {
-    if (id === "traffic-ip" || id === "traffic-vpn-ip") clearChartHover();
+    if (id === "traffic-ip" || id === "traffic-vpn-ip" || id === "traffic-mesh-node") clearChartHover();
     renderTrafficScope();
     drawChart();
   });

@@ -85,8 +85,11 @@ func (c *controller) validateServerVPN(fields map[string]string, parameters bool
 	if parameters {
 		return vpn.ValidateServerParameters(fs)
 	}
-	_, err := vpn.Prepare("server", fs)
-	return err
+	prepared, err := vpn.Prepare("server", fs)
+	if err != nil {
+		return err
+	}
+	return c.validateKnownMeshAddresses(prepared.Config.Mesh)
 }
 
 // Check mesh dependencies independently of unfinished VPN/proxy initialization.
@@ -99,6 +102,22 @@ func (c *controller) validateVPNMesh(path string) error {
 	if err := cli.Parse(fs, args); err != nil {
 		return err
 	}
-	_, err := vpn.MeshFromSettings(fs)
-	return err
+	mesh, err := vpn.MeshFromSettings(fs)
+	if err != nil {
+		return err
+	}
+	return c.validateKnownMeshAddresses(mesh)
+}
+
+func (c *controller) validateKnownMeshAddresses(mesh *vpn.MeshConfig) error {
+	if mesh == nil {
+		return nil
+	}
+	c.mu.Lock()
+	var worker *vpnWorker
+	if c.worker != nil {
+		worker = c.worker.vpn
+	}
+	c.mu.Unlock()
+	return vpn.ValidateKnownMeshAddresses(mesh, worker.snapshot().MeshNodes)
 }

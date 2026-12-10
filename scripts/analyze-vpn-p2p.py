@@ -95,7 +95,7 @@ def analyze(rows):
     relay_quiet = all(all(k in s for s in cumulative) and
                       len({s[k] for s in cumulative}) == 1
                       for k in ('tx_ip_bytes', 'rx_ip_bytes'))
-    return dict(rounds=len(pairs), integrity='PASS', directions=directions, samples=samples,
+    result = dict(rounds=len(pairs), integrity='PASS', directions=directions, samples=samples,
                 complete_vpn_path_observations=len(tcp_paths) == 2 * len(pairs),
                 observed_primary_connections_stable=bool(connections) and len(set(connections)) == 1,
                 observed_cumulative_counters_monotonic=monotonic,
@@ -119,6 +119,31 @@ def analyze(rows):
                 limitations=['Counter boundaries follow the log sampling interval and are approximate.',
                              'Mixed direct/relay traffic measures routing policy, not a pure P2P path.',
                              'Short Wi-Fi measurements cannot guarantee throughput on other LANs.'])
+
+    vpn_samples = [sample for sample in samples if sample['mode'] == 'vpn']
+    result['observed_direct_business_bytes_both_directions'] = bool(vpn_samples) and all(
+        sample['counter_deltas'].get('direct_tx_ip_bytes', 0) > 0 and
+        sample['counter_deltas'].get('direct_rx_ip_bytes', 0) > 0 for sample in vpn_samples)
+    generations = [(row.get(boundary) or {}).get('generation')
+                   for row in rows if row['mode'] == 'vpn'
+                   for boundary in ('before', 'after')]
+    result['observed_session_generations_stable'] = bool(generations) and all(generations) and len(set(generations)) == 1
+    # Throughput alone is insufficient: a fast relay or an incomplete snapshot
+    # must never count as verified P2P acceptance. Keep individual diagnostics.
+    required = ('complete_vpn_path_observations', 'observed_primary_connections_stable',
+                'observed_session_generations_stable', 'observed_direct_business_bytes_both_directions',
+                'observed_cumulative_counters_monotonic',
+                'observed_direct_queue_no_overflow', 'observed_primary_relay_quiet',
+                'observed_address_families_match', 'observed_physical_destinations_match',
+                'observed_physical_sources_match', 'observed_tcp_paths_direct',
+                'median_throughput_threshold_met', 'median_paired_throughput_threshold_met')
+    failed = [key for key in required if not result[key]]
+    if len(pairs) < 5:
+        failed.append('at_least_five_paired_rounds')
+    result['p2p_acceptance_failed_checks'] = failed
+    result['median_p2p_acceptance_passed'] = not failed
+    result['all_pairs_p2p_acceptance_passed'] = not failed and result['all_paired_samples_above_threshold']
+    return result
 
 
 def main():

@@ -127,7 +127,10 @@ func (c *controller) managementView() admin.View {
 		AppConfigPath: c.path,
 		Stats:         c.stats,
 		Validate: func(path string) error {
-			_, e := c.load(path)
+			next, e := c.load(path)
+			if e == nil && next.vpn != nil {
+				return c.validateKnownMeshAddresses(next.vpn.Config.Mesh)
+			}
 			return e
 		},
 		Apply:                c.apply,

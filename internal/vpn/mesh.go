@@ -32,20 +32,30 @@ type meshNetwork struct {
 	routes        atomic.Pointer[meshRouteTable]
 	dialTransport meshDialFunc
 }
+
+// MeshTrafficSnapshot counts IP payload on a direct neighbor link, excluding probes
+// and control traffic. A new generation starts when that link reconnects.
+type MeshTrafficSnapshot struct {
+	Generation uint64 `json:"generation"`
+	TX         uint64 `json:"tx_ip_bytes"`
+	RX         uint64 `json:"rx_ip_bytes"`
+}
+
 type MeshSnapshot struct {
-	Pool          string   `json:"pool,omitempty"`
-	Self          bool     `json:"self,omitempty"`
-	Relay         bool     `json:"relay,omitempty"`
-	TopologyKnown bool     `json:"topology_known,omitempty"`
-	Neighbors     []string `json:"neighbors,omitempty"`
-	ID            string   `json:"id"`
-	IP            string   `json:"ip"`
-	Endpoint      string   `json:"endpoint"`
-	Online        bool     `json:"online"`
-	Error         string   `json:"error,omitempty"`
-	Transport     string   `json:"transport,omitempty"`
-	NextHop       string   `json:"next_hop,omitempty"`
-	Hops          int      `json:"hops,omitempty"`
+	Traffic       *MeshTrafficSnapshot `json:"traffic,omitempty"`
+	Pool          string               `json:"pool,omitempty"`
+	Self          bool                 `json:"self,omitempty"`
+	Relay         bool                 `json:"relay,omitempty"`
+	TopologyKnown bool                 `json:"topology_known,omitempty"`
+	Neighbors     []string             `json:"neighbors,omitempty"`
+	ID            string               `json:"id"`
+	IP            string               `json:"ip"`
+	Endpoint      string               `json:"endpoint"`
+	Online        bool                 `json:"online"`
+	Error         string               `json:"error,omitempty"`
+	Transport     string               `json:"transport,omitempty"`
+	NextHop       string               `json:"next_hop,omitempty"`
+	Hops          int                  `json:"hops,omitempty"`
 }
 
 func (m *meshNetwork) close() {
@@ -106,6 +116,9 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 			snapshot.Online = true
 			snapshot.NextHop = route.next
 			snapshot.Hops = route.hops
+			if route.hops == 1 {
+				snapshot.Traffic = &MeshTrafficSnapshot{Generation: route.link.trafficGeneration, TX: route.link.trafficTX.Load(), RX: route.link.trafficRX.Load()}
+			}
 			snapshot.Transport = route.link.wire
 			snapshot.Endpoint = route.link.conn.RemoteAddr().String()
 		}

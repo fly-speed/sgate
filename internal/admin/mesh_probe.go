@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -27,7 +28,7 @@ func (h *Handler) testMeshEndpoints(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for key, value := range input.Fields {
-		if (key != "vpn-mesh-ca" && key != "vpn-mesh-cert" && key != "vpn-mesh-key" && key != "vpn-mesh-peer-key") || len(value) > 4095 || strings.ContainsAny(value, "\r\n\x00") {
+		if (key != "vpn-mesh-ca" && key != "vpn-mesh-cert" && key != "vpn-mesh-key" && key != "vpn-mesh-peer-key" && key != "vpn-network" && key != "vpn-mesh-network") || len(value) > 4095 || strings.ContainsAny(value, "\r\n\x00") {
 			problem(w, 400, "组网探测包含不支持的参数")
 			return
 		}
@@ -43,6 +44,15 @@ func (h *Handler) testMeshEndpoints(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	results, err := h.view.TestMeshEndpoints(ctx, input.ID, input.Endpoints, input.Fields)
 	if err != nil {
+		var invalid *vpn.ValidationError
+		if errors.As(err, &invalid) {
+			fields := map[string]string{}
+			for _, field := range invalid.Fields {
+				fields[field] = invalid.Message
+			}
+			reply(w, 400, map[string]any{"error": invalid.Message, "field_errors": fields})
+			return
+		}
 		problem(w, 400, "无法加载组网探测证书，请先配置可用的 CA、节点证书和私钥。")
 		return
 	}

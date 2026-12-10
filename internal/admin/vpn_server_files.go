@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -50,7 +51,8 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if _, err := h.readSession(r); err != nil {
+	session, err := h.readSession(r)
+	if err != nil {
 		problem(w, 401, "登录已过期，请重新登录")
 		return
 	}
@@ -202,6 +204,11 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer clear(data)
+	var before []byte
+	if input.Field == "vpn-mesh-members-file" && current != "" {
+		before, _ = regularRead(path, maxVPNServerFile)
+		defer clear(before)
+	}
 	if creating {
 		path, err = h.createVPNServerFile(input.Field, data)
 	} else {
@@ -218,7 +225,55 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 		h.vpnDraftFiles[path] = input.Field
 	}
 	h.credentialFilesPending = true
-	reply(w, 200, vpnServerFile{Path: path, Revision: digest([]byte(path + ":" + digest(data)))})
+	next := digest([]byte(path + ":" + digest(data)))
+	logVPNServerFileSave(input.Field, session.Username, r.RemoteAddr, creating, current, next, before, data)
+	reply(w, 200, vpnServerFile{Path: path, Revision: next})
+}
+
+// Record successful administrator writes without content, keys, cookies or CSRF
+// tokens. Log the transport peer rather than trusting forwarded IP headers.
+func logVPNServerFileSave(field, actor, peer string, created bool, previous, next string, before, after []byte) {
+	type relayChange struct {
+		ID     string `json:"id"`
+		Before bool   `json:"before"`
+		After  bool   `json:"after"`
+	}
+	changes := []relayChange{}
+	if field == "vpn-mesh-members-file" {
+		old, oldErr := vpn.DecodeMeshMembers(before)
+		current, err := vpn.DecodeMeshMembers(after)
+		if err == nil && (created || oldErr == nil) {
+			oldRelays, newRelays := map[string]bool{}, map[string]bool{}
+			for _, m := range old {
+				oldRelays[m.ID] = m.Relay
+			}
+			for _, m := range current {
+				newRelays[m.ID] = m.Relay
+			}
+			for id, value := range newRelays {
+				if oldRelays[id] != value {
+					changes = append(changes, relayChange{id, oldRelays[id], value})
+				}
+			}
+			for id, value := range oldRelays {
+				if _, exists := newRelays[id]; !exists && value {
+					changes = append(changes, relayChange{id, true, false})
+				}
+			}
+			sort.Slice(changes, func(i, j int) bool { return changes[i].ID < changes[j].ID })
+		}
+	}
+	record, _ := json.Marshal(struct {
+		Event            string        `json:"event"`
+		Field            string        `json:"field"`
+		Actor            string        `json:"actor"`
+		Peer             string        `json:"peer"`
+		Created          bool          `json:"created"`
+		PreviousRevision string        `json:"previous_revision"`
+		Revision         string        `json:"revision"`
+		RelayChanges     []relayChange `json:"relay_changes"`
+	}{"vpn_server_file_saved", field, actor, peer, created, previous, next, changes})
+	log.Printf("admin_audit %s", record)
 }
 
 // Imports with no readable configured file get a new private path. The wizard

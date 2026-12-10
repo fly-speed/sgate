@@ -22,7 +22,7 @@ func TestMeshProbeAPIAuthenticatesLimitsAndDoesNotSave(t *testing.T) {
 		}
 		return []vpn.MeshEndpointProbe{{Endpoint: endpoints[0], OK: true, Stage: "tls", ElapsedMS: 5}}, nil
 	}
-	body := map[string]any{"id": "node-b", "endpoints": []string{"tcp://127.0.0.1:8447"}, "fields": map[string]string{"vpn-mesh-ca": "draft-ca.pem"}}
+	body := map[string]any{"id": "node-b", "endpoints": []string{"tcp://127.0.0.1:8447"}, "fields": map[string]string{"vpn-mesh-ca": "draft-ca.pem", "vpn-network": "10.77.0.0/24", "vpn-mesh-network": "10.77.0.64/26"}}
 	if w := request(h, "POST", "/api/vpn-mesh-probe", body, nil, "", ""); w.Code != 401 {
 		t.Fatal(w.Code)
 	}
@@ -59,6 +59,13 @@ func TestMeshProbeAPIAuthenticatesLimitsAndDoesNotSave(t *testing.T) {
 	}
 	w := request(h, "POST", "/api/vpn-mesh-probe", body, cookie, csrf, "")
 	if w.Code != 400 || object(t, w)["error"] != "无法加载组网探测证书，请先配置可用的 CA、节点证书和私钥。" {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	h.view.TestMeshEndpoints = func(context.Context, string, []string, map[string]string) ([]vpn.MeshEndpointProbe, error) {
+		return nil, &vpn.ValidationError{Fields: []string{"vpn-mesh-network"}, Message: "本节点 vpn-mesh-network 必须是 vpn-network 范围内的规范 IPv4 子网。"}
+	}
+	w = request(h, "POST", "/api/vpn-mesh-probe", body, cookie, csrf, "")
+	if w.Code != 400 || object(t, w)["field_errors"].(map[string]any)["vpn-mesh-network"] == nil {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	h.view.Role = "client"

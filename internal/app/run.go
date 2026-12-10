@@ -20,6 +20,7 @@ import (
 	"sgate/internal/cli"
 	"sgate/internal/serviceconfig"
 	"sgate/internal/tunnel"
+	"sgate/internal/vpn"
 )
 
 var errStopTimeout = errors.New("proxy shutdown timed out")
@@ -181,6 +182,12 @@ func (c *controller) apply() error {
 	if e != nil {
 		return e
 	}
+	if c.role == "server" && next.vpn != nil && next.vpn.Config.Mesh != nil && c.worker != nil {
+		if err := vpn.ValidateKnownMeshAddresses(next.vpn.Config.Mesh, c.worker.vpn.snapshot().MeshNodes); err != nil {
+			return err
+		}
+	}
+
 	if c.isManaged() && next.listen != c.current.listen {
 		if c.role == "client" && c.worker != nil && c.worker.proxies != nil && !sameClientAddresses(next.listen, c.current.listen) {
 			return c.replaceClientMappings(next)

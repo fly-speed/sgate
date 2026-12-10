@@ -1,0 +1,1027 @@
+{
+  "date": "2026-12-10",
+  "target": "Ubuntu/Windows P2P >=90% paired bare-LAN throughput, both directions",
+  "target_achieved": false,
+  "unit": "Mbps application TCP throughput",
+  "directions": {
+    "upload": "Windows -> Ubuntu",
+    "download": "Ubuntu -> Windows"
+  },
+  "method": {
+    "bytes_each_direction": 8388608,
+    "ordering": "bare/vpn alternating by round",
+    "integrity": "SHA256 both directions",
+    "physical_baseline": "Same IPv6 source/destination as P2P TLS data endpoints; explicit Windows source binding",
+    "p2p_acceptance": "At least five complete paired rounds, ratios of medians and medians of paired ratios >=0.90 in BOTH directions, plus complete direct-path/session/counter evidence; every pair >=0.90 separately required for strict sample stability"
+  },
+  "completed_measurements_main_phases": 38,
+  "main_measurements_all_sha256_verified": true,
+  "stages": {
+    "baseline": {
+      "rounds": 5,
+      "integrity": "PASS",
+      "directions": {
+        "upload_mbps": {
+          "bare_median": 6.855456179439756,
+          "vpn_median": 5.26269808755286,
+          "bare_min": 3.8487241922860203,
+          "bare_max": 8.60062766292679,
+          "vpn_min": 4.2315546399678015,
+          "vpn_max": 7.137746328476201,
+          "ratio_of_medians": 0.7676656300912919,
+          "paired_ratios": [
+            0.9926663015090819,
+            1.060714952579097,
+            0.6118969793609187,
+            1.0381230950671927,
+            1.099469441964453
+          ],
+          "median_paired_ratio": 1.0381230950671927
+        },
+        "download_mbps": {
+          "bare_median": 12.593006396514864,
+          "vpn_median": 9.122528286195644,
+          "bare_min": 10.523904384750544,
+          "bare_max": 13.468879667883234,
+          "vpn_min": 7.905925457724136,
+          "vpn_max": 11.161709833908917,
+          "ratio_of_medians": 0.7244122649473377,
+          "paired_ratios": [
+            0.7244122649473377,
+            0.5994075980705068,
+            0.8153700848027723,
+            0.7048356340222622,
+            1.0302061505072693
+          ],
+          "median_paired_ratio": 0.7244122649473377
+        }
+      },
+      "complete_vpn_path_observations": true,
+      "observed_primary_connections_stable": true,
+      "observed_cumulative_counters_monotonic": true,
+      "observed_direct_queue_no_overflow": true,
+      "observed_primary_relay_quiet": true,
+      "observed_tcp_data_lanes": [
+        4
+      ],
+      "observed_striped_tcp_available": true,
+      "observed_address_families_match": true,
+      "observed_physical_destinations_match": true,
+      "observed_physical_sources_match": true,
+      "observed_tcp_paths_direct": true,
+      "observed_native_udp_available": true,
+      "median_throughput_threshold_met": false,
+      "median_paired_throughput_threshold_met": false,
+      "all_paired_samples_above_threshold": false,
+      "limitations": [
+        "Counter boundaries follow the log sampling interval and are approximate.",
+        "Mixed direct/relay traffic measures routing policy, not a pure P2P path.",
+        "Short Wi-Fi measurements cannot guarantee throughput on other LANs."
+      ],
+      "observed_direct_business_bytes_both_directions": true,
+      "observed_session_generations_stable": true,
+      "p2p_acceptance_failed_checks": [
+        "median_throughput_threshold_met",
+        "median_paired_throughput_threshold_met"
+      ],
+      "median_p2p_acceptance_passed": false,
+      "all_pairs_p2p_acceptance_passed": false,
+      "failed_samples": [],
+      "measurements": [
+        {
+          "round": 1,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 12.593006396514864,
+          "download_seconds": 5.3290582,
+          "finished_utc": "2026-12-10T04:22:15Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:52257",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 7.190479134453521,
+          "upload_seconds": 9.333017,
+          "verified_both_directions": true
+        },
+        {
+          "round": 1,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 9.122528286195644,
+          "download_seconds": 7.3563887,
+          "finished_utc": "2026-12-10T04:22:36Z",
+          "local_endpoint": "10.77.2.2:52264",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 7.137746328476201,
+          "upload_seconds": 9.4019682,
+          "verified_both_directions": true
+        },
+        {
+          "round": 2,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 7.905925457724136,
+          "download_seconds": 8.4884261,
+          "finished_utc": "2026-12-10T04:23:04Z",
+          "local_endpoint": "10.77.2.2:52271",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 4.7942423311130975,
+          "upload_seconds": 13.9978039,
+          "verified_both_directions": true
+        },
+        {
+          "round": 2,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 13.189564969101678,
+          "download_seconds": 5.0880271,
+          "finished_utc": "2026-12-10T04:23:28Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:52278",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 4.519821578319452,
+          "upload_seconds": 14.8476799,
+          "verified_both_directions": true
+        },
+        {
+          "round": 3,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 10.523904384750544,
+          "download_seconds": 6.3768029,
+          "finished_utc": "2026-12-10T04:23:48Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:52289",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 8.60062766292679,
+          "upload_seconds": 7.8027868,
+          "verified_both_directions": true
+        },
+        {
+          "round": 3,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 8.580876810650318,
+          "download_seconds": 7.8207467,
+          "finished_utc": "2026-12-10T04:24:13Z",
+          "local_endpoint": "10.77.2.2:52298",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 5.26269808755286,
+          "upload_seconds": 12.7517982,
+          "verified_both_directions": true
+        },
+        {
+          "round": 4,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 9.493346340282036,
+          "download_seconds": 7.069042,
+          "finished_utc": "2026-12-10T04:24:34Z",
+          "local_endpoint": "10.77.2.2:52305",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 7.116807387097511,
+          "upload_seconds": 9.4296305,
+          "verified_both_directions": true
+        },
+        {
+          "round": 4,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 13.468879667883234,
+          "download_seconds": 4.9825127,
+          "finished_utc": "2026-12-10T04:24:53Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:52312",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 6.855456179439756,
+          "upload_seconds": 9.7891172,
+          "verified_both_directions": true
+        },
+        {
+          "round": 5,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 10.834443017461055,
+          "download_seconds": 6.1940299,
+          "finished_utc": "2026-12-10T04:25:21Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:52319",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 3.8487241922860203,
+          "upload_seconds": 17.4366519,
+          "verified_both_directions": true
+        },
+        {
+          "round": 5,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 11.161709833908917,
+          "download_seconds": 6.0124179,
+          "finished_utc": "2026-12-10T04:25:47Z",
+          "local_endpoint": "10.77.2.2:52326",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 4.2315546399678015,
+          "upload_seconds": 15.859151,
+          "verified_both_directions": true
+        }
+      ]
+    },
+    "two-lanes1360": {
+      "rounds": 3,
+      "integrity": "PASS",
+      "directions": {
+        "upload_mbps": {
+          "bare_median": 5.566771787335366,
+          "vpn_median": 5.499348474741232,
+          "bare_min": 4.914991328859354,
+          "bare_max": 9.03604162487825,
+          "vpn_min": 5.254299069649963,
+          "vpn_max": 6.744831653850867,
+          "ratio_of_medians": 0.9878882563952909,
+          "paired_ratios": [
+            0.6086014986474045,
+            1.2116235246423495,
+            1.0690352674272885
+          ],
+          "median_paired_ratio": 1.0690352674272885
+        },
+        "download_mbps": {
+          "bare_median": 10.596038435581415,
+          "vpn_median": 9.27585334388494,
+          "bare_min": 10.089460495342411,
+          "bare_max": 14.458058478892138,
+          "vpn_min": 8.479158630850579,
+          "vpn_max": 10.804111936551436,
+          "ratio_of_medians": 0.8754076724313019,
+          "paired_ratios": [
+            1.0708314821728009,
+            0.8754076724313019,
+            0.5864659243998508
+          ],
+          "median_paired_ratio": 0.8754076724313019
+        }
+      },
+      "complete_vpn_path_observations": true,
+      "observed_primary_connections_stable": true,
+      "observed_cumulative_counters_monotonic": true,
+      "observed_direct_queue_no_overflow": true,
+      "observed_primary_relay_quiet": true,
+      "observed_tcp_data_lanes": [
+        2
+      ],
+      "observed_striped_tcp_available": true,
+      "observed_address_families_match": true,
+      "observed_physical_destinations_match": true,
+      "observed_physical_sources_match": true,
+      "observed_tcp_paths_direct": true,
+      "observed_native_udp_available": true,
+      "median_throughput_threshold_met": false,
+      "median_paired_throughput_threshold_met": false,
+      "all_paired_samples_above_threshold": false,
+      "limitations": [
+        "Counter boundaries follow the log sampling interval and are approximate.",
+        "Mixed direct/relay traffic measures routing policy, not a pure P2P path.",
+        "Short Wi-Fi measurements cannot guarantee throughput on other LANs."
+      ],
+      "observed_direct_business_bytes_both_directions": true,
+      "observed_session_generations_stable": true,
+      "p2p_acceptance_failed_checks": [
+        "median_throughput_threshold_met",
+        "median_paired_throughput_threshold_met",
+        "at_least_five_paired_rounds"
+      ],
+      "median_p2p_acceptance_passed": false,
+      "all_pairs_p2p_acceptance_passed": false,
+      "failed_samples": [],
+      "measurements": [
+        {
+          "round": 1,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 10.089460495342411,
+          "download_seconds": 6.6513828,
+          "finished_utc": "2026-12-10T04:31:51Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:65360",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 9.03604162487825,
+          "upload_seconds": 7.4267989,
+          "verified_both_directions": true
+        },
+        {
+          "round": 1,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 10.804111936551436,
+          "download_seconds": 6.2114188,
+          "finished_utc": "2026-12-10T04:32:12Z",
+          "local_endpoint": "10.77.2.2:65365",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 5.499348474741232,
+          "upload_seconds": 12.2030572,
+          "verified_both_directions": true
+        },
+        {
+          "round": 2,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 9.27585334388494,
+          "download_seconds": 7.2347914,
+          "finished_utc": "2026-12-10T04:32:32Z",
+          "local_endpoint": "10.77.2.2:65371",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 6.744831653850867,
+          "upload_seconds": 9.9496722,
+          "verified_both_directions": true
+        },
+        {
+          "round": 2,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 10.596038435581415,
+          "download_seconds": 6.3333919,
+          "finished_utc": "2026-12-10T04:32:54Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:65381",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 5.566771787335366,
+          "upload_seconds": 12.0552569,
+          "verified_both_directions": true
+        },
+        {
+          "round": 3,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 14.458058478892138,
+          "download_seconds": 4.6416235,
+          "finished_utc": "2026-12-10T04:33:14Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:65388",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 4.914991328859354,
+          "upload_seconds": 13.653913,
+          "verified_both_directions": true
+        },
+        {
+          "round": 3,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 8.479158630850579,
+          "download_seconds": 7.9145664,
+          "finished_utc": "2026-12-10T04:33:37Z",
+          "local_endpoint": "10.77.2.2:65395",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 5.254299069649963,
+          "upload_seconds": 12.772182,
+          "verified_both_directions": true
+        }
+      ]
+    },
+    "four-lanes1360": {
+      "rounds": 5,
+      "integrity": "PASS",
+      "directions": {
+        "upload_mbps": {
+          "bare_median": 5.805190277436651,
+          "vpn_median": 5.035778721661052,
+          "bare_min": 4.349659454658842,
+          "bare_max": 6.235920644591945,
+          "vpn_min": 4.223302568005258,
+          "vpn_max": 6.4448541011972535,
+          "ratio_of_medians": 0.8674614407100294,
+          "paired_ratios": [
+            0.97095016564613,
+            0.8075437467326165,
+            1.1289953958031869,
+            0.974151193134917,
+            0.8568924628783919
+          ],
+          "median_paired_ratio": 0.97095016564613
+        },
+        "download_mbps": {
+          "bare_median": 10.723905432824694,
+          "vpn_median": 10.154186003536307,
+          "bare_min": 10.522152673516347,
+          "bare_max": 17.95193593412451,
+          "vpn_min": 9.48313831030309,
+          "vpn_max": 11.985068898078648,
+          "ratio_of_medians": 0.946873885371598,
+          "paired_ratios": [
+            1.1176030013649385,
+            0.8950928658612606,
+            0.6376515593236654,
+            0.6013619817353044,
+            0.9650293355934484
+          ],
+          "median_paired_ratio": 0.8950928658612606
+        }
+      },
+      "complete_vpn_path_observations": true,
+      "observed_primary_connections_stable": true,
+      "observed_cumulative_counters_monotonic": true,
+      "observed_direct_queue_no_overflow": true,
+      "observed_primary_relay_quiet": true,
+      "observed_tcp_data_lanes": [
+        4
+      ],
+      "observed_striped_tcp_available": true,
+      "observed_address_families_match": true,
+      "observed_physical_destinations_match": true,
+      "observed_physical_sources_match": true,
+      "observed_tcp_paths_direct": true,
+      "observed_native_udp_available": true,
+      "median_throughput_threshold_met": false,
+      "median_paired_throughput_threshold_met": false,
+      "all_paired_samples_above_threshold": false,
+      "limitations": [
+        "Counter boundaries follow the log sampling interval and are approximate.",
+        "Mixed direct/relay traffic measures routing policy, not a pure P2P path.",
+        "Short Wi-Fi measurements cannot guarantee throughput on other LANs."
+      ],
+      "observed_direct_business_bytes_both_directions": true,
+      "observed_session_generations_stable": true,
+      "p2p_acceptance_failed_checks": [
+        "median_throughput_threshold_met",
+        "median_paired_throughput_threshold_met"
+      ],
+      "median_p2p_acceptance_passed": false,
+      "all_pairs_p2p_acceptance_passed": false,
+      "failed_samples": [],
+      "measurements": [
+        {
+          "round": 1,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 10.723905432824694,
+          "download_seconds": 6.2578754,
+          "finished_utc": "2026-12-10T04:34:31Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:65431",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 4.349659454658842,
+          "upload_seconds": 15.4285329,
+          "verified_both_directions": true
+        },
+        {
+          "round": 1,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 11.985068898078648,
+          "download_seconds": 5.5993724,
+          "finished_utc": "2026-12-10T04:34:56Z",
+          "local_endpoint": "10.77.2.2:65436",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 4.223302568005258,
+          "upload_seconds": 15.8901388,
+          "verified_both_directions": true
+        },
+        {
+          "round": 2,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 9.587357080637352,
+          "download_seconds": 6.9997251,
+          "finished_utc": "2026-12-10T04:35:18Z",
+          "local_endpoint": "10.77.2.2:65441",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 5.035778721661052,
+          "upload_seconds": 13.3264124,
+          "verified_both_directions": true
+        },
+        {
+          "round": 2,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 10.711019433064493,
+          "download_seconds": 6.265404,
+          "finished_utc": "2026-12-10T04:35:39Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:65447",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 6.235920644591945,
+          "upload_seconds": 10.761661,
+          "verified_both_directions": true
+        },
+        {
+          "round": 3,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 14.871975409832796,
+          "download_seconds": 4.5124378,
+          "finished_utc": "2026-12-10T04:35:57Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:65452",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 5.708485725588166,
+          "upload_seconds": 11.7559835,
+          "verified_both_directions": true
+        },
+        {
+          "round": 3,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 9.48313831030309,
+          "download_seconds": 7.0766514,
+          "finished_utc": "2026-12-10T04:36:17Z",
+          "local_endpoint": "10.77.2.2:65459",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 6.4448541011972535,
+          "upload_seconds": 10.4127825,
+          "verified_both_directions": true
+        },
+        {
+          "round": 4,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 10.795611769330339,
+          "download_seconds": 6.2163095,
+          "finished_utc": "2026-12-10T04:36:38Z",
+          "local_endpoint": "10.77.2.2:65465",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 5.7902379319014905,
+          "upload_seconds": 11.5900011,
+          "verified_both_directions": true
+        },
+        {
+          "round": 4,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 17.95193593412451,
+          "download_seconds": 3.7382522,
+          "finished_utc": "2026-12-10T04:36:56Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:58458",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 5.943880141713854,
+          "upload_seconds": 11.2904134,
+          "verified_both_directions": true
+        },
+        {
+          "round": 5,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 10.522152673516347,
+          "download_seconds": 6.3778645,
+          "finished_utc": "2026-12-10T04:37:16Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:58463",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 5.805190277436651,
+          "upload_seconds": 11.5601489,
+          "verified_both_directions": true
+        },
+        {
+          "round": 5,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 10.154186003536307,
+          "download_seconds": 6.6089851,
+          "finished_utc": "2026-12-10T04:37:38Z",
+          "local_endpoint": "10.77.2.2:58473",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 4.974423794310387,
+          "upload_seconds": 13.4907814,
+          "verified_both_directions": true
+        }
+      ]
+    },
+    "relay1360": {
+      "rounds": 3,
+      "integrity": "PASS",
+      "directions": {
+        "upload_mbps": {
+          "bare_median": 4.670069846596639,
+          "vpn_median": 2.5930319172818472,
+          "bare_min": 4.41271682482271,
+          "bare_max": 5.526319122423785,
+          "vpn_min": 2.4925941197427943,
+          "vpn_max": 2.6675846079662664,
+          "ratio_of_medians": 0.5552447827245123,
+          "paired_ratios": [
+            0.4827054950811983,
+            0.5552447827245123,
+            0.5648660946746655
+          ],
+          "median_paired_ratio": 0.5552447827245123
+        },
+        "download_mbps": {
+          "bare_median": 13.140162045161528,
+          "vpn_median": 2.4631126397210625,
+          "bare_min": 8.723239991222277,
+          "bare_max": 16.608877963071137,
+          "vpn_min": 2.4254761903694844,
+          "vpn_max": 2.4669408160329884,
+          "ratio_of_medians": 0.18744918298994875,
+          "paired_ratios": [
+            0.18458495276034997,
+            0.14830096561595843,
+            0.28280097974093765
+          ],
+          "median_paired_ratio": 0.18458495276034997
+        }
+      },
+      "complete_vpn_path_observations": true,
+      "observed_primary_connections_stable": true,
+      "observed_cumulative_counters_monotonic": true,
+      "observed_direct_queue_no_overflow": true,
+      "observed_primary_relay_quiet": false,
+      "observed_tcp_data_lanes": [
+        0
+      ],
+      "observed_striped_tcp_available": false,
+      "observed_address_families_match": false,
+      "observed_physical_destinations_match": false,
+      "observed_physical_sources_match": false,
+      "observed_tcp_paths_direct": false,
+      "observed_native_udp_available": false,
+      "median_throughput_threshold_met": false,
+      "median_paired_throughput_threshold_met": false,
+      "all_paired_samples_above_threshold": false,
+      "limitations": [
+        "Counter boundaries follow the log sampling interval and are approximate.",
+        "Mixed direct/relay traffic measures routing policy, not a pure P2P path.",
+        "Short Wi-Fi measurements cannot guarantee throughput on other LANs."
+      ],
+      "observed_direct_business_bytes_both_directions": false,
+      "observed_session_generations_stable": true,
+      "p2p_acceptance_failed_checks": [
+        "observed_direct_business_bytes_both_directions",
+        "observed_primary_relay_quiet",
+        "observed_address_families_match",
+        "observed_physical_destinations_match",
+        "observed_physical_sources_match",
+        "observed_tcp_paths_direct",
+        "median_throughput_threshold_met",
+        "median_paired_throughput_threshold_met",
+        "at_least_five_paired_rounds"
+      ],
+      "median_p2p_acceptance_passed": false,
+      "all_pairs_p2p_acceptance_passed": false,
+      "failed_samples": [],
+      "measurements": [
+        {
+          "round": 1,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 13.140162045161528,
+          "download_seconds": 5.1071565,
+          "finished_utc": "2026-12-10T04:38:13Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:58497",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 5.526319122423785,
+          "upload_seconds": 12.1435014,
+          "verified_both_directions": true
+        },
+        {
+          "round": 1,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 2.4254761903694844,
+          "download_seconds": 27.668325199999998,
+          "finished_utc": "2026-12-10T04:39:08Z",
+          "local_endpoint": "10.77.2.2:58502",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 2.6675846079662664,
+          "upload_seconds": 25.1571642,
+          "verified_both_directions": true
+        },
+        {
+          "round": 2,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 2.4631126397210625,
+          "download_seconds": 27.2455522,
+          "finished_utc": "2026-12-10T04:40:04Z",
+          "local_endpoint": "10.77.2.2:58509",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 2.5930319172818472,
+          "upload_seconds": 25.880462,
+          "verified_both_directions": true
+        },
+        {
+          "round": 2,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 16.608877963071137,
+          "download_seconds": 4.0405417,
+          "finished_utc": "2026-12-10T04:40:25Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:58519",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 4.670069846596639,
+          "upload_seconds": 14.3699915,
+          "verified_both_directions": true
+        },
+        {
+          "round": 3,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 8.723239991222277,
+          "download_seconds": 7.6931122,
+          "finished_utc": "2026-12-10T04:40:51Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:56129",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 4.41271682482271,
+          "upload_seconds": 15.2080604,
+          "verified_both_directions": true
+        },
+        {
+          "round": 3,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 2.4669408160329884,
+          "download_seconds": 27.2032728,
+          "finished_utc": "2026-12-10T04:41:48Z",
+          "local_endpoint": "10.77.2.2:55319",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 2.4925941197427943,
+          "upload_seconds": 26.9233019,
+          "verified_both_directions": true
+        }
+      ]
+    },
+    "return1280": {
+      "rounds": 3,
+      "integrity": "PASS",
+      "directions": {
+        "upload_mbps": {
+          "bare_median": 5.772995356225779,
+          "vpn_median": 5.127722254572101,
+          "bare_min": 5.634595825178277,
+          "bare_max": 7.113994269252525,
+          "vpn_min": 4.73385240164086,
+          "vpn_max": 5.572391161744069,
+          "ratio_of_medians": 0.8882255983528904,
+          "paired_ratios": [
+            0.6654282000339945,
+            0.9652512808164011,
+            0.9100426035277981
+          ],
+          "median_paired_ratio": 0.9100426035277981
+        },
+        "download_mbps": {
+          "bare_median": 11.401969150516662,
+          "vpn_median": 8.673511830361177,
+          "bare_min": 8.899321010493566,
+          "bare_max": 12.192577601410678,
+          "vpn_min": 7.809480091964672,
+          "vpn_max": 13.59157341398681,
+          "ratio_of_medians": 0.7607029729569257,
+          "paired_ratios": [
+            1.527259596317563,
+            0.6405110016327571,
+            0.7607029729569257
+          ],
+          "median_paired_ratio": 0.7607029729569257
+        }
+      },
+      "complete_vpn_path_observations": false,
+      "observed_primary_connections_stable": false,
+      "observed_cumulative_counters_monotonic": true,
+      "observed_direct_queue_no_overflow": true,
+      "observed_primary_relay_quiet": false,
+      "observed_tcp_data_lanes": [
+        3
+      ],
+      "observed_striped_tcp_available": true,
+      "observed_address_families_match": true,
+      "observed_physical_destinations_match": true,
+      "observed_physical_sources_match": false,
+      "observed_tcp_paths_direct": true,
+      "observed_native_udp_available": true,
+      "median_throughput_threshold_met": false,
+      "median_paired_throughput_threshold_met": false,
+      "all_paired_samples_above_threshold": false,
+      "limitations": [
+        "Counter boundaries follow the log sampling interval and are approximate.",
+        "Mixed direct/relay traffic measures routing policy, not a pure P2P path.",
+        "Short Wi-Fi measurements cannot guarantee throughput on other LANs."
+      ],
+      "observed_direct_business_bytes_both_directions": true,
+      "observed_session_generations_stable": true,
+      "p2p_acceptance_failed_checks": [
+        "complete_vpn_path_observations",
+        "observed_primary_connections_stable",
+        "observed_primary_relay_quiet",
+        "observed_physical_sources_match",
+        "median_throughput_threshold_met",
+        "median_paired_throughput_threshold_met",
+        "at_least_five_paired_rounds"
+      ],
+      "median_p2p_acceptance_passed": false,
+      "all_pairs_p2p_acceptance_passed": false,
+      "failed_samples": [],
+      "measurements": [
+        {
+          "round": 1,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 8.899321010493566,
+          "download_seconds": 7.5408971000000005,
+          "finished_utc": "2026-12-10T04:43:04Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:55587",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 7.113994269252525,
+          "upload_seconds": 9.4333593,
+          "verified_both_directions": true
+        },
+        {
+          "round": 1,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 13.59157341398681,
+          "download_seconds": 4.9375346,
+          "finished_utc": "2026-12-10T04:43:26Z",
+          "local_endpoint": "10.77.2.2:55793",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 4.73385240164086,
+          "upload_seconds": 14.1763744,
+          "verified_both_directions": true
+        },
+        {
+          "round": 2,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 7.809480091964672,
+          "download_seconds": 8.5932563,
+          "finished_utc": "2026-12-10T04:43:49Z",
+          "local_endpoint": "10.77.2.2:55802",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 5.572391161744069,
+          "upload_seconds": 12.0431,
+          "verified_both_directions": true
+        },
+        {
+          "round": 2,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 12.192577601410678,
+          "download_seconds": 5.5040752,
+          "finished_utc": "2026-12-10T04:44:09Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:55807",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 5.772995356225779,
+          "upload_seconds": 11.6246177,
+          "verified_both_directions": true
+        },
+        {
+          "round": 3,
+          "mode": "bare",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 11.401969150516662,
+          "download_seconds": 5.8857258,
+          "finished_utc": "2026-12-10T04:44:29Z",
+          "local_endpoint": "[240e:305:1bb9:7500:bded:438c:d094:a1cc]:55812",
+          "remote_endpoint": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "[240e:305:1bb9:7500:12e5:2502:f13e:edb8]:29101",
+          "upload_mbps": 5.634595825178277,
+          "upload_seconds": 11.9101469,
+          "verified_both_directions": true
+        },
+        {
+          "round": 3,
+          "mode": "vpn",
+          "bytes_each_direction": 8388608,
+          "download_mbps": 8.673511830361177,
+          "download_seconds": 7.7372194,
+          "finished_utc": "2026-12-10T04:44:52Z",
+          "local_endpoint": "10.77.2.2:55817",
+          "remote_endpoint": "10.77.1.2:29101",
+          "sha256": "cad65a1f46032f6d4ecf9086f0093778849d5ece5a6722471600fd02c80ee025",
+          "target": "10.77.1.2:29101",
+          "upload_mbps": 5.127722254572101,
+          "upload_seconds": 13.0874608,
+          "verified_both_directions": true
+        }
+      ]
+    }
+  },
+  "experimental_notes": [
+    "Initial MTU1360 series interrupted by administrative login rate limit; rounds 2/3 potentially overlapped SCP and were predeclared excluded, raw data retained; not used for acceptance.",
+    "Persistent authenticated sampling session fixed the harness; no rate limit or certificate verification disabled.",
+    "MTU1280 return phase round 1 mixed direct/relay, missing initial path; actual three TLS lanes thereafter. Diagnostic only, cannot establish pure four-lane MTU effect.",
+    "Two-lane cap was test-only Go overlay and withdrawn. No demonstrated repeatable bidirectional performance gain was promoted."
+  ],
+  "mesh_relay_deltas": [
+    {
+      "node": "A",
+      "mesh": [
+        {
+          "peer": "server-b",
+          "generation_stable": true,
+          "tx_ip_bytes_delta": 27793672,
+          "rx_ip_bytes_delta": 27335924
+        }
+      ]
+    },
+    {
+      "node": "B",
+      "mesh": [
+        {
+          "peer": "server-a",
+          "generation_stable": true,
+          "tx_ip_bytes_delta": 28845941,
+          "rx_ip_bytes_delta": 27793672
+        }
+      ]
+    }
+  ],
+  "final": {
+    "vpn_network": "10.77.0.0/16",
+    "ubuntu_vpn_ip": "10.77.1.2",
+    "windows_vpn_ip": "10.77.2.2",
+    "mtu_all_four_nodes": 1280,
+    "p2p_policy": "auto/all, up to four TLS lanes; actual final observation three lanes/direct",
+    "physical_default_routes_unchanged": true,
+    "ubuntu_binary_sha256": "110486e199af9953790f574d4221dee5a6456efd5b80f6ec25d6e569b72a62e0",
+    "windows_original_process_retained": true
+  },
+  "cleanup": {
+    "linux": {
+      "iptables_owned_rules": [],
+      "ip6tables_owned_rules": [],
+      "nft_owned_references": [],
+      "listeners_29101": [],
+      "restore_timer": "inactive",
+      "temporary_binaries_removed": true,
+      "admin_cookie_removed": true
+    },
+    "windows": {
+      "agent_completed": true,
+      "temporary_traffic_exe_exists": false,
+      "client_pid": 1884,
+      "client_running": true,
+      "verification": "Observed Administrator PowerShell SGATE_THROUGHPUT_COMPLETE; Test-Path temporary traffic.exe False; Get-Process sgate-client PID 1884"
+    },
+    "mac": {
+      "temporary_transfer_28480_closed": true,
+      "connect_errno": 61
+    }
+  },
+  "builds": {
+    "traffic-linux": "9283fd6d0ce0975621fdaff9fd2fb9cc0ba938747be1245f0b29094cf1d24da6",
+    "traffic.exe": "284eff47eea5e04c7aa03d102c1fc1e355ab972cc05b7bfbfd571dab66d0868a",
+    "client-two-lanes": "cf70d1aea2165f7d8b8c8151f26bdfb70c6efb9599ce4e0bf6a0b3c4a748ad4a",
+    "client-four-lanes": "110486e199af9953790f574d4221dee5a6456efd5b80f6ec25d6e569b72a62e0",
+    "original-linux-client": "623d0cc9a8bc19408c416fe3ebb51ee52fcadf3bd1358859764b83b592ab5980",
+    "two_lane_change": "test-only Go overlay: min(4, remote.TCPDataLanes) -> min(2, remote.TCPDataLanes), no change to certificate pinning, endpoint binding, ACK lane or queue limits"
+  }
+}

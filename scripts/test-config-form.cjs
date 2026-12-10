@@ -47,7 +47,8 @@ async function page() {
         return !event.defaultPrevented;
       },
       addEventListener(name, fn) {
-        this.listeners[name] = fn;
+        const previous = this.listeners[name];
+        this.listeners[name] = previous ? (...args) => { previous(...args); return fn(...args); } : fn;
       },
       reportValidity() {
         this.reported = true;
@@ -78,6 +79,9 @@ async function page() {
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../web/admin/i18n.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../web/admin/app.js"), "utf8"), context);
+  vm.runInContext('function plannerControl(id) { return document.querySelectorAll("*").filter(el => el.id === id).at(-1); }', context);
+  // The submit button exists in the real static document before any submit event.
+  vm.runInContext('$("vpn-managed-file-save")', context);
   await new Promise(setImmediate);
   context.fields = [
     {
@@ -3568,7 +3572,7 @@ test("TURN online editor keeps existing passwords on the server and saves added 
  assert.equal(model.rows[0].inputs.password.value,"");assert.equal(model.rows[0].inputs.username.readOnly,true);
  elements.get("vpn-managed-file-add").listeners.click();
  model.rows[1].inputs.username.value="bob";model.rows[1].inputs.password.value="temporary-test-password";
- await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
+ await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){},submitter:elements.get("vpn-managed-file-save")});
  assert.deepEqual(calls[0],{field:"vpn-turn-accounts-file",revision:"v1",users:[{username:"alice",password:"",keep_password:true},{username:"bob",password:"temporary-test-password",keep_password:false}]});
  assert.equal(dialog.open,false);assert.equal(elements.get("vpn-managed-file-rows").children.length,0);
 });
@@ -3582,7 +3586,7 @@ test("mesh editor reopens its saved draft and rejects manually changed paths", a
  const row=vm.runInContext('vpnManagedEditor.rows[0]',context);
  for(const [key,value] of Object.entries({id:"server-a",endpoints:"quic://192.0.2.10:8447, tcp://192.0.2.10:8447"}))row.inputs[key].value=value;
  row.inputs.relay.checked=true;
- await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
+ await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){},submitter:elements.get("vpn-managed-file-save")});
  assert.equal(saved.create,true);assert.deepEqual(saved.members,[{id:"server-a",endpoints:["quic://192.0.2.10:8447","tcp://192.0.2.10:8447"],relay:true,key:"",keep_key:false}]);
  assert.equal(vm.runInContext('configInputs[0].input.value',context),"/config/members-1.json");
  context.api=async(path,options)=>{
@@ -3591,7 +3595,7 @@ test("mesh editor reopens its saved draft and rejects manually changed paths", a
  };
  await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
  assert.equal(vm.runInContext('vpnManagedEditor.rows[0].inputs.id.value',context),"server-a");
- await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
+ await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){},submitter:elements.get("vpn-managed-file-save")});
  assert.equal(saved.path,"/config/members-1.json");assert.equal(saved.revision,"v1");assert.equal(saved.create,undefined);assert.equal(saved.members[0].keep_key,true);
  vm.runInContext('configInputs[0].input.value="/arbitrary.json"',context);
  context.api=()=>{throw new Error("must not open manually changed path")};
@@ -3736,6 +3740,8 @@ async function optionalServerWizardPage(existing = false) {
 test("server wizard skips optional mesh and P2P without saving their drafts or changing existing features",async()=>{
   for (const existing of [false, true]) {
   const {context,elements,calls}=await optionalServerWizardPage(existing);
+  assert.equal(vm.runInContext('vpnWizard.fields.has("vpn-mesh-access-file")||vpnWizard.fields.has("vpn-mesh-members-file")',context),false);
+  assert.equal(elements.get("vpn-wizard-mesh-reminder").hidden,true);
   const next=elements.get("vpn-wizard-next").listeners.click;
   await next();await next();
   assert.equal(vm.runInContext('vpnWizard.step',context),2);
@@ -3751,17 +3757,22 @@ test("server wizard skips optional mesh and P2P without saving their drafts or c
   assert.deepEqual(calls.find(([path])=>path==="config")[1].fields,{});
   assert.equal(vm.runInContext('vpnWizard.step',context),5);
   assert.equal(elements.get("vpn-wizard-overview").hidden,false);
+  assert.equal(elements.get("vpn-wizard-mesh-reminder").hidden,false);
+  assert.equal(elements.get("vpn-wizard-mesh-settings").hidden,false);
+  await elements.get("vpn-wizard-mesh-settings").listeners.click();
+  const entry=vm.runInContext('configInputs.find(item=>item.key==="vpn-mesh-access-file")',context);
+  assert.equal(entry.input.focused,true);assert.ok(entry.groups.every(group=>group.open));
   }
 });
 
 test("server wizard configures mesh and P2P, locates optional errors and retains drafts when going back",async()=>{
   const {context,elements}=await optionalServerWizardPage();
-  vm.runInContext('showVPNWizardStep(2);vpnWizard.optional[2].value="configure";vpnWizard.optional[2].listeners.change();vpnWizard.fields.get("vpn-mesh-node-id").input.value="node-a";vpnWizard.fields.get("vpn-mesh-members-file").input.value="members.json"',context);
+  vm.runInContext('showVPNWizardStep(2);vpnWizard.optional[2].value="configure";vpnWizard.optional[2].listeners.change();vpnWizard.fields.get("vpn-mesh-node-id").input.value="node-a"',context);
   await elements.get("vpn-wizard-next").listeners.click();
   assert.equal(vm.runInContext('vpnWizard.step',context),3);
   vm.runInContext('vpnWizard.optional[3].value="configure";vpnWizard.optional[3].listeners.change()',context);
   let edits=JSON.parse(vm.runInContext('JSON.stringify(vpnWizardEdits())',context));
-  assert.equal(edits["vpn-mesh-enabled"],"true");assert.equal(edits["vpn-mesh-node-id"],"node-a");
+  assert.equal(edits["vpn-mesh-enabled"],undefined);assert.equal(edits["vpn-mesh-node-id"],"node-a");
   assert.equal(edits["vpn-allow-client-to-client"],"true");assert.equal(edits["vpn-peer-listen"],"0.0.0.0:8446");
   const fail=new Error("invalid member identity");fail.fieldErrors={"vpn-mesh-node-id":"identity mismatch"};context.failure=fail;
   vm.runInContext('showVPNWizardFieldErrors(failure)',context);
@@ -3777,7 +3788,7 @@ test("server wizard configures mesh and P2P, locates optional errors and retains
   assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-mesh-node-id").input.value',context),"node-a");
 });
 
-for(const managedKey of ["vpn-turn-accounts-file","vpn-mesh-access-file","vpn-mesh-members-file"]) test(`server wizard ${managedKey} reopens saved draft without applying settings`,async()=>{
+for(const managedKey of ["vpn-turn-accounts-file"]) test(`server wizard ${managedKey} reopens saved draft without applying settings`,async()=>{
   const {context,elements,calls}=await optionalServerWizardPage();
   context.api=async(path,options)=>{
     const body=options?JSON.parse(options.body):null;calls.push([path,body]);
@@ -3790,11 +3801,11 @@ for(const managedKey of ["vpn-turn-accounts-file","vpn-mesh-access-file","vpn-me
   context.managedKey=managedKey;
   await vm.runInContext('vpnWizard.fields.get(managedKey).row.children[1].children[3].listeners.click()',context);
   vm.runInContext('for(const [key,input] of Object.entries(vpnManagedEditor.rows[0].inputs))input.value=key==="username"?"turn-user":key==="password"?"temporary-password":key==="id"?"node-b":key==="ip"?"192.0.2.20":key==="key"?"a1".repeat(32):key==="endpoints"?"tcp://192.0.2.20:8447":""',context);
-  await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
+  await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){},submitter:elements.get("vpn-managed-file-save")});
   assert.equal(vm.runInContext('vpnWizard.fields.get(managedKey).input.value',context),"/srv/new-turn.json");
   await vm.runInContext('vpnWizard.fields.get(managedKey).row.children[1].children[3].listeners.click()',context);
   assert.equal(dialog.open,true);
-  await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
+  await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){},submitter:elements.get("vpn-managed-file-save")});
   assert.equal(calls.at(-1)[1].path,"/srv/new-turn.json");
   assert.equal(calls.at(-1)[1].create,undefined);
   assert.equal(calls.some(([path])=>path==="config"),false);
@@ -3804,7 +3815,7 @@ for(const managedKey of ["vpn-turn-accounts-file","vpn-mesh-access-file","vpn-me
 
 async function meshProbeEditorPage() {
  const state=await page(),{context,elements}=state;
- context.fields=[{key:"vpn-mesh-members-file",value:""},{key:"vpn-mesh-ca",value:"draft-ca.pem"},{key:"vpn-mesh-cert",value:"draft-cert.pem"},{key:"vpn-mesh-key",value:"draft-key.pem"}].map(field=>({...field,group:"独立 VPN"}));
+ context.fields=[{key:"vpn-mesh-members-file",value:""},{key:"vpn-network",value:"10.89.0.0/16"},{key:"vpn-mesh-network",value:"10.89.1.0/24"},{key:"vpn-mesh-ca",value:"draft-ca.pem"},{key:"vpn-mesh-cert",value:"draft-cert.pem"},{key:"vpn-mesh-key",value:"draft-key.pem"}].map(field=>({...field,group:"独立 VPN"}));
  vm.runInContext('renderConfigFields(fields,{},"server");drawChart=()=>{}',context);
  const dialog=vm.runInContext('$("vpn-managed-file")',context);dialog.showModal=()=>{dialog.open=true};dialog.close=()=>{dialog.open=false;dialog.listeners.close()};
  context.api=async()=>({path:"",members:[{id:"server-b",endpoints:["quic://192.0.2.20:8447","tcp://192.0.2.20:8447"]}]});
@@ -3818,7 +3829,7 @@ test("mesh endpoint probe uses member drafts and certificates without saving and
  context.api=async(path,options)=>{calls.push([path,JSON.parse(options.body)]);return {results:[{endpoint:"quic://192.0.2.20:8447",transport:"quic",stage:"quic",ok:true,elapsed_ms:12,vpn_ip:"10.89.2.1",node_network:"10.89.2.0/24",vpn_network:"10.89.0.0/16"},{endpoint:"tcp://192.0.2.20:8447",transport:"tcp",stage:"tls",ok:false,elapsed_ms:3,error:"certificate mismatch"}]}};
  await row.probeButton.listeners.click();
  assert.equal(calls.length,1);assert.equal(calls[0][0],"vpn-mesh-probe");
- assert.deepEqual(calls[0][1],{id:"server-b",endpoints:["quic://192.0.2.20:8447","tcp://192.0.2.20:8447"],fields:{"vpn-mesh-ca":"draft-ca.pem","vpn-mesh-cert":"draft-cert.pem","vpn-mesh-key":"draft-key.pem"}});
+ assert.deepEqual(calls[0][1],{id:"server-b",endpoints:["quic://192.0.2.20:8447","tcp://192.0.2.20:8447"],fields:{"vpn-network":"10.89.0.0/16","vpn-mesh-network":"10.89.1.0/24","vpn-mesh-ca":"draft-ca.pem","vpn-mesh-cert":"draft-cert.pem","vpn-mesh-key":"draft-key.pem"}});
  assert.equal(row.probeResults.children[0].children.length,2);
  assert.match(row.probeResults.children[0].children[0].textContent,/可达.*12 ms/);
  assert.match(row.probeResults.children[0].children[1].textContent,/探测未通过.*certificate mismatch/);
@@ -3871,18 +3882,18 @@ test("inbound mesh grants generate independent keys, retain secrets and permit r
  let saved;context.api=async(_,options)=>{if(!options)return {path:"access.json",revision:"v1",access:[{id:"node-b",ip:"192.0.2.20",has_key:true}]};saved=JSON.parse(options.body);return {path:"access.json",revision:"v2"}};
  await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
  let model=vm.runInContext('vpnManagedEditor',context),row=model.rows[0];assert.equal(row.inputs.key.value,"");assert.equal(row.inputs.key.type,"password");
- await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
+ await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){},submitter:elements.get("vpn-managed-file-save")});
  assert.deepEqual(saved.access,[{id:"node-b",ip:"192.0.2.20",key:"",keep_key:true}]);assert.equal(row.inputs.key.value,"");
  await vm.runInContext('openVPNManagedFile(configInputs[0])',context);model=vm.runInContext('vpnManagedEditor',context);row=model.rows[0];
  const actions=row.element.children.find(field=>field.children?.some(child=>child.className==="mesh-key-actions")).children.find(child=>child.className==="mesh-key-actions");
  actions.children[1].listeners.click();const first=row.inputs.key.value;assert.match(first,/^[a-f0-9]{64}$/);actions.children[1].listeners.click();assert.notEqual(row.inputs.key.value,first);
  model.busy=true;const last=row.inputs.key.value;actions.children[1].listeners.click();assert.equal(row.inputs.key.value,last);model.busy=false;
- row.element.remove=()=>{};row.removeButton.listeners.click();await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});assert.deepEqual(saved.access,[]);
+ row.element.remove=()=>{};row.removeButton.listeners.click();await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){},submitter:elements.get("vpn-managed-file-save")});assert.deepEqual(saved.access,[]);
 });
 
 test("wizard Tab accepts concrete examples as drafts without blocking navigation or saving", async () => {
  const {context,elements,calls}=await optionalServerWizardPage();
- context.examples={"vpn-mesh-node-id":"server-a","vpn-mesh-members-file":"mesh-members.json","vpn-mesh-network":"10.77.0.64/26","vpn-mesh-ip":"10.77.0.65","vpn-mesh-udp-listen":"0.0.0.0:8448","vpn-mesh-tcp-listen":"0.0.0.0:8447"};
+ context.examples={"vpn-mesh-node-id":"server-a","vpn-mesh-network":"10.77.0.64/26","vpn-mesh-ip":"10.77.0.65","vpn-mesh-udp-listen":"0.0.0.0:8448","vpn-mesh-tcp-listen":"0.0.0.0:8447"};
  vm.runInContext('for(const [key,example] of Object.entries(examples)){let field=options.find(f=>f.key===key);if(!field){field={key,value:"",group:"独立 VPN"};options.push(field)}field.example=example}renderConfigFields(options,{},"server")',context);
  await vm.runInContext('openVPNWizard();',context);
  vm.runInContext('showVPNWizardStep(2);vpnWizard.optional[2].value="configure";vpnWizard.optional[2].listeners.change()',context);
@@ -3920,7 +3931,7 @@ test("mesh endpoint Tab accepts its example, invalidates probes and only saves o
  model.busy=true;input.listeners.keydown({key:"Tab"});assert.equal(input.value,"");model.busy=false;
  assert.equal(row.inputs.key.listeners.keydown,undefined,"retained KEY hints must not become credentials");
  input.listeners.keydown({key:"Tab"});
- await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){}});
+ await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){},submitter:elements.get("vpn-managed-file-save")});
  assert.equal(saved[0],"vpn-server-files");assert.deepEqual(saved[1].members[0].endpoints,["quic://192.0.2.10:8447","tcp://192.0.2.10:8447"]);
 });
 
@@ -3947,4 +3958,192 @@ for(const field of ["vpn-mesh-access-file","vpn-mesh-members-file"]) test(`${fie
  await vm.runInContext('openVPNManagedFile(configInputs[0])',context);row=vm.runInContext('vpnManagedEditor.rows[0]',context);
  const late=show().listeners.click();dialog.close();resolveReveal();await late;
  assert.equal(row.inputs.key.value,"","late response must not refill closed editor");
+});
+
+
+test("mesh address conflicts show both ranges and locate the related draft parameter",async()=>{
+ const {context,row,elements}=await meshProbeEditorPage();
+ context.api=async()=>({results:[{endpoint:"tcp://192.0.2.20:8447",ok:false,stage:"config",elapsed_ms:3,address_check:"failed",error:"外层端点和接入授权可用，但组网地址配置存在冲突。",vpn_ip:"10.89.1.2",node_network:"10.89.1.0/25",vpn_network:"10.89.0.0/17",local_vpn_network:"10.89.0.0/16",local_node_network:"10.89.1.0/24",field_errors:{"vpn-network":"双方 vpn-network 不一致；请统一本节点与对端的整体 VPN 网段。","vpn-mesh-network":"双方节点网段重叠；请为各节点配置互不重叠的 vpn-mesh-network。"}}]});
+ await row.probeButton.listeners.click();
+ const item=row.probeResults.children[0].children[0];assert.equal(item.className,"bad");assert.match(item.textContent,/探测未通过.*CONFIG/);
+ const addresses=item.children[0];assert.equal(addresses.children[7].textContent,"10.89.0.0/16");assert.equal(addresses.children[9].textContent,"10.89.1.0/24");
+ assert.match(item.children[1].children[0].textContent,/vpn-network.*不一致/);assert.match(item.children[2].children[0].textContent,/vpn-mesh-network.*重叠/);
+ vm.runInContext('sgateI18n.setLanguage("en")',context);
+ assert.doesNotMatch(item.children[1].children[0].textContent,/\p{Script=Han}/u);assert.match(item.children[2].children[0].textContent,/overlap/);
+ const entry=vm.runInContext('configInputs.find(e=>e.key==="vpn-mesh-network")',context);entry.groups.forEach(group=>group.open=false);
+ item.children[2].children[1].listeners.click();
+ assert.equal(vm.runInContext('vpnManagedEditor',context),null);assert.equal(entry.input.focused,true);assert.ok(entry.groups.every(group=>group.open));assert.match(entry.error.textContent,/overlap/);
+});
+
+test("mesh probe invalid local fields can be located and edited drafts invalidate old results",async()=>{
+ const {context,row}=await meshProbeEditorPage();
+ const failure=new Error("bad local network");failure.fieldErrors={"vpn-network":"本节点 vpn-network 必须是规范的 IPv4 网段，前缀长度为 16～30。"};
+ context.api=async()=>{throw failure};await row.probeButton.listeners.click();assert.match(row.probeResults.children[1].children[1].textContent,/定位参数.*vpn-network/);
+ let finish;context.api=()=>new Promise(resolve=>{finish=resolve});const pending=row.probeButton.listeners.click();
+ vm.runInContext('configInputs.find(e=>e.key==="vpn-network").input.value="10.90.0.0/16";invalidateVPNProbe()',context);
+ finish({results:[{endpoint:"old",ok:true,stage:"tls",elapsed_ms:1,address_check:"passed"}]});await pending;
+ assert.equal(row.probeResults.hidden,true);
+});
+
+
+test("managed file editor blocks implicit saves but permits explicit Save with unchanged relay",async()=>{
+ const {context,elements,row}=await meshProbeEditorPage();
+ const form=elements.get("vpn-managed-file-form"),save=elements.get("vpn-managed-file-save");
+ let prevented=false;form.listeners.keydown({key:"Enter",target:{tagName:"INPUT"},preventDefault(){prevented=true}});assert.equal(prevented,true);
+ for(const event of [{key:"Enter",target:{tagName:"BUTTON"}},{key:"Enter",isComposing:true,target:{tagName:"INPUT"}},{key:"Tab",target:{tagName:"INPUT"}}]){
+  let blocked=false;form.listeners.keydown({...event,preventDefault(){blocked=true}});assert.equal(blocked,false);
+ }
+ const calls=[];context.api=async(path,options)=>{calls.push([path,JSON.parse(options.body)]);return {path:"members.json",revision:"v2"}};
+ await form.listeners.submit({preventDefault(){},submitter:null});
+ await form.listeners.submit({preventDefault(){},submitter:elements.get("vpn-managed-file-add")});
+ assert.equal(calls.length,0,"no writes without an explicit Save submitter");
+ assert.equal(row.inputs.relay.checked,false);
+ await form.listeners.submit({preventDefault(){},submitter:save});
+ assert.equal(calls.length,1);assert.equal(calls[0][0],"vpn-server-files");assert.equal(calls[0][1].members[0].relay,false,"Save must not turn a disabled relay on");
+});
+
+test("mesh chart and table separate link traffic, avoid relay duplication and gap on reconnect", async () => {
+ const {context,elements}=await page();context.drawChart=()=>{};
+ context.before={time_ms:1000,tx_bytes:0,rx_bytes:0,health:{vpn:{enabled:true,role:"server",generation:"vpn-1",stats:{overlay_tx_ip_bytes:1000,overlay_rx_ip_bytes:2000},mesh_nodes:[
+  {id:"a",self:true,online:true},
+  {id:"c",online:true,hops:1,transport:"quic",traffic:{generation:1,tx_ip_bytes:1000,rx_ip_bytes:2000}},
+  {id:"b",online:true,hops:2,next_hop:"c"}
+ ]}}};
+ context.after=JSON.parse(JSON.stringify(context.before));context.after.time_ms=3000;
+ context.after.health.vpn.stats.overlay_tx_ip_bytes+=400;context.after.health.vpn.stats.overlay_rx_ip_bytes+=600;
+ context.after.health.vpn.mesh_nodes[1].traffic.tx_ip_bytes+=400;context.after.health.vpn.mesh_nodes[1].traffic.rx_ip_bytes+=600;
+ vm.runInContext('previous=after; $("traffic-source").value="mesh"; points=[trafficRates(after,before)]; points[0].byMeshNode=meshTrafficRates(after,before); renderTrafficPeers(after); renderMeshTraffic(after,points[0])',context);
+ assert.equal(elements.get("traffic-mesh-node").hidden,false);
+ assert.equal(elements.get("traffic-vpn-ip").hidden,true);
+ assert.equal(elements.get("traffic-metric").hidden,true);
+ assert.equal(elements.get("traffic-mesh-node").children.length,3);
+ assert.equal(vm.runInContext('chartSamples()[0].meshTX',context),200);
+ assert.equal(vm.runInContext('chartSamples()[0].meshRX',context),300);
+ assert.equal(vm.runInContext('points[0].totalTX',context),200);
+ assert.equal(vm.runInContext('trafficTotals(after).tx',context),1400);
+ assert.equal(vm.runInContext('chartMetric().keys.join(",")',context),"meshTX,meshRX");
+ elements.get("traffic-mesh-node").value="c";
+ assert.equal(vm.runInContext('chartSamples()[0].meshTX',context),200);
+ elements.get("traffic-mesh-node").value="b";
+ assert.equal(vm.runInContext('chartSamples()[0].meshTX',context),undefined);
+ vm.runInContext('renderTrafficScope()',context);
+ assert.match(elements.get("traffic-ip-summary").textContent,/下一跳.*c/);
+ const table=elements.get("vpn-mesh-traffic").children.find(c=>c.children[0]?.children[0]?.children.length===6);
+ assert.ok(table);assert.equal(table.children[1].children.length,2);
+ assert.equal(table.children[1].children[1].children[2].textContent,"—");
+ elements.get("traffic-mesh-node").value="c";
+ context.after.health.vpn.mesh_nodes[1].traffic.generation=2;
+ vm.runInContext('points[0].byMeshNode=meshTrafficRates(after,before)',context);
+ assert.equal(vm.runInContext('chartSamples()[0].meshTX',context),undefined);
+ context.after.health.vpn.mesh_nodes[1].traffic.generation=1;
+ context.after.health.vpn.mesh_nodes[1].traffic.tx_ip_bytes=1;
+ vm.runInContext('points[0].byMeshNode=meshTrafficRates(after,before)',context);
+ assert.equal(vm.runInContext('chartSamples()[0].meshTX',context),null);
+ context.after.health.vpn.generation="vpn-2";
+ assert.equal(vm.runInContext('trafficRates(after,before).meshTX',context),null);
+ vm.runInContext('$("traffic-source").value="vpn"; renderTrafficScope()',context);
+ assert.equal(elements.get("traffic-metric").hidden,false);
+ assert.equal(elements.get("traffic-mesh-node").hidden,true);
+});
+
+test("simple mesh plans respect /16 boundaries and recommend numbers excluding overlapping known owners", async()=>{
+ const {context}=await page();
+ assert.equal(vm.runInContext('meshAddressPlan("10.77.0.0/16",1).network',context),"10.77.1.0/24");
+ assert.equal(vm.runInContext('meshAddressPlan("10.77.0.0/16",2).ip',context),"10.77.2.1");
+ assert.equal(vm.runInContext('meshAddressPlan("10.77.0.0/16",254).clients',context),"10.77.254.2 – 10.77.254.254");
+ for(const value of [0,255,-1,1.5,"1e1","01",""]){context.n=value;assert.ok(vm.runInContext('meshAddressPlan("10.77.0.0/16",n).error',context))}
+ for(const prefix of ["10.77.0.0/24","10.77.1.0/16","10.077.0.0/16","2001:db8::/16",""]){context.prefix=prefix;assert.ok(vm.runInContext('meshAddressPlan(prefix,1).error',context))}
+ context.known=[{id:"self",self:true,pool:"10.77.3.0/24"},{id:"old-node",pool:"10.77.1.64/26",ip:"10.77.1.65"},{id:"offline",online:false,pool:"10.77.2.0/24",ip:"10.77.2.1"}];
+ assert.equal(vm.runInContext('meshRecommendedNumber("10.77.0.0/16",known)',context),3);
+ assert.match(vm.runInContext('meshAddressPlan("10.77.0.0/16",1,known).error',context),/old-node/);
+ assert.equal(vm.runInContext('meshRecommendedNumber("10.77.0.0/24",known)',context),null);
+ assert.equal(vm.runInContext('meshRecommendedNumber("10.77.0.0/16",[{id:"all",pool:"10.77.0.0/16"}])',context),null);
+ assert.equal(vm.runInContext('meshAddressConflicts("10.77.3.0/24","10.77.3.1",[{id:"ip-only",ip:"10.77.3.20"}]).length',context),1);
+});
+
+test("mesh planner preserves existing manual addresses, recommends without editing and fills only explicit drafts",async()=>{
+ const {context}=await page();
+ context.planFields=[
+ {key:"vpn-network",value:"10.77.0.0/16",group:"独立 VPN"},
+ {key:"vpn-mesh-network",value:"10.77.0.64/26",group:"独立 VPN"},
+ {key:"vpn-mesh-ip",value:"10.77.0.65",group:"独立 VPN"}];
+ vm.runInContext('renderConfigFields(planFields,{},"server"); planner=configInputs[1].groups.at(-1).children.at(-1); mode=plannerControl("config-mesh-address-mode"); simple=plannerControl("config-mesh-address-simple"); number=plannerControl("config-mesh-node-number"); recommend=plannerControl("config-mesh-address-recommend"); fill=plannerControl("config-mesh-address-fill")',context);
+ assert.equal(vm.runInContext('mode.value',context),"manual");
+ assert.equal(vm.runInContext('Object.keys(configEdits()).length',context),0);
+ vm.runInContext('mode.value="simple";mode.listeners.change();recommend.listeners.click()',context);
+ assert.equal(vm.runInContext('number.value',context),"1");
+ assert.equal(vm.runInContext('Object.keys(configEdits()).length',context),0);
+ vm.runInContext('number.value="2";fill.listeners.click()',context);
+ assert.equal(vm.runInContext('configEdits()["vpn-mesh-network"]',context),"10.77.2.0/24");
+ assert.equal(vm.runInContext('configEdits()["vpn-mesh-ip"]',context),"10.77.2.1");
+ assert.equal(vm.runInContext('configInputs[0].input.value',context),"10.77.0.0/16");
+ assert.equal(vm.runInContext('configInputs[1].original',context),"10.77.0.64/26");
+ vm.runInContext('previous={health:{vpn:{mesh_nodes:[{id:"new-owner",pool:"10.77.3.0/24"}]}}};number.value="3";fill.listeners.click()',context);
+ assert.equal(vm.runInContext('configInputs[1].input.value',context),"10.77.2.0/24");
+ vm.runInContext('configInputs[1].input.disabled=true;number.value="4";fill.listeners.click()',context);
+ assert.equal(vm.runInContext('configInputs[1].input.value',context),"10.77.2.0/24");
+});
+
+test("known mesh conflicts are located during full validation without blocking independent field saves",async()=>{
+ const {context}=await page();
+ context.values={"vpn-mesh-enabled":"true","vpn-mesh-node-id":"a","vpn-mesh-network":"10.77.2.0/24","vpn-mesh-ip":"10.77.2.1"};
+ vm.runInContext('previous={health:{vpn:{mesh_nodes:[{id:"b",pool:"10.77.2.64/26",ip:"10.77.2.65"}]}}}',context);
+ assert.match(vm.runInContext('configRelationErrors(values).get("vpn-mesh-network")',context),/b/);
+ assert.match(vm.runInContext('configRelationErrors(values).get("vpn-mesh-ip")',context),/b/);
+ context.values["vpn-mesh-enabled"]="false";
+ assert.equal(vm.runInContext('configRelationErrors(values).size',context),0);
+});
+
+test("server wizard address planner keeps existing values and can skip filled address drafts",async()=>{
+ const {context,calls}=await optionalServerWizardPage();
+ context.options.push(...[
+  {key:"vpn-network",value:"10.77.0.0/16"},
+  {key:"vpn-mesh-network",value:"10.77.0.64/26"},
+  {key:"vpn-mesh-ip",value:"10.77.0.65"}
+ ].map(field=>({...field,group:"独立 VPN"})));
+ vm.runInContext('renderConfigFields(options,{},"server")',context);
+ await vm.runInContext('openVPNWizard()',context);
+ vm.runInContext('planner=vpnWizard.optional[2].fields.children.at(-1);mode=plannerControl("wizard-mesh-address-mode");simple=plannerControl("wizard-mesh-address-simple");number=plannerControl("wizard-mesh-node-number");fill=plannerControl("wizard-mesh-address-fill")',context);
+ assert.equal(vm.runInContext('mode.value',context),"manual");
+ assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-mesh-network").input.value',context),"10.77.0.64/26");
+ vm.runInContext('mode.value="simple";mode.listeners.change();number.value="8";fill.listeners.click()',context);
+ assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-mesh-ip").input.value',context),"10.77.8.1");
+ assert.equal(vm.runInContext('configInputs.find(e=>e.key==="vpn-mesh-ip").input.value',context),"10.77.0.65");
+ assert.equal(vm.runInContext('vpnWizardEdits()["vpn-mesh-network"]',context),undefined);
+ vm.runInContext('vpnWizard.optional[2].value="configure"',context);
+ assert.equal(vm.runInContext('vpnWizardEdits()["vpn-mesh-network"]',context),"10.77.8.0/24");
+ assert.equal(calls.filter(([path])=>path==="config").length,0);
+});
+
+test("planner does not expand an existing /24 or override a command-line overall network",async()=>{
+ const {context}=await page();
+ context.options=[{key:"vpn-network",value:"10.77.0.0/24"},{key:"vpn-mesh-network",value:"10.77.0.64/26"},{key:"vpn-mesh-ip",value:"10.77.0.65"}].map(f=>({...f,group:"独立 VPN"}));
+ vm.runInContext('renderConfigFields(options,{},"server");planner=configInputs[1].groups.at(-1).children.at(-1);mode=plannerControl("config-mesh-address-mode");simple=plannerControl("config-mesh-address-simple");mode.value="simple";mode.listeners.change();plannerControl("config-mesh-address-recommend").listeners.click();plannerControl("config-mesh-address-fill").listeners.click()',context);
+ assert.equal(vm.runInContext('Object.keys(configEdits()).length',context),0);
+ assert.match(vm.runInContext('plannerControl("config-mesh-address-status").textContent',context),/\/16/);
+ vm.runInContext('options[0].value="10.77.0.0/16";renderConfigFields(options,{cli_overrides:["vpn-network"]},"server");planner=configInputs[1].groups.at(-1).children.at(-1);mode=plannerControl("config-mesh-address-mode");simple=plannerControl("config-mesh-address-simple");mode.value="simple";mode.listeners.change();plannerControl("config-mesh-address-fill").listeners.click()',context);
+ assert.equal(vm.runInContext('Object.keys(configEdits()).length',context),0);
+ assert.equal(vm.runInContext('plannerControl("config-mesh-address-fill").disabled',context),true);
+ assert.match(vm.runInContext('plannerControl("config-mesh-address-status").textContent',context),/命令行/);
+});
+
+
+test("wizard manual address fields edit the real draft and errors reveal them after simple mode", async()=>{
+ const {context,calls}=await optionalServerWizardPage();
+ context.options.push(...[{key:"vpn-network",value:"10.77.0.0/16"},{key:"vpn-mesh-network",value:"10.77.0.64/26"},{key:"vpn-mesh-ip",value:"10.77.0.65"}].map(f=>({...f,group:"独立 VPN"})));
+ vm.runInContext('renderConfigFields(options,{},"server")',context);
+ await vm.runInContext('openVPNWizard()',context);
+ vm.runInContext('mode=plannerControl("wizard-mesh-address-mode");manual=plannerControl("wizard-mesh-address-manual");vpnWizard.optional[2].value="configure"',context);
+ assert.equal(vm.runInContext('manual.hidden',context),false);
+ assert.equal(vm.runInContext('manual.children[0]===vpnWizard.fields.get("vpn-mesh-network").row',context),true);
+ vm.runInContext('vpnWizard.fields.get("vpn-mesh-network").input.value="10.77.4.64/26";vpnWizard.fields.get("vpn-mesh-network").input.dispatchEvent(new Event("input"));vpnWizard.fields.get("vpn-mesh-ip").input.value="10.77.4.65";mode.value="simple";mode.listeners.change();mode.value="manual";mode.listeners.change()',context);
+ assert.equal(vm.runInContext('vpnWizardEdits()["vpn-mesh-network"]',context),"10.77.4.64/26");
+ assert.equal(vm.runInContext('vpnWizardEdits()["vpn-mesh-ip"]',context),"10.77.4.65");
+ assert.equal(vm.runInContext('configInputs.find(e=>e.key==="vpn-mesh-network").input.value',context),"10.77.0.64/26");
+ vm.runInContext('mode.value="simple";mode.listeners.change();showVPNWizardFieldErrors({fieldErrors:{"vpn-mesh-ip":"地址冲突"}})',context);
+ assert.equal(vm.runInContext('mode.value',context),"manual");
+ assert.equal(vm.runInContext('manual.hidden',context),false);
+ assert.equal(vm.runInContext('plannerControl("wizard-mesh-address-fill").hidden',context),true);
+ assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-mesh-ip").input.focused',context),true);
+ assert.equal(calls.filter(([path])=>path==="config").length,0);
 });

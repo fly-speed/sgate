@@ -15,17 +15,55 @@ import (
 // MeshEndpointProbe reports authenticated reachability and optional read-only
 // peer information. It never establishes a mesh session or installs routes.
 type MeshEndpointProbe struct {
-	VPNIP       string `json:"vpn_ip,omitempty"`
-	NodeNetwork string `json:"node_network,omitempty"`
-	VPNNetwork  string `json:"vpn_network,omitempty"`
-	Legacy      bool   `json:"legacy,omitempty"`
-	InfoError   string `json:"info_error,omitempty"`
-	Endpoint    string `json:"endpoint"`
-	Transport   string `json:"transport,omitempty"`
-	OK          bool   `json:"ok"`
-	Stage       string `json:"stage"`
-	ElapsedMS   int64  `json:"elapsed_ms"`
-	Error       string `json:"error,omitempty"`
+	VPNIP            string            `json:"vpn_ip,omitempty"`
+	NodeNetwork      string            `json:"node_network,omitempty"`
+	VPNNetwork       string            `json:"vpn_network,omitempty"`
+	Legacy           bool              `json:"legacy,omitempty"`
+	InfoError        string            `json:"info_error,omitempty"`
+	AddressCheck     string            `json:"address_check,omitempty"`
+	LocalVPNNetwork  string            `json:"local_vpn_network,omitempty"`
+	LocalNodeNetwork string            `json:"local_node_network,omitempty"`
+	FieldErrors      map[string]string `json:"field_errors,omitempty"`
+	Endpoint         string            `json:"endpoint"`
+	Transport        string            `json:"transport,omitempty"`
+	OK               bool              `json:"ok"`
+	Stage            string            `json:"stage"`
+	ElapsedMS        int64             `json:"elapsed_ms"`
+	Error            string            `json:"error,omitempty"`
+}
+
+// CheckMeshProbeNetworks runs only after the peer's authenticated address
+// metadata was validated. A reachable endpoint is not necessarily mesh-ready.
+func CheckMeshProbeNetworks(results []MeshEndpointProbe, network, subnet netip.Prefix) {
+	for i := range results {
+		r := &results[i]
+		if !r.OK {
+			continue
+		}
+		r.LocalVPNNetwork, r.LocalNodeNetwork = network.String(), subnet.String()
+		remoteNetwork, e1 := netip.ParsePrefix(r.VPNNetwork)
+		remoteSubnet, e2 := netip.ParsePrefix(r.NodeNetwork)
+		if e1 != nil || e2 != nil || r.InfoError != "" {
+			r.OK, r.Stage, r.AddressCheck = false, "config", "unavailable"
+			r.Error = "外层端点可达，但组网地址检查未完成；请检查对端地址配置或升级对端。"
+			continue
+		}
+		r.AddressCheck = "passed"
+		fail := func(field, message string) {
+			if r.FieldErrors == nil {
+				r.FieldErrors = map[string]string{}
+			}
+			r.FieldErrors[field] = message
+			r.OK, r.Stage, r.AddressCheck = false, "config", "failed"
+			r.Error = "外层端点和接入授权可用，但组网地址配置存在冲突。"
+		}
+		if remoteNetwork != network {
+			fail("vpn-network", "双方 vpn-network 不一致；请统一本节点与对端的整体 VPN 网段。")
+		}
+		if remoteSubnet.Overlaps(subnet) {
+			fail("vpn-mesh-network", "双方节点网段重叠；请为各节点配置互不重叠的 vpn-mesh-network。")
+		}
+	}
 }
 
 var meshProbeIdentity = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)

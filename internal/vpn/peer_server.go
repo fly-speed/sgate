@@ -265,7 +265,7 @@ func (s *Server) clientPeerMessage(p *peer, m peerMessage) error {
 		}
 		if s.mesh != nil {
 			n, exists := s.cfg.Mesh.owner(m.To)
-			if exists && n.Pool.Contains(m.To) {
+			if exists && m.To != n.IP && n.Pool.Contains(m.To) {
 				s.mesh.message(n.ID, request)
 			}
 		}
@@ -332,7 +332,16 @@ func (s *Server) meshPeerMessage(n MeshMember, m peerMessage) error {
 		s.revokePeers()
 		return nil
 	case "request":
-		if !n.Pool.Contains(m.Peer.IP) || !s.cfg.clientIPValid(m.To) {
+		if !n.Pool.Contains(m.Peer.IP) {
+			return errors.New("invalid mesh peer request ownership")
+		}
+		// A service node's own VPN IP is a valid routed host, not a P2P client.
+		// Older senders may still request it: ignore that request without
+		// tearing down the authenticated mesh connection carrying host traffic.
+		if m.To == s.cfg.gateway() {
+			return nil
+		}
+		if !s.cfg.clientIPValid(m.To) {
 			return errors.New("invalid mesh peer request ownership")
 		}
 		return s.grantPeer(m)

@@ -47,3 +47,7 @@ observed address families, physical destinations, and physical sources when
 endpoint metadata is present. It reports a throughput
 threshold separately from the limitations; a mixed-path or changing-candidate
 run must not be presented as a pure-P2P overhead measurement.
+
+分析结果中的 `median_p2p_acceptance_passed` 要求至少五轮完整配对，同时满足两个方向的中位数之比及配对比值中位数 ≥90%，并有完整路径、固定物理源/目的及地址族、稳定会话、双向直连业务计数增长、主中转静默和直连队列无溢出的证据。缺失状态或仅有速度数字不算通过。`all_pairs_p2p_acceptance_passed` 还要求每一对样本均 ≥90%；中位数通过仍不能代表持续或所有网络都达标。旧日志缺少会话 generation 时仍可查看各项统计，但综合验收不会通过。
+
+分析器回归：`PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-analyze-vpn-p2p.py`。使用管理 API 采样时应复用认证会话，避免每次采样重新登录而触发登录限流；不得为测速关闭限流。

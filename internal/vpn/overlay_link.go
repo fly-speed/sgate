@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -43,29 +44,33 @@ func (l *overlayListener) Close() error {
 // overlayLink owns a bounded unreliable IP queue and one serialized control
 // stream. The authenticated transport supplies encryption and replay protection.
 type overlayLink struct {
-	meshControl bool
-	tcpQueue    chan *overlayPacket
-	packetPipe  *peerDataPipe
-	ctx         context.Context
-	conn        connection
-	stream      controlChannel
-	queue       chan *overlayPacket
-	controls    chan peerMessage
-	stats       *Stats
-	allow       func([]byte) bool
-	wire        string
-	heartbeat   time.Duration
-	routing     bool
-	topology    uint64
-	topologyAt  time.Time
-	direct      bool
-	probes      chan []byte
-	onProbe     func([]byte)
+	meshControl          bool
+	trafficGeneration    uint64
+	trafficTX, trafficRX atomic.Uint64
+	tcpQueue             chan *overlayPacket
+	packetPipe           *peerDataPipe
+	ctx                  context.Context
+	conn                 connection
+	stream               controlChannel
+	queue                chan *overlayPacket
+	controls             chan peerMessage
+	stats                *Stats
+	allow                func([]byte) bool
+	wire                 string
+	heartbeat            time.Duration
+	routing              bool
+	topology             uint64
+	topologyAt           time.Time
+	direct               bool
+	probes               chan []byte
+	onProbe              func([]byte)
 }
 type overlayPacket struct {
 	data [1500]byte
 	n    int
 }
+
+var overlayTrafficGeneration atomic.Uint64
 
 var overlayPackets = sync.Pool{New: func() any { return new(overlayPacket) }}
 
@@ -73,7 +78,7 @@ func newOverlayLink(c *quic.Conn, s *quic.Stream, stats *Stats) *overlayLink {
 	return newOverlayTransportLink(quicConnection{c}, s, stats)
 }
 func newOverlayTransportLink(c connection, s controlChannel, stats *Stats) *overlayLink {
-	return &overlayLink{ctx: c.Context(), conn: c, stream: s, queue: make(chan *overlayPacket, queueSize), controls: make(chan peerMessage, 64), probes: make(chan []byte, 8), stats: stats}
+	return &overlayLink{trafficGeneration: overlayTrafficGeneration.Add(1), ctx: c.Context(), conn: c, stream: s, queue: make(chan *overlayPacket, queueSize), controls: make(chan peerMessage, 64), probes: make(chan []byte, 8), stats: stats}
 }
 func (l *overlayLink) control(v peerMessage) error {
 	select {
@@ -266,12 +271,19 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 
 				}
 				if err == nil {
+					var meshBytes uint64
 					for _, p := range accepted {
 						if l.direct {
 							l.stats.directTX.Add(uint64(len(p)))
 						} else if !isPathProbeIP(p) {
 							l.stats.overlayTX.Add(uint64(len(p)))
+							if l.meshControl {
+								meshBytes += uint64(len(p))
+							}
 						}
+					}
+					if meshBytes > 0 {
+						l.trafficTX.Add(meshBytes)
 					}
 				}
 				for _, item := range owned[:n] {
@@ -298,6 +310,7 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 			receiveMu.Lock()
 			defer receiveMu.Unlock()
 			packets := packetStorage[:0]
+			var meshBytes uint64
 			now := time.Now()
 			for _, b := range data {
 				if len(b) == 10 && b[0] == 3 && l.onProbe != nil {
@@ -318,9 +331,15 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 				if p != nil {
 					if !l.direct && !isPathProbeIP(p) {
 						l.stats.overlayRX.Add(uint64(len(p)))
+						if l.meshControl {
+							meshBytes += uint64(len(p))
+						}
 					}
 					packets = append(packets, p)
 				}
+			}
+			if meshBytes > 0 {
+				l.trafficRX.Add(meshBytes)
 			}
 			if len(packets) > 0 {
 				if len(receiveBatch) > 0 {
