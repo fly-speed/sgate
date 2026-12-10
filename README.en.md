@@ -156,4 +156,4 @@ The proxy uses `/tunnel` for TCP streams. WS/WSS multiplexes them over a single 
 - [Configuration examples](samples/README.md#configuration-examples) · SSH, web forwarding, accounts, multiple mappings, and test certificates
 - [License](LICENSE)
 
-Mesh admission requires mutual certificates plus the actual source IPv4 and a unique per-peer KEY. See [mesh access authorization](docs/vpn-mesh.md#服务节点接入认证来源-ip-与独立-key) for directional grants and key rotation.
+Mesh admission verifies both certificates. The receiver authorizes the initiator's actual source IPv4 and issues its KEY; the initiator needs no reverse grant for bidirectional traffic on that connection. Both nodes must support this mode; older peers retain the previous two-key authentication. A trusted relay can advertise signed neighbor addresses without identical member lists on every node. See [mesh access authorization](docs/vpn-mesh.md#服务节点接入认证来源-ip-与独立-key) for directional grants and key rotation.

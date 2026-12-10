@@ -26,6 +26,8 @@ func (h meshHello) heartbeatInterval() time.Duration {
 }
 
 type meshHello struct {
+	NamedRouting  bool                      `json:"named_routing,omitempty"`
+	ReceiverAuth  bool                      `json:"receiver_auth,omitempty"`
 	Access        bool                      `json:"access,omitempty"`
 	Nonce         string                    `json:"nonce,omitempty"`
 	ID            string                    `json:"id"`
@@ -105,7 +107,7 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 	var out []MeshSnapshot
 	nodes := s.cfg.Mesh.routingMembers()
 	now := time.Now()
-	for _, n := range s.cfg.Mesh.Members {
+	for _, n := range nodes {
 		resolved, _ := s.cfg.Mesh.member(n.ID)
 		endpoint := ""
 		if endpoints := n.endpoints(); len(endpoints) > 0 {
@@ -128,8 +130,8 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 			}
 		} else if l := m.links[n.ID]; l != nil && l.routing && l.conn.Context().Err() == nil && !l.topologyAt.IsZero() && now.Sub(l.topologyAt) <= meshTopologyTTL {
 			snapshot.TopologyKnown = true
-			for index, peer := range nodes {
-				if peer.ID != n.ID && l.topology&(uint64(1)<<index) != 0 {
+			for _, peer := range nodes {
+				if peer.ID != n.ID && m.hasNeighbor(l, peer.ID) {
 					snapshot.Neighbors = append(snapshot.Neighbors, peer.ID)
 				}
 			}
@@ -281,6 +283,7 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 	st.SetDeadline(time.Now().Add(8 * time.Second))
 	h := meshHello{ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
 	if m.s.cfg.Mesh.addresses != nil {
+		h.NamedRouting = true
 		h.Address, e = m.s.cfg.Mesh.localAdvertisement(time.Now())
 		if e != nil {
 			return false
@@ -288,6 +291,7 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 	}
 	if m.s.cfg.Mesh.access != nil {
 		h.Access = true
+		h.ReceiverAuth = true
 		h.Nonce = meshNonce()
 		if h.Nonce == "" {
 			return false
@@ -308,7 +312,7 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 	if e != nil || remote.ID != n.ID || remote.Network != h.Network || remote.MTU != h.MTU || !c.supportsPackets() {
 		return false
 	}
-	if err := m.s.cfg.Mesh.authenticateMesh(c, st, n, h, remote); err != nil {
+	if err := m.s.cfg.Mesh.authenticateMesh(c, st, n, h, remote, dial); err != nil {
 		m.setAddressError(n.ID, err)
 		return false
 	}
@@ -326,7 +330,8 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 	l := newOverlayTransportLink(c.connection, st, m.s.cfg.Stats)
 	l.wire = c.wire
 	l.meshControl = true
-	l.routing = remote.RoutingHash != "" && remote.RoutingHash == h.RoutingHash
+	l.namedRouting = h.NamedRouting && remote.NamedRouting
+	l.routing = l.namedRouting || remote.RoutingHash != "" && remote.RoutingHash == h.RoutingHash
 	// Legacy peers still send every five seconds; never shorten their budget.
 	l.heartbeat = remote.heartbeatInterval()
 	l.allow = func(p []byte) bool { return m.s.meshOutboundAllowed(p, n) }
@@ -370,10 +375,13 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 			return nil
 		}
 		if msg.Kind == "mesh-address" {
-			return m.receiveAddress(n, msg.MeshAddress)
+			return m.receiveAddress(n, msg.MeshAddress, l.namedRouting)
 		}
 		if msg.Kind == "mesh-topology" {
 			return m.receiveTopology(l, msg.MeshNeighbors)
+		}
+		if msg.Kind == "mesh-topology-v2" {
+			return m.receiveNamedTopology(l, msg.MeshNeighborIDs)
 		}
 		if msg.Kind == "mesh-forward" {
 			if !l.routing {

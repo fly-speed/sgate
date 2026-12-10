@@ -59,6 +59,8 @@ type overlayLink struct {
 	wire                 string
 	heartbeat            time.Duration
 	routing              bool
+	namedRouting         bool
+	topologyIDs          []string
 	topology             uint64
 	topologyAt           time.Time
 	direct               bool

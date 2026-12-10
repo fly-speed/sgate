@@ -49,15 +49,112 @@ func TestMeshAccessAllTransports(t *testing.T) {
 		})
 	}
 }
+
+func TestMeshReceiverGrantOnlyAllTransports(t *testing.T) {
+	for _, wire := range []string{"quic", "udp", "tcp", "wss"} {
+		for initiator := 0; initiator < 2; initiator++ {
+			t.Run(fmt.Sprintf("%s/initiator-%d", wire, initiator), func(t *testing.T) {
+				key := strings.Repeat("a1", 32)
+				nodes, _, devices := meshFixtureWithSetup(t, 2, false, func(nodes []*Server) {
+					dynamicMeshSetup(t, false)(nodes)
+					from, to := nodes[initiator].cfg.Mesh, nodes[1-initiator].cfg.Mesh
+					for i := range from.Members {
+						if from.Members[i].ID == to.ID {
+							from.Members[i].Connect = "active"
+							from.Members[i].Key = key
+						}
+					}
+					if err := from.LoadAccess(""); err != nil {
+						t.Fatal(err)
+					}
+					// Receiver has no configured remote member and no return KEY.
+					for _, member := range to.Members {
+						if member.ID == to.ID {
+							to.Members = []MeshMember{member}
+							break
+						}
+					}
+					path := filepath.Join(t.TempDir(), "grants.json")
+					if err := os.WriteFile(path, []byte(fmt.Sprintf(`[{"id":%q,"ip":"127.0.0.1","key":%q}]`, from.ID, key)), 0600); err != nil {
+						t.Fatal(err)
+					}
+					if err := to.LoadAccess(path); err != nil {
+						t.Fatal(err)
+					}
+					if len(to.Members) != 2 || to.Members[1].Connect != "passive" || to.Members[1].Key != "" || to.Members[1].Relay {
+						t.Fatal("grant did not create a restricted passive peer")
+					}
+				}, wire)
+				for _, pair := range [][2]int{{0, 1}, {1, 0}} {
+					packet := ipPacket(nodes[pair[0]].cfg.gateway().String(), nodes[pair[1]].cfg.gateway().String(), 100)
+					devices[pair[0]].out <- packet
+					receivePacket(t, devices[pair[1]], packet)
+				}
+				from, to := nodes[initiator], nodes[1-initiator]
+				member, _ := from.cfg.Mesh.member(to.cfg.Mesh.ID)
+				// Address snapshots omit keys/endpoints; use configured entries.
+				for _, n := range from.cfg.Mesh.Members {
+					if n.ID == to.cfg.Mesh.ID {
+						member = n
+					}
+				}
+				if result := ProbeMeshEndpoints(context.Background(), member.ID, member.endpoints(), from.cfg.Mesh.TLS, key); !result[0].OK {
+					t.Fatal(result)
+				}
+				for _, node := range nodes {
+					for _, snapshot := range node.MeshNodes() {
+						if !snapshot.Self && (!snapshot.Online || snapshot.Connections != 1) {
+							t.Fatal(snapshot)
+						}
+					}
+				}
+				from.mesh.mu.Lock()
+				old := from.mesh.links[to.cfg.Mesh.ID]
+				from.mesh.mu.Unlock()
+				old.conn.CloseWithError(0, "test receiver-grant reconnect")
+				await(t, "single-key session reconnected", func() bool {
+					from.mesh.mu.Lock()
+					defer from.mesh.mu.Unlock()
+					next := from.mesh.links[to.cfg.Mesh.ID]
+					return next != nil && next != old && next.conn.Context().Err() == nil
+				})
+				for _, pair := range [][2]int{{0, 1}, {1, 0}} {
+					packet := ipPacket(nodes[pair[0]].cfg.gateway().String(), nodes[pair[1]].cfg.gateway().String(), 150)
+					devices[pair[0]].out <- packet
+					receivePacket(t, devices[pair[1]], packet)
+				}
+				// Knowing the grant received by the other node does not authorize
+				// a new connection in the opposite direction.
+				left, right := net.Pipe()
+				left.SetDeadline(time.Now().Add(time.Second))
+				right.SetDeadline(time.Now().Add(time.Second))
+				h1 := meshHello{Access: true, ReceiverAuth: true, Nonce: meshNonce()}
+				h2 := meshHello{Access: true, ReceiverAuth: true, Nonce: meshNonce()}
+				done := make(chan error, 1)
+				go func() {
+					done <- to.cfg.Mesh.authenticateMesh(&meshConnection{connection: meshAuthTestConn{address: &net.TCPAddr{IP: net.ParseIP("127.0.0.1")}}}, meshAuthTestStream{left}, MeshMember{ID: from.cfg.Mesh.ID, Key: key}, h1, h2, true)
+					left.Close()
+				}()
+				err := from.cfg.Mesh.authenticateMesh(&meshConnection{connection: meshAuthTestConn{address: &net.TCPAddr{IP: net.ParseIP("127.0.0.1")}}}, meshAuthTestStream{right}, MeshMember{ID: to.cfg.Mesh.ID}, h2, h1, false)
+				right.Close()
+				if err == nil || <-done == nil {
+					t.Fatal("ungranted independent reverse connection accepted")
+				}
+			})
+		}
+	}
+}
 func TestMeshAccessSourceAndProofValidation(t *testing.T) {
 	key := strings.Repeat("a1", 32)
 	m := &MeshConfig{access: &meshAccessPolicy{grants: map[string]MeshAccessGrant{"node-a": {ID: "node-a", IP: "192.0.2.1", Key: key}}}}
 	if _, e := m.accessGrant("node-a", &net.TCPAddr{IP: net.ParseIP("192.0.2.2"), Port: 8}); e == nil {
 		t.Fatal("wrong source accepted")
 	}
-	proof := meshAccessProof(key, "mesh-session", "a", "b", "nonce-one")
-	if !verifyMeshAccessProof(key, "mesh-session", "a", "b", "nonce-one", proof) || verifyMeshAccessProof(key, "mesh-session", "a", "b", "nonce-two", proof) || verifyMeshAccessProof(key, "mesh-session", "b", "a", "nonce-one", proof) {
-		t.Fatal("proof replay/identity binding")
+	for _, domain := range []string{"mesh-session", "mesh-initiator-v1", "mesh-acceptor-v1"} {
+		proof := meshAccessProof(key, domain, "a", "b", "nonce-one")
+		if !verifyMeshAccessProof(key, domain, "a", "b", "nonce-one", proof) || verifyMeshAccessProof(key, domain, "a", "b", "nonce-two", proof) || verifyMeshAccessProof(key, domain, "b", "a", "nonce-one", proof) || verifyMeshAccessProof(key, domain+"-other", "a", "b", "nonce-one", proof) {
+			t.Fatal("proof replay/identity/role binding", domain)
+		}
 	}
 }
 
@@ -109,14 +206,19 @@ type meshAuthTestStream struct{ net.Conn }
 func (c meshAuthTestStream) CancelRead(quic.StreamErrorCode) {}
 
 func TestMeshSessionRejectsBadGrantsAndDowngrade(t *testing.T) {
-	for _, kind := range []string{"valid", "wrong-key", "wrong-return-key", "wrong-ip", "unknown-id", "missing-policy", "downgrade"} {
+	for _, kind := range []string{"valid", "wrong-key", "wrong-return-key", "wrong-ip", "unknown-id", "missing-policy", "downgrade", "receiver-valid", "receiver-wrong-key", "receiver-wrong-ip", "receiver-unknown-id", "receiver-missing-policy", "receiver-downgrade"} {
 		t.Run(kind, func(t *testing.T) {
 			keyA, keyB := strings.Repeat("a1", 32), strings.Repeat("b2", 32)
 			a := &MeshConfig{ID: "a", access: &meshAccessPolicy{grants: map[string]MeshAccessGrant{"b": {ID: "b", IP: "192.0.2.2", Key: keyA}}}}
 			b := &MeshConfig{ID: "b", access: &meshAccessPolicy{grants: map[string]MeshAccessGrant{"a": {ID: "a", IP: "192.0.2.1", Key: keyB}}}}
 			memberA, memberB := MeshMember{ID: "b", Key: keyB}, MeshMember{ID: "a", Key: keyA}
 			helloA, helloB := meshHello{Access: true, Nonce: meshNonce()}, meshHello{Access: true, Nonce: meshNonce()}
-			switch kind {
+			if strings.HasPrefix(kind, "receiver-") {
+				helloA.ReceiverAuth, helloB.ReceiverAuth = true, true
+				a.access.grants = map[string]MeshAccessGrant{}
+				memberB.Key = ""
+			}
+			switch strings.TrimPrefix(kind, "receiver-") {
 			case "wrong-key":
 				memberA.Key = keyA
 			case "wrong-return-key":
@@ -137,15 +239,16 @@ func TestMeshSessionRejectsBadGrantsAndDowngrade(t *testing.T) {
 			right.SetDeadline(time.Now().Add(time.Second))
 			done := make(chan error, 1)
 			go func() {
-				done <- a.authenticateMesh(&meshConnection{connection: meshAuthTestConn{address: &net.TCPAddr{IP: net.ParseIP("192.0.2.2"), Port: 1}}}, meshAuthTestStream{left}, memberA, helloA, helloB)
+				done <- a.authenticateMesh(&meshConnection{connection: meshAuthTestConn{address: &net.TCPAddr{IP: net.ParseIP("192.0.2.2"), Port: 1}}}, meshAuthTestStream{left}, memberA, helloA, helloB, true)
 			}()
-			errB := b.authenticateMesh(&meshConnection{connection: meshAuthTestConn{address: &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 1}}}, meshAuthTestStream{right}, memberB, helloB, helloA)
+			errB := b.authenticateMesh(&meshConnection{connection: meshAuthTestConn{address: &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 1}}}, meshAuthTestStream{right}, memberB, helloB, helloA, false)
 			right.Close()
 			errA := <-done
-			if kind == "valid" && (errA != nil || errB != nil) {
+			valid := strings.TrimPrefix(kind, "receiver-") == "valid"
+			if valid && (errA != nil || errB != nil) {
 				t.Fatal(errA, errB)
 			}
-			if kind != "valid" && errA == nil && errB == nil {
+			if !valid && errA == nil && errB == nil {
 				t.Fatal("invalid session accepted")
 			}
 		})

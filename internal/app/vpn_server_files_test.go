@@ -111,8 +111,20 @@ func TestServerVPNWizardPreflightUsesDraftsAndCLIOverrides(t *testing.T) {
 	if err := c.validateServerVPN(fields, true); err == nil || !strings.Contains(err.Error(), "override.pem") {
 		t.Fatalf("CLI override ignored: %v", err)
 	}
-	if err := c.validateServerVPN(fields, false); err == nil || !strings.Contains(err.Error(), "第二步") {
-		t.Fatalf("account preflight missing: %v", err)
+	if err := c.validateServerVPN(fields, false); err == nil || !strings.Contains(err.Error(), "override.pem") {
+		t.Fatalf("full validation must check certificates while accounts are deferred: %v", err)
+	}
+	for target, source := range map[string]string{"override.pem": "server-a.pem", "draft.key": "server-a.key"} {
+		data, err := os.ReadFile(filepath.Join("../../samples/mesh-default", source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, target), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.validateServerVPN(fields, false); err != nil {
+		t.Fatalf("valid certificates must allow deferred server accounts: %v", err)
 	}
 	after, _ := os.ReadFile(path)
 	if string(after) != content {

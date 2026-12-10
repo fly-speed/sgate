@@ -122,11 +122,14 @@ func (m *MeshConfig) localAdvertisement(now time.Time) (*meshAddressAdvertisemen
 	return a, nil
 }
 func (m *MeshConfig) learnAddress(a *meshAddressAdvertisement, envelope netip.Prefix, now time.Time) (bool, error) {
+	return m.learnAddressFrom(a, envelope, now, false)
+}
+func (m *MeshConfig) learnAddressFrom(a *meshAddressAdvertisement, envelope netip.Prefix, now time.Time, discover bool) (bool, error) {
 	if m.addresses == nil || a == nil {
 		return false, errors.New("mesh address announcements were not negotiated")
 	}
-	peer, known := m.member(a.ID)
-	if !known || a.ID == m.ID {
+	_, known := m.authorizedMember(a.ID)
+	if (!known && !discover) || a.ID == m.ID || len(a.ID) > 253 || !meshProbeIdentity.MatchString(a.ID) {
 		return false, errors.New("unknown mesh address owner")
 	}
 	if a.Issued > now.Add(30*time.Second).UnixNano() || a.Expires <= now.UnixNano() || a.Expires <= a.Issued || a.Expires-a.Issued > int64(meshAddressTTL) {
@@ -190,6 +193,18 @@ func (m *MeshConfig) learnAddress(a *meshAddressAdvertisement, envelope netip.Pr
 	if old = state.records[a.ID]; old != nil && a.Issued <= old.Issued {
 		return false, nil
 	}
+	if !known {
+		ids := map[string]bool{m.ID: true}
+		for _, n := range m.Members {
+			ids[n.ID] = true
+		}
+		for id := range state.records {
+			ids[id] = true
+		}
+		if !ids[a.ID] && len(ids) >= 64 {
+			return false, errors.New("too many discovered mesh nodes")
+		}
+	}
 	for _, n := range state.table.Load().members {
 		if n.ID != a.ID && (p.Overlaps(n.Pool) || p.Contains(n.IP) || n.Pool.Contains(a.IP) || a.IP == n.IP) {
 			return false, fmt.Errorf("mesh address conflict: %s %s overlaps %s %s", a.ID, p, n.ID, n.Pool)
@@ -197,15 +212,21 @@ func (m *MeshConfig) learnAddress(a *meshAddressAdvertisement, envelope netip.Pr
 	}
 	// A decoded message has its own immutable storage; never mutate it after publish.
 	state.records[a.ID] = a
-	peer.IP, peer.Pool = a.IP, p
+	m.rebuildAddressTableLocked()
+	return true, nil
+}
+func (m *MeshConfig) rebuildAddressTableLocked() {
+	state := m.addresses
 	members := []MeshMember{state.local}
 	for id, record := range state.records {
-		n, _ := m.authorizedMember(id)
+		n, known := m.authorizedMember(id)
+		if !known {
+			n = MeshMember{ID: id, Connect: "passive"}
+		}
 		n.IP, n.Pool, n.Relay = record.IP, record.Network, n.Relay && record.Relay
 		members = append(members, n)
 	}
 	state.table.Store(&meshAddressTable{members: members})
-	return true, nil
 }
 func (m *MeshConfig) authorizedMember(id string) (MeshMember, bool) {
 	for _, n := range m.Members {
@@ -217,6 +238,10 @@ func (m *MeshConfig) authorizedMember(id string) (MeshMember, bool) {
 }
 func (m *meshNetwork) setAddressError(id string, err error) {
 	m.mu.Lock()
+	if _, known := m.s.cfg.Mesh.member(id); !known && len(m.lastError) >= 64 {
+		m.mu.Unlock()
+		return
+	}
 	m.lastError[id] = err.Error()
 	m.mu.Unlock()
 }
@@ -242,17 +267,11 @@ func (m *meshNetwork) publishAddresses(links []*overlayLink) {
 		}
 	}
 	if changed {
-		nodes := []MeshMember{state.local}
-		for id, a := range state.records {
-			n, _ := cfg.authorizedMember(id)
-			n.IP, n.Pool, n.Relay = a.IP, a.Network, n.Relay && a.Relay
-			nodes = append(nodes, n)
-		}
-		state.table.Store(&meshAddressTable{members: nodes})
+		cfg.rebuildAddressTableLocked()
 	}
 	if state.local.Relay {
 		for id, a := range state.records {
-			if _, ok := m.route(id); ok {
+			if route, ok := m.route(id); ok && route.hops == 1 {
 				ads = append(ads, a)
 			}
 		}
@@ -260,18 +279,29 @@ func (m *meshNetwork) publishAddresses(links []*overlayLink) {
 	state.mu.Unlock()
 	for _, l := range links {
 		for _, a := range ads {
+			// Direct peers always receive our own refresh, even when a legacy
+			// membership hash differs. Relayed announcements require routing.
+			if a.ID != cfg.ID && !l.routing {
+				continue
+			}
 			_ = l.control(peerMessage{Kind: "mesh-address", MeshAddress: a})
 		}
 	}
 }
-func (m *meshNetwork) receiveAddress(from MeshMember, a *meshAddressAdvertisement) error {
-	if a == nil || (a.ID != from.ID && !from.Relay) {
+func (m *meshNetwork) receiveAddress(from MeshMember, a *meshAddressAdvertisement, named ...bool) error {
+	if a == nil {
 		return errors.New("unauthorized mesh address relay")
+	}
+	if a.ID != from.ID && !from.Relay {
+		// A relay may serve peers with different trust policies. Ignore its
+		// indirect announcements without disrupting this direct connection.
+		return nil
 	}
 	if a.ID == m.s.cfg.Mesh.ID {
 		return nil
 	}
-	changed, err := m.s.cfg.Mesh.learnAddress(a, m.s.cfg.Network, time.Now())
+	discover := a.ID != from.ID && from.Relay && len(named) > 0 && named[0]
+	changed, err := m.s.cfg.Mesh.learnAddressFrom(a, m.s.cfg.Network, time.Now(), discover)
 	if err != nil {
 		m.setAddressError(a.ID, err)
 		return nil

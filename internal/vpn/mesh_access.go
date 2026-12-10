@@ -76,15 +76,32 @@ func (m *MeshConfig) LoadAccess(path string) error {
 	}
 	policy := &meshAccessPolicy{grants: map[string]MeshAccessGrant{}, revision: sha256.Sum256(data)}
 	for _, r := range rows {
+		if r.ID == m.ID {
+			return invalidFields("接入授权不能使用本节点 ID。", "vpn-mesh-access-file")
+		}
 		policy.grants[r.ID] = r
 	}
 	for _, n := range m.Members {
 		if n.ID == m.ID {
 			continue
 		}
+		if n.connectionMode() == "passive" && n.Key == "" {
+			continue
+		}
 		key, e := hex.DecodeString(n.Key)
 		if e != nil || len(key) != 32 {
 			return invalidFields("请为每个远端成员填写由对端签发的接入 KEY。", "vpn-mesh-members-file")
+		}
+	}
+	// A receiving node needs only its own grant. Synthesize a passive peer
+	// in memory; never write membership files or grant relay privileges.
+	for _, r := range rows {
+		found := false
+		for _, n := range m.Members {
+			found = found || n.ID == r.ID
+		}
+		if !found {
+			m.Members = append(m.Members, MeshMember{ID: r.ID, Connect: "passive"})
 		}
 	}
 	m.access = policy
@@ -129,12 +146,15 @@ func verifyMeshAccessProof(key, domain, from, to, challenge, proof string) bool 
 	want := meshAccessProof(key, domain, from, to, challenge)
 	return len(want) == 64 && len(proof) == 64 && subtle.ConstantTimeCompare([]byte(want), []byte(proof)) == 1
 }
-func (m *MeshConfig) authenticateMesh(c *meshConnection, stream controlChannel, member MeshMember, local, remote meshHello) error {
+func (m *MeshConfig) authenticateMesh(c *meshConnection, stream controlChannel, member MeshMember, local, remote meshHello, dial bool) error {
 	if m.access == nil && !remote.Access {
 		return nil
 	}
 	if m.access == nil || !remote.Access || len(local.Nonce) != 64 || len(remote.Nonce) != 64 {
 		return errors.New("mesh IP/key authentication required on both nodes")
+	}
+	if local.ReceiverAuth && remote.ReceiverAuth {
+		return m.authenticateReceiver(c, stream, member, local, remote, dial)
 	}
 	grant, err := m.accessGrant(member.ID, c.RemoteAddr())
 	if err != nil {
@@ -165,6 +185,48 @@ func (m *MeshConfig) authenticateMesh(c *meshConnection, stream controlChannel, 
 		return errors.New("mesh access KEY authentication failed")
 	}
 	return nil
+}
+
+// Authenticate the connection initiator against the acceptor's grant only.
+// TLS has already verified both certificate identities. Separate proof domains
+// bind the shared grant to the direction, peer IDs and fresh session nonces.
+func (m *MeshConfig) authenticateReceiver(c *meshConnection, stream controlChannel, member MeshMember, local, remote meshHello, dial bool) error {
+	key := member.Key
+	if !dial {
+		grant, err := m.accessGrant(member.ID, c.RemoteAddr())
+		if err != nil {
+			return err
+		}
+		key = grant.Key
+	}
+	decoded, err := hex.DecodeString(key)
+	if err != nil || len(decoded) != 32 {
+		return errors.New("mesh initiator requires the receiver-issued access KEY")
+	}
+	clear(decoded)
+	type response struct {
+		Proof string `json:"proof"`
+	}
+	var peer response
+	if dial {
+		if err := writeJSON(stream, response{meshAccessProof(key, "mesh-initiator-v1", m.ID, member.ID, remote.Nonce+local.Nonce)}); err != nil {
+			return err
+		}
+		if err := readJSON(stream, &peer); err != nil {
+			return err
+		}
+		if !verifyMeshAccessProof(key, "mesh-acceptor-v1", member.ID, m.ID, local.Nonce+remote.Nonce, peer.Proof) {
+			return errors.New("mesh receiver access KEY confirmation failed")
+		}
+		return nil
+	}
+	if err := readJSON(stream, &peer); err != nil {
+		return err
+	}
+	if !verifyMeshAccessProof(key, "mesh-initiator-v1", member.ID, m.ID, local.Nonce+remote.Nonce, peer.Proof) {
+		return errors.New("mesh access KEY authentication failed")
+	}
+	return writeJSON(stream, response{meshAccessProof(key, "mesh-acceptor-v1", m.ID, member.ID, remote.Nonce+local.Nonce)})
 }
 
 func meshProbeChallenge(state *tls.ConnectionState) string {

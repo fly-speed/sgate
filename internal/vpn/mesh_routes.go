@@ -27,6 +27,22 @@ const meshTopologyTTL = 15 * time.Second
 
 func (m *MeshConfig) routingMembers() []MeshMember {
 	nodes := append([]MeshMember(nil), m.Members...)
+	if m.addresses != nil {
+		seen := map[string]bool{}
+		for _, n := range nodes {
+			seen[n.ID] = true
+		}
+		for _, n := range m.addresses.table.Load().members {
+			if !seen[n.ID] {
+				nodes = append(nodes, n)
+			}
+		}
+	}
+	sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID < nodes[j].ID })
+	return nodes
+}
+func (m *MeshConfig) legacyRoutingMembers() []MeshMember {
+	nodes := append([]MeshMember(nil), m.Members...)
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID < nodes[j].ID })
 	return nodes
 }
@@ -38,7 +54,7 @@ func (m *MeshConfig) routingHash() string {
 		Relay bool
 	}
 	var records []identity
-	for _, n := range m.routingMembers() {
+	for _, n := range m.legacyRoutingMembers() {
 		if m.addresses != nil {
 			records = append(records, identity{ID: n.ID})
 		} else {
@@ -65,7 +81,33 @@ func (m *MeshConfig) member(id string) (MeshMember, bool) {
 			return n, true
 		}
 	}
+	if m.addresses != nil {
+		for _, learned := range m.addresses.table.Load().members {
+			if learned.ID == id {
+				return learned, true
+			}
+		}
+	}
 	return MeshMember{}, false
+}
+
+// Called while the mesh lock is held. Legacy bitmaps use only the stable
+// configured membership order; discovered identities never shift their bits.
+func (m *meshNetwork) hasNeighbor(l *overlayLink, id string) bool {
+	if l.namedRouting {
+		for _, n := range l.topologyIDs {
+			if n == id {
+				return true
+			}
+		}
+		return false
+	}
+	for index, n := range m.s.cfg.Mesh.legacyRoutingMembers() {
+		if n.ID == id {
+			return l.topology&(uint64(1)<<index) != 0
+		}
+	}
+	return false
 }
 
 // Called with m.mu held; data forwarding reads the immutable table atomically.
@@ -78,7 +120,7 @@ func (m *meshNetwork) rebuildRoutesLocked() {
 		}
 	}
 	now := time.Now()
-	for index, dst := range nodes {
+	for _, dst := range nodes {
 		if dst.ID == m.s.cfg.Mesh.ID {
 			continue
 		}
@@ -88,7 +130,7 @@ func (m *meshNetwork) rebuildRoutesLocked() {
 		for _, via := range nodes {
 			l := m.links[via.ID]
 			resolved, _ := m.s.cfg.Mesh.member(via.ID)
-			if !resolved.Relay || l == nil || !l.routing || l.conn.Context().Err() != nil || now.Sub(l.topologyAt) > meshTopologyTTL || l.topology&(uint64(1)<<index) == 0 {
+			if !resolved.Relay || l == nil || !l.routing || l.conn.Context().Err() != nil || now.Sub(l.topologyAt) > meshTopologyTTL || !m.hasNeighbor(l, dst.ID) {
 				continue
 			}
 			table.routes[dst.ID] = meshRoute{l, via.ID, 2}
@@ -108,21 +150,31 @@ func (m *meshNetwork) route(id string) (meshRoute, bool) {
 func (m *meshNetwork) publishTopology() {
 	m.mu.Lock()
 	var bits uint64
-	for i, n := range m.s.cfg.Mesh.routingMembers() {
+	for i, n := range m.s.cfg.Mesh.legacyRoutingMembers() {
 		if l := m.links[n.ID]; l != nil && l.routing && l.conn.Context().Err() == nil {
 			bits |= uint64(1) << i
 		}
 	}
 	var links []*overlayLink
-	for _, l := range m.links {
+	var ids []string
+	for id, l := range m.links {
+		if l.conn.Context().Err() != nil {
+			continue
+		}
+		links = append(links, l)
 		if l.routing {
-			links = append(links, l)
+			ids = append(ids, id)
 		}
 	}
+	sort.Strings(ids)
 	m.rebuildRoutesLocked()
 	m.mu.Unlock()
 	for _, l := range links {
-		_ = l.control(peerMessage{Kind: "mesh-topology", MeshNeighbors: bits})
+		if l.namedRouting {
+			_ = l.control(peerMessage{Kind: "mesh-topology-v2", MeshNeighborIDs: ids})
+		} else if l.routing {
+			_ = l.control(peerMessage{Kind: "mesh-topology", MeshNeighbors: bits})
+		}
 	}
 	m.publishAddresses(links)
 }
@@ -139,7 +191,7 @@ func (m *meshNetwork) watchTopology(ctx context.Context) {
 	}
 }
 func (m *meshNetwork) receiveTopology(l *overlayLink, bits uint64) error {
-	if !l.routing {
+	if !l.routing || l.namedRouting {
 		return errors.New("mesh routing was not negotiated")
 	}
 	if len(m.s.cfg.Mesh.Members) < 64 && bits>>len(m.s.cfg.Mesh.Members) != 0 {
@@ -147,6 +199,24 @@ func (m *meshNetwork) receiveTopology(l *overlayLink, bits uint64) error {
 	}
 	m.mu.Lock()
 	l.topology, l.topologyAt = bits, time.Now()
+	m.rebuildRoutesLocked()
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *meshNetwork) receiveNamedTopology(l *overlayLink, ids []string) error {
+	if !l.routing || !l.namedRouting || len(ids) > 63 {
+		return errors.New("invalid named mesh topology")
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if len(id) > 253 || !meshProbeIdentity.MatchString(id) || seen[id] {
+			return errors.New("invalid named mesh topology identity")
+		}
+		seen[id] = true
+	}
+	m.mu.Lock()
+	l.topologyIDs, l.topologyAt = append([]string(nil), ids...), time.Now()
 	m.rebuildRoutesLocked()
 	m.mu.Unlock()
 	return nil

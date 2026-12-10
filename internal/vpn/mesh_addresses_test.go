@@ -4,12 +4,154 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestMeshStarDiscoversSignedPeersThroughTrustedRelay(t *testing.T) {
+	for _, wire := range []string{"quic", "udp", "tcp", "wss"} {
+		t.Run(wire, func(t *testing.T) {
+			nodes, clients, devices := meshFixtureWithSetup(t, 3, false, func(nodes []*Server) {
+				for i, node := range nodes {
+					cfg := node.cfg.Mesh
+					var keep []MeshMember
+					for _, n := range cfg.Members {
+						if n.ID == cfg.ID {
+							keep = append(keep, n)
+						} else if i != 1 && n.ID == nodes[1].cfg.Mesh.ID {
+							n.Connect = "active"
+							n.Relay = true
+							n.Key = fmt.Sprintf("%064x", i+1)
+							keep = append(keep, n)
+						}
+					}
+					cfg.Members = keep
+					path := ""
+					if i == 1 {
+						cfg.LocalRelay = true
+						path = filepath.Join(t.TempDir(), "grants.json")
+						data := fmt.Sprintf(`[{"id":%q,"ip":"127.0.0.1","key":"%064x"},{"id":%q,"ip":"127.0.0.1","key":"%064x"}]`, nodes[0].cfg.Mesh.ID, 1, nodes[2].cfg.Mesh.ID, 3)
+						if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if err := cfg.LoadAccess(path); err != nil {
+						t.Fatal(err)
+					}
+					if err := cfg.ConfigureAddresses(node.cfg.Network, fmt.Sprintf("10.77.%d.0/24", 16+i), ""); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}, wire)
+			a, b, c := nodes[0], nodes[1], nodes[2]
+			if a.cfg.Mesh.routingHash() == b.cfg.Mesh.routingHash() || c.cfg.Mesh.routingHash() == b.cfg.Mesh.routingHash() {
+				t.Fatal("fixture must use different member lists")
+			}
+			for _, pair := range [][2]int{{0, 2}, {2, 0}} {
+				from, to := nodes[pair[0]], nodes[pair[1]]
+				await(t, "signed peer discovery and two-hop route", func() bool {
+					r, ok := from.mesh.route(to.cfg.Mesh.ID)
+					return ok && r.hops == 2 && r.next == b.cfg.Mesh.ID
+				})
+				member, ok := from.cfg.Mesh.member(to.cfg.Mesh.ID)
+				if !ok || member.Relay || member.Key != "" || member.Connect != "passive" {
+					t.Fatal("discovered peer gained unintended permissions", member.ID)
+				}
+				if _, ok := from.cfg.Mesh.authorizedMember(to.cfg.Mesh.ID); ok {
+					t.Fatal("discovery changed configured membership")
+				}
+				found := false
+				for _, snapshot := range from.MeshNodes() {
+					if snapshot.ID == to.cfg.Mesh.ID {
+						found = snapshot.Online && snapshot.Hops == 2 && snapshot.NextHop == b.cfg.Mesh.ID
+					}
+				}
+				if !found {
+					t.Fatal("discovered peer missing from topology")
+				}
+				packet := ipPacket(from.cfg.gateway().String(), to.cfg.gateway().String(), 600)
+				want := bytes.Clone(packet)
+				meshTransitPacket(want, packet)
+				devices[pair[0]].out <- packet
+				receivePacket(t, devices[pair[1]], want)
+			}
+			ca, _, _ := startClient(t, clients[0])
+			cc, _, _ := startClient(t, clients[2])
+			await(t, "star clients connected", func() bool { return len(a.Clients()) == 1 && len(c.Clients()) == 1 })
+			for _, direction := range []bool{false, true} {
+				from, to := ca, cc
+				source, target := a.Clients()[0].VPNIP, c.Clients()[0].VPNIP
+				if direction {
+					from, to = cc, ca
+					source, target = target, source
+				}
+				packet := ipPacket(source, target, 500)
+				want := bytes.Clone(packet)
+				meshTransitPacket(want, packet)
+				from.out <- packet
+				receivePacket(t, to, want)
+			}
+		})
+	}
+}
+
+func TestMeshRelayDiscoveryRequiresTrustAndSignedIdentity(t *testing.T) {
+	nodes, _, _ := meshFixtureWithSetup(t, 3, false, func(nodes []*Server) {
+		for _, i := range []int{0, 2} {
+			cfg := nodes[i].cfg.Mesh
+			var keep []MeshMember
+			for _, n := range cfg.Members {
+				if n.ID != nodes[2-i].cfg.Mesh.ID {
+					keep = append(keep, n)
+				}
+			}
+			cfg.Members = keep
+		}
+		dynamicMeshSetup(t, false)(nodes)
+	}, "quic")
+	a, b, c := nodes[0], nodes[1], nodes[2]
+	ad, err := c.cfg.Mesh.localAdvertisement(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, _ := a.cfg.Mesh.authorizedMember(b.cfg.Mesh.ID)
+	if err := a.mesh.receiveAddress(from, ad, true); err != nil {
+		t.Fatal("untrusted relay disrupted direct peer", err)
+	}
+	if _, ok := a.cfg.Mesh.member(c.cfg.Mesh.ID); ok {
+		t.Fatal("untrusted relay created a discovered peer")
+	}
+	from.Relay = true
+	bad := *ad
+	bad.Signature = bytes.Clone(ad.Signature)
+	bad.Signature[0] ^= 1
+	a.mesh.receiveAddress(from, &bad, true)
+	if _, ok := a.cfg.Mesh.member(c.cfg.Mesh.ID); ok {
+		t.Fatal("invalid signature accepted")
+	}
+	a.mesh.receiveAddress(from, ad, false)
+	if _, ok := a.cfg.Mesh.member(c.cfg.Mesh.ID); ok {
+		t.Fatal("legacy link discovered an unknown identity")
+	}
+	a.mesh.receiveAddress(from, ad, true)
+	member, ok := a.cfg.Mesh.member(c.cfg.Mesh.ID)
+	if !ok || member.Relay || member.Key != "" {
+		t.Fatal("valid signed discovery failed or widened privileges")
+	}
+	leaf, err := x509.ParseCertificate(c.cfg.Mesh.TLS.Certificates[0].Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.mesh.listener.knownDialer([]*x509.Certificate{leaf}) {
+		t.Fatal("discovery authorized independent admission")
+	}
+}
 
 func dynamicMeshSetup(t *testing.T, relay bool) func([]*Server) {
 	return func(nodes []*Server) {

@@ -33,6 +33,20 @@ func TestMeshInitialSetupWithoutPeerFiles(t *testing.T) {
 	if _, err := m.accessGrant("server-a", &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 12345}); err == nil {
 		t.Fatal("uninitialized access grants authorized a peer")
 	}
+	grantPath := filepath.Join(t.TempDir(), "grants.json")
+	if err := os.WriteFile(grantPath, []byte(`[{"id":"server-a","ip":"192.0.2.1","key":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fs.Set("vpn-mesh-access-file", grantPath)
+	granted, err := MeshFromSettings(fs)
+	if err != nil || len(granted.Members) != 2 {
+		t.Fatal("receiver requires only a grant, not a separate member file", err)
+	}
+	peer, ok := granted.member("server-a")
+	if !ok || peer.Connect != "passive" || peer.Key != "" || peer.Relay || fs.Lookup("vpn-mesh-members-file").Value.String() != "" {
+		t.Fatal("implicit peer gained dialing/relay/key privileges or changed saved fields")
+	}
+	fs.Set("vpn-mesh-access-file", "")
 	m.Listen = "127.0.0.1:0"
 	s, _, _ := fixtureWire(t, 4, NoiseConfig{}, "quic", func(c *Config) {
 		c.Network = netip.MustParsePrefix("10.77.0.0/16")
@@ -106,6 +120,58 @@ func TestMeshTopologyDoesNotOfferUnnegotiatedTransit(t *testing.T) {
 	}
 	if r, ok := m.route("b"); !ok || r.hops != 1 {
 		t.Fatal("direct legacy connectivity was lost")
+	}
+}
+
+func TestMeshDirectAddressRefreshDoesNotRequireRoutingNegotiation(t *testing.T) {
+	nodes, _, _ := meshFixtureWithSetup(t, 2, false, dynamicMeshSetup(t, false), "quic")
+	a, b := net.Pipe()
+	conn := newRecordConnection(a)
+	t.Cleanup(func() { b.Close(); conn.CloseWithError(0, "test") })
+	l := newOverlayTransportLink(conn, conn.control, &Stats{})
+	nodes[0].mesh.publishAddresses([]*overlayLink{l})
+	select {
+	case msg := <-l.controls:
+		if msg.Kind != "mesh-address" || msg.MeshAddress == nil || msg.MeshAddress.ID != nodes[0].cfg.Mesh.ID {
+			t.Fatal("direct address refresh missing")
+		}
+	default:
+		t.Fatal("legacy membership mismatch suppressed local address refresh")
+	}
+}
+
+func TestNamedMeshTopologyRejectsInvalidAndExpiresRoutes(t *testing.T) {
+	s := &Server{cfg: Config{Mesh: &MeshConfig{ID: "a", Members: []MeshMember{{ID: "a"}, {ID: "b", Relay: true}, {ID: "c"}}}}}
+	m := &meshNetwork{s: s, links: map[string]*overlayLink{}}
+	s.mesh = m
+	a, b := net.Pipe()
+	conn := newRecordConnection(a)
+	t.Cleanup(func() { b.Close(); conn.CloseWithError(0, "test") })
+	l := newOverlayTransportLink(conn, conn.control, &Stats{})
+	l.routing, l.namedRouting = true, true
+	m.links["b"] = l
+	for _, ids := range [][]string{{"c", "c"}, {"Bad ID"}, make([]string, 64)} {
+		if m.receiveNamedTopology(l, ids) == nil {
+			t.Fatal("invalid named topology accepted")
+		}
+	}
+	if err := m.receiveNamedTopology(l, []string{"a", "c"}); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := m.route("c"); !ok || r.hops != 2 || r.next != "b" {
+		t.Fatal("missing named route")
+	}
+	if err := m.receiveNamedTopology(l, []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.route("c"); ok {
+		t.Fatal("withdrawn neighbor route retained")
+	}
+	m.receiveNamedTopology(l, []string{"c"})
+	l.topologyAt = time.Now().Add(-meshTopologyTTL - time.Second)
+	m.rebuildRoutesLocked()
+	if _, ok := m.route("c"); ok {
+		t.Fatal("expired named route retained")
 	}
 }
 

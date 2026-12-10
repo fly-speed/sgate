@@ -52,7 +52,7 @@ func Settings(role string) []Setting {
 			Setting{"vpn-mesh-listen", "0.0.0.0:8447", "服务端组网 QUIC 独立监听。", "separate QUIC mesh listener"},
 			Setting{"vpn-mesh-udp-listen", "", "服务端组网 UDP/DTLS 双向证书认证监听。", "certificate-authenticated UDP/DTLS mesh listener"},
 			Setting{"vpn-mesh-tcp-listen", "", "服务端组网 TCP/WSS 共用双向 TLS 监听。", "shared mutual TLS TCP/WSS mesh listener"},
-			Setting{"vpn-mesh-access-file", "", "本节点接入授权文件：按节点 ID 设置实际来源外网 IPv4 和独立 KEY；启用组网时必填。", "inbound mesh authorization JSON with peer identity, external source IPv4 and unique access key; required for mesh"},
+			Setting{"vpn-mesh-access-file", "", "本节点接入授权文件：登记主动方节点 ID、实际来源外网 IPv4 和独立 KEY；未设置时拒绝独立入站连接，已认证出站连接仍可双向传输。", "inbound grants with initiator identity, external source IPv4 and unique key; unset rejects independent incoming sessions but permits bidirectional traffic on authenticated outgoing sessions"},
 			Setting{"vpn-mesh-members-file", "", "组网成员 JSON，配置节点身份、连接端点、对端签发的 KEY 和中继授权；远端 IP 和地址段自动学习。", "mesh members JSON with identities, endpoints, peer-issued access keys and relay authorization; remote addresses are learned automatically"},
 			Setting{"vpn-mesh-ca", "mesh-default/mesh-ca.pem", "组网专用可信 CA；缺省为安装包测试 CA，正式部署请替换。", "trusted mesh CA PEM; bundled default is for testing only"},
 			Setting{"vpn-mesh-cert", "mesh-default/server-a.pem", "组网节点双向认证证书；缺省为 server-a 测试证书，须与节点 ID 一致。", "mesh node mutual TLS certificate PEM; bundled default is the server-a test certificate"},
@@ -512,13 +512,13 @@ func MeshFromSettings(fs *flag.FlagSet) (*MeshConfig, error) {
 	}
 	m.UDPListen, m.TCPListen = get("vpn-mesh-udp-listen"), get("vpn-mesh-tcp-listen")
 	m.LocalRelay = get("vpn-mesh-relay") == "true"
+	if err = m.LoadAccess(path("vpn-mesh-access-file")); err != nil {
+		return nil, err
+	}
 	if err = m.ConfigureAddresses(network, get("vpn-mesh-network"), get("vpn-mesh-ip")); err != nil {
 		return nil, err
 	}
 	if err = m.validate(network); err != nil {
-		return nil, err
-	}
-	if err = m.LoadAccess(path("vpn-mesh-access-file")); err != nil {
 		return nil, err
 	}
 	used := map[string]string{}

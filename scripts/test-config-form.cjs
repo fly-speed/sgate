@@ -4133,6 +4133,46 @@ test("planner does not expand an existing /24 or override a command-line overall
 });
 
 
+test("wizard Next fills the simple preview before final validation without saving configuration",async()=>{
+ const {context,calls}=await optionalServerWizardPage();
+ context.options.push(...[{key:"vpn-network",value:"10.77.0.0/16"},{key:"vpn-mesh-network",value:""},{key:"vpn-mesh-ip",value:""}].map(f=>({...f,group:"独立 VPN"})));
+ vm.runInContext('renderConfigFields(options,{},"server")',context);
+ await vm.runInContext('openVPNWizard()',context);
+ vm.runInContext('vpnWizard.optional[2].value="configure";plannerControl("wizard-mesh-node-number").value="3";showVPNWizardStep(2)',context);
+ assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-mesh-network").input.value',context),"");
+ await vm.runInContext('nextVPNWizardStep()',context);
+ assert.equal(vm.runInContext('vpnWizard.step',context),3);
+ assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-mesh-network").input.value',context),"10.77.3.0/24");
+ assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-mesh-ip").input.value',context),"10.77.3.1");
+ await vm.runInContext('nextVPNWizardStep()',context);
+ const body=calls.filter(([path])=>path==="vpn-server-validate").at(-1)[1];
+ assert.equal(body.fields["vpn-mesh-network"],"10.77.3.0/24");
+ assert.equal(body.fields["vpn-mesh-ip"],"10.77.3.1");
+ assert.equal(vm.runInContext('vpnWizard.step',context),4);
+ assert.equal(calls.filter(([path])=>path==="config").length,0);
+ assert.equal(vm.runInContext('configInputs.find(e=>e.key==="vpn-mesh-network").input.value',context),"");
+});
+
+test("wizard Next rejects invalid or conflicting previews locally and skip leaves saved addresses untouched",async()=>{
+ const {context,calls,elements}=await optionalServerWizardPage();
+ context.options.push(...[{key:"vpn-network",value:"10.77.0.0/16"},{key:"vpn-mesh-network",value:"10.77.1.0/24"},{key:"vpn-mesh-ip",value:"10.77.1.1"}].map(f=>({...f,group:"独立 VPN"})));
+ vm.runInContext('renderConfigFields(options,{},"server")',context);
+ await vm.runInContext('openVPNWizard()',context);
+ vm.runInContext('vpnWizard.optional[2].value="configure";mode=plannerControl("wizard-mesh-address-mode");mode.value="simple";mode.listeners.change();showVPNWizardStep(2)',context);
+ for (const number of ["0","3"]) {
+  context.numberValue=number;
+  vm.runInContext('previous={health:{vpn:{mesh_nodes:[{id:"occupied",pool:"10.77.3.0/24"}]}}};plannerControl("wizard-mesh-node-number").value=numberValue',context);
+  await vm.runInContext('nextVPNWizardStep()',context);
+  assert.equal(vm.runInContext('vpnWizard.step',context),2);
+  assert.equal(vm.runInContext('mode.value',context),"simple");
+  assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-mesh-network").input.value',context),"10.77.1.0/24");
+ }
+ await elements.get('vpn-wizard-skip').listeners.click();
+ assert.equal(vm.runInContext('vpnWizard.step',context),3);
+ assert.equal(vm.runInContext('vpnWizardEdits()["vpn-mesh-network"]',context),undefined);
+ assert.equal(calls.filter(([path])=>path==="config").length,0);
+});
+
 test("wizard manual address fields edit the real draft and errors reveal them after simple mode", async()=>{
  const {context,calls}=await optionalServerWizardPage();
  context.options.push(...[{key:"vpn-network",value:"10.77.0.0/16"},{key:"vpn-mesh-network",value:"10.77.0.64/26"},{key:"vpn-mesh-ip",value:"10.77.0.65"}].map(f=>({...f,group:"独立 VPN"})));

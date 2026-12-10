@@ -39,6 +39,7 @@ type peerMessage struct {
 	ProbeSequence   uint64                    `json:"probe_sequence,omitempty"`
 	ProbeReply      bool                      `json:"probe_reply,omitempty"`
 	MeshNeighbors   uint64                    `json:"mesh_neighbors,omitempty"`
+	MeshNeighborIDs []string                  `json:"mesh_neighbor_ids,omitempty"`
 	MeshOrigin      string                    `json:"mesh_origin,omitempty"`
 	MeshDestination string                    `json:"mesh_destination,omitempty"`
 	MeshForward     *peerMessage              `json:"mesh_forward,omitempty"`

@@ -145,7 +145,7 @@ $("vpn-ice-help-close").addEventListener("click", () => $("vpn-ice-help").close(
 
 // Documentation uses metadata only; never read editable values or secret contents.
 const parameterHelpTopics = [
-  ["vpn-mesh-access-file vpn-mesh-members-file", "本节点接入授权文件登记对端节点 ID、实际来源外网 IPv4 和独立 KEY；成员文件中的 key 则填写由目标节点签发的 KEY。两端分别授权并交换不同 KEY，不能用 VPN IP 代替外网来源 IP。KEY 为安全随机的 64 个十六进制字符，在线生成后可复制；保存后默认隐藏，可点击“显示 KEY”查看，已有条目留空保留。修改授权或撤销成员后需应用配置以重建会话；空授权数组拒绝所有接入。探测也校验来源 IP 和 KEY。", "Local access grants register each incoming node ID, actual external source IPv4 and unique KEY. Membership key values are issued by the destination node. Both nodes authorize separately and exchange different keys; VPN addresses are not external source addresses. Generate random 64-character hexadecimal keys. Saved keys are hidden by default; click Show KEY to reveal them, or leave existing keys blank to retain them. Apply grant changes or revocations to rebuild sessions; an empty grants array denies all peers. Probes also verify source IP and KEY."],
+  ["vpn-mesh-access-file vpn-mesh-members-file", "本节点接入授权文件登记对端节点 ID、实际来源外网 IPv4 和独立 KEY；成员文件中的 key 则填写由目标节点签发的 KEY。接收方签发 KEY，主动方使用它建立双向会话，无需反向 KEY；独立反向连接仍需授权。不能用 VPN IP 代替外网来源 IP。KEY 为安全随机的 64 个十六进制字符，在线生成后可复制；保存后默认隐藏，可点击“显示 KEY”查看，已有条目留空保留。修改授权或撤销成员后需应用配置以重建会话；空授权数组拒绝所有接入。探测也校验来源 IP 和 KEY。", "Local access grants register each incoming node ID, actual external source IPv4 and unique KEY. Membership key values are issued by the destination node. The receiver issues the KEY and the initiator uses it for a bidirectional session, without a reverse KEY. Independent reverse connections still need authorization; VPN addresses are not external source addresses. Generate random 64-character hexadecimal keys. Saved keys are hidden by default; click Show KEY to reveal them, or leave existing keys blank to retain them. Apply grant changes or revocations to rebuild sessions; an empty grants array denies all peers. Probes also verify source IP and KEY."],
   ["vpn-mode vpn-network vpn-tun-name vpn-manage-network vpn-client-ip", "先确定运行模式和不与物理网络重叠的 VPN 子网，再配置设备与网络管理。服务端和客户端子网必须一致，客户端地址由服务端分配。自动管理网络需要管理员权限；应用网络设置会重建 VPN，可能中断连接。", "Choose the mode and a VPN subnet that does not overlap physical networks, then configure the device and network management. Both endpoints must use the same subnet; the server assigns client addresses. Automatic network management requires administrator privileges. Applying network changes rebuilds VPN and may interrupt connections."],
   ["vpn-server vpn-quic-listen vpn-udp-listen vpn-tcp-listen vpn-key-file key-file vpn-tls-cert vpn-tls-key", "客户端 URL 的协议、地址和端口必须对应服务端监听。纯 UDP 与 QUIC 使用不同 UDP 端口；TCP/WSS 共用 TLS 监听。共享密钥须两端一致，VPN 密钥或证书留空时按参数说明复用代理设置。只开放实际启用的监听，并同步放行防火墙。", "The client URL scheme, address and port must match a server listener. Raw UDP and QUIC need different UDP ports; TCP/WSS share a TLS listener. Shared keys must match. Empty VPN key or certificate paths reuse proxy settings as described above. Open the enabled listeners in the firewall."],
   ["vpn-require-account vpn-accounts-file vpn-credentials-file vpn-key-file", "VPN 账号与代理账号、网页管理员账号相互独立。服务端配置账号文件后启用账号认证，客户端凭据文件提供一个对应账号；账号认证不能替代传输所需的共享密钥。可先分别保存文件路径，再在应用配置时检查文件内容。", "VPN accounts are separate from proxy and Web administrator accounts. A server account file enables account authentication; the client credentials file supplies a matching account. Account authentication does not replace the transport shared key. Paths can be saved individually before file contents are checked when applying."],
@@ -375,7 +375,7 @@ function renderMeshAddressPlanner(parent, fields, wizard = false) {
     overallValue.textContent = overall.input.value || "—";
     [plan.network, plan.ip, plan.clients].forEach((value, index) => previewValues[index].textContent = value || "—");
     localText(note, () => t(isSimple
-      ? wizard ? "选择节点编号预览 /24 网段，点击“填入地址草稿”后才会更新本节点地址。" : "选择节点编号预览地址；填入草稿后可切换高级手动配置调整，或直接保存节点地址。"
+      ? wizard ? "选择节点编号预览 /24 网段；点击“下一步”会将预览填入地址草稿，也可先点击“填入地址草稿”检查。最后保存并应用后生效。" : "选择节点编号预览地址；填入草稿后可切换高级手动配置调整，或直接保存节点地址。"
       : "直接填写本节点地址段和 VPN IP；支持 /26 等自定义子网，VPN IP 留空时使用该子网第一个可用地址。"));
     localText(status, () => isSimple ? plan.error || t("与当前已知节点无地址冲突。") : t("节点子网须位于整体 VPN 网段内，且不能与其它节点重叠；VPN IP 须属于本节点子网。"));
     status.classList.toggle("bad", isSimple && !!plan.error); fill.hidden = !isSimple; fill.disabled = readOnly() || !!plan.error;
@@ -383,7 +383,7 @@ function renderMeshAddressPlanner(parent, fields, wizard = false) {
     save.disabled = readOnly() || isSimple && !!plan.error || !previewChanged && !network.dirty && !ip.dirty;
     localText(savedStatus, () => t([network, ip].some(f => f.input.value !== (f.original ?? f.entry?.original ?? "")) ? "当前地址草稿（未保存）：" : "当前已保存地址：") +
       (network.input.value || "—") + " · " + (ip.input.value || t("子网第一个可用地址")) +
-      (previewChanged ? " · " + t(wizard ? "预览尚未填入，请先点击“填入地址草稿”。" : "预览尚未填入；保存节点地址会同时填入并保存网段和 VPN IP。") : ""));
+      (previewChanged ? " · " + t(wizard ? "预览尚未填入；点击“下一步”会将网段和 VPN IP 填入草稿。" : "预览尚未填入；保存节点地址会同时填入并保存网段和 VPN IP。") : ""));
   };
   const recommend = button("推荐可用编号", () => {
     if (overridden()) { update(); return; }
@@ -494,16 +494,28 @@ function renderMeshAddressPlanner(parent, fields, wizard = false) {
     if (!wizard) field.refreshMeshAddressPlanner = refresh;
   }
   refresh();
+  return {
+    prepareNext() {
+      if (!wizard || mode.value !== "simple") return "";
+      const plan = planFor();
+      if (readOnly() || plan.error) {
+        update(); number.focus();
+        return plan.error || t("请检查 vpn-network、vpn-mesh-network 和 vpn-mesh-ip：节点子网须在整体范围内，VPN IP 须为节点子网内可用主机地址。");
+      }
+      fillPlan(plan); update();
+      return "";
+    },
+  };
 }
 
 function renderMeshConnectionGuide(parent, access, members) {
   const box=document.createElement("section"),title=document.createElement("h4"),note=document.createElement("p"),cards=document.createElement("div");
   box.className="mesh-connection-guide";cards.className="mesh-connection-cards";
-  localText(title,()=>t("双向认证配置流程"));
+  localText(title,()=>t("接收方授权配置流程"));
   localText(note,()=>t("先授权，再指定连接方式；主动连接和双向传输是两回事，一条连接即可互通。"));
   for(const [heading,help,action,entry] of [
-    ["1. 允许对端接入","双方分别登记对端身份和来源外网 IP，生成各自独立的接入 KEY，并交给对端。此步骤不发起网络连接。","管理接入授权",access],
-    ["2. 主动连接 / 仅接入","一方选主动连接并填写对端端点，另一方选仅接入；双方填写对端签发的 KEY。保存文件后，应用组网配置。","配置连接方式",members]
+    ["1. 允许对端接入","被连接节点登记主动连接方的节点 ID 和实际来源外网 IP，生成接入 KEY 并交给主动方。无需再为同一连接配置反向 KEY。","管理接入授权",access],
+    ["2. 主动连接 / 仅接入","主动方填写目标节点端点及目标签发的 KEY。接收方只需接入授权，无需额外添加被动成员；应用后，一条连接可双向传输。","配置连接方式",members]
   ]) {
     const card=document.createElement("div"),name=document.createElement("strong"),text=document.createElement("p"),button=document.createElement("button");
     localText(name,()=>t(heading));localText(text,()=>t(help));button.type="button";button.className="secondary";localText(button,()=>t(action));
@@ -1749,7 +1761,7 @@ function addVPNManagedRow(model, data = {}) {
       if(row.probeResults)row.probeResults.hidden=true;
       row.probeGeneration=(row.probeGeneration||0)+1;
       localText(help,()=>t(passive
-        ?"仅等待对端建立连接，不需要填写对端公网端点。仍须填写对端签发的 KEY，完成双向身份认证；双方授权文件也须允许彼此。"
+        ?"仅等待对端建立连接；在本节点接入授权中允许对端即可，无需填写对端端点或反向 KEY。旧版本对端仍需原双向 KEY 配置。"
         :select.value==="active"
           ?"本节点主动连接下方公网端点，连接建立后可双向传输。对端选择“仅允许对端接入”，无需再拨号连接本节点。"
           :"保留原有按节点 ID 字典序选择拨号方的方式。需要指定拨号方时，将一端设为主动连接、另一端设为仅接入。"));
@@ -1905,7 +1917,7 @@ async function openVPNManagedFile(entry, onSaved = null, probeFields = null){
     const model={entry,file,onSaved,probeFields,access:entry.key==="vpn-mesh-access-file",mesh:entry.key==="vpn-mesh-members-file",rows:[],busy:false,run};vpnManagedEditor=model;
     $("vpn-managed-file-rows").replaceChildren();
     localText($("vpn-managed-file-title"),()=>t(model.access?"允许对端接入 · 本节点授权":model.mesh?"主动连接与对端身份校验":"在线管理 TURN 账号"));
-    localText($("vpn-managed-file-help"),()=>t(model.access?"无论谁主动连接，双方都需登记对端节点 ID、实际来源外网 IP，并各自生成独立 KEY 交给对端。此处只管理接入许可，不发起连接；保存后应用生效。已保存 KEY 可显示，留空保留。":model.mesh?"每个对端选择连接方式：主动连接需要公网端点，仅接入无需端点。双方都须填写由对端签发的身份校验 KEY，并在授权文件中允许彼此；一条连接即可双向通信。远端地址自动学习，文件保存后需应用配置。":"原密码不会返回浏览器；已有账号留空保留密码。密码至少 12 字节，保存后应用或重启 VPN 生效。"));
+    localText($("vpn-managed-file-help"),()=>t(model.access?"在被连接节点登记主动方节点 ID、实际来源外网 IP，并签发 KEY。主动方用该 KEY 连接后可双向传输，无需反向授权；保存文件后请应用配置。已保存 KEY 可显示，留空保留。":model.mesh?"主动连接填写目标公网端点和目标签发的 KEY；接收方只需登记接入授权，无需成员条目或反向 KEY。一条连接双向通信；若双方都主动连接，则各自签发入站 KEY。旧节点保留双向认证兼容。保存文件后需应用配置。":"原密码不会返回浏览器；已有账号留空保留密码。密码至少 12 字节，保存后应用或重启 VPN 生效。"));
     localText($("vpn-managed-file-add"),()=>t(model.access?"添加接入授权":model.mesh?"添加成员":"添加账号"));
     localText($("vpn-managed-file-status"),()=>file.revision?t("正在编辑已配置文件"):t("保存后创建独立文件；请再保存新路径并应用配置。"));
     const rows=model.access?file.access:model.mesh?file.members:file.users;
@@ -2894,7 +2906,7 @@ function openVPNWizard() {
       control.addEventListener("input", () => clearVPNWizardFieldError(key));
     }
   }
-  if(server)renderMeshAddressPlanner(vpnWizard.optional[2].fields,vpnWizard.fields,true);
+  if(server)vpnWizard.addressPlanner = renderMeshAddressPlanner(vpnWizard.optional[2].fields,vpnWizard.fields,true);
   if (server) { const fields = vpnWizard.optional[3].fields; fields.append(fields.turn); }
   showVPNWizardStep(0);
   renderVPNWizardConnection(vpnControlHealth);
@@ -3194,6 +3206,10 @@ function nextVPNWizardStep() {
   }
   if (vpnWizard.server) {
     if (vpnWizard.step === 1) return showVPNWizardStep(2);
+    if (vpnWizard.step === 2 && vpnWizard.optional[2].value === "configure") {
+      const error = vpnWizard.addressPlanner?.prepareNext();
+      if (error) { vpnWizardResult(() => error, true); return; }
+    }
     try { vpnWizardEdits(vpnWizard.step); }
     catch (error) { showVPNWizardFieldErrors(error); vpnWizardResult(() => errorText(error), true); return; }
     if (vpnWizard.step === 2) return showVPNWizardStep(3);

@@ -3,6 +3,15 @@
 // UI translations only: editable values and protocol/configuration keys are never translated.
 const sgateI18n = (() => {
   const messages = {
+    "本节点接入授权文件：登记主动方节点 ID、实际来源外网 IPv4 和独立 KEY；未设置时拒绝独立入站连接，已认证出站连接仍可双向传输。": "Inbound grants register the initiator ID, actual external source IPv4 and unique KEY. Unset rejects independent incoming connections; authenticated outgoing sessions still carry both directions.",
+    "接收方授权配置流程": "Receiver-issued authorization setup",
+    "被连接节点登记主动连接方的节点 ID 和实际来源外网 IP，生成接入 KEY 并交给主动方。无需再为同一连接配置反向 KEY。": "The receiving node registers the initiator ID and actual external source IP, then issues a KEY to the initiator. No reverse KEY is required for the same connection.",
+    "主动方填写目标节点端点及目标签发的 KEY。接收方只需接入授权，无需额外添加被动成员；应用后，一条连接可双向传输。": "The initiator supplies the target endpoints and target-issued KEY. The receiver needs only an access grant, without an extra passive membership entry. Apply configuration to enable bidirectional traffic over one connection.",
+    "仅等待对端建立连接；在本节点接入授权中允许对端即可，无需填写对端端点或反向 KEY。旧版本对端仍需原双向 KEY 配置。": "Wait for an incoming connection authorized by this node’s access grants. No peer endpoint or reverse KEY is required. Older peers still require the original two-key setup.",
+    "在被连接节点登记主动方节点 ID、实际来源外网 IP，并签发 KEY。主动方用该 KEY 连接后可双向传输，无需反向授权；保存文件后请应用配置。已保存 KEY 可显示，留空保留。": "On the receiving node, register the initiator ID and actual external source IP and issue a KEY. The resulting connection carries both directions without a reverse grant. Apply after saving. Saved keys can be revealed or retained by leaving them blank.",
+    "主动连接填写目标公网端点和目标签发的 KEY；接收方只需登记接入授权，无需成员条目或反向 KEY。一条连接双向通信；若双方都主动连接，则各自签发入站 KEY。旧节点保留双向认证兼容。保存文件后需应用配置。": "Initiating requires the target public endpoints and target-issued KEY. The receiver needs only an access grant, not a membership entry or reverse KEY. One connection carries both directions. If both nodes initiate, each issues an inbound KEY. Legacy peers retain two-key authentication. Apply after saving.",
+    "选择节点编号预览 /24 网段；点击“下一步”会将预览填入地址草稿，也可先点击“填入地址草稿”检查。最后保存并应用后生效。": "Select a node number to preview a /24 subnet. Next fills the address draft automatically; you can also fill it first for review. Changes take effect only after saving and applying at the end.",
+    "预览尚未填入；点击“下一步”会将网段和 VPN IP 填入草稿。": "Preview not filled yet. Next will fill the subnet and VPN IP into the draft.",
     "连接方式": "Connection mode",
     "主动连接": "Initiate connection",
     "仅允许对端接入": "Accept connections only",
