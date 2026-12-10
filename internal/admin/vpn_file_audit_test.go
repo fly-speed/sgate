@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"sgate/internal/vpn"
 )
 
 func TestVPNFileSaveAuditIdentifiesRelayChangeWithoutSecrets(t *testing.T) {
@@ -32,9 +34,17 @@ func TestVPNFileSaveAuditIdentifiesRelayChangeWithoutSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths["vpn-mesh-members-file"] = saved.Path
-	w = request(h, "PUT", "/api/vpn-server-files", map[string]any{"field": "vpn-mesh-members-file", "revision": saved.Revision, "members": []map[string]any{{"id": "node-b", "endpoints": []string{"tcp://192.0.2.20:8447"}, "keep_key": true, "relay": true}}}, cookie, csrf, "")
+	w = request(h, "PUT", "/api/vpn-server-files", map[string]any{"field": "vpn-mesh-members-file", "revision": saved.Revision, "members": []map[string]any{{"id": "node-b", "connect": "passive", "endpoints": []string{}, "keep_key": true, "relay": true}}}, cookie, csrf, "")
 	if w.Code != 200 {
 		t.Fatal(w.Code)
+	}
+	fileBytes, err := os.ReadFile(saved.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members, err := vpn.DecodeMeshMembers(fileBytes)
+	if err != nil || len(members) != 1 || members[0].Connect != "passive" || members[0].Key != key || len(members[0].Endpoints) != 0 {
+		t.Fatal("passive mode/key not preserved")
 	}
 	before, _ := os.ReadFile(capture.Name())
 	request(h, "GET", "/api/vpn-server-files?field=vpn-mesh-members-file", nil, cookie, "", "")
@@ -67,6 +77,10 @@ func TestVPNFileSaveAuditIdentifiesRelayChangeWithoutSecrets(t *testing.T) {
 	last := records[1]
 	if last["actor"] != "admin" || last["peer"] != "192.0.2.1:1234" || last["field"] != "vpn-mesh-members-file" || last["created"] != false || last["previous_revision"] == last["revision"] {
 		t.Fatal("missing save attribution")
+	}
+	directions := last["connection_changes"].([]any)
+	if len(directions) != 1 || directions[0].(map[string]any)["before"] != "auto" || directions[0].(map[string]any)["after"] != "passive" {
+		t.Fatal("missing connection-mode audit")
 	}
 	changes := last["relay_changes"].([]any)
 	if len(changes) != 1 {

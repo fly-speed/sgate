@@ -167,7 +167,14 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 				m = peerMessage{Kind: "mesh-keepalive"}
 			case m = <-l.controls:
 			}
-			l.stream.SetWriteDeadline(time.Now().Add(2 * time.Second))
+			// Congestion and retransmission can temporarily block the control
+			// stream too. Do not kill a heartbeat-capable link sooner on writes
+			// than its receive-silence budget permits.
+			writeBudget := 2 * time.Second
+			if l.heartbeat > 0 {
+				writeBudget = 6 * l.heartbeat
+			}
+			l.stream.SetWriteDeadline(time.Now().Add(writeBudget))
 			limit := 4096
 			if l.meshControl {
 				limit = 64 << 10

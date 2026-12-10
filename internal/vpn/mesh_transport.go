@@ -248,7 +248,7 @@ func (l *meshListener) knownDialer(certs []*x509.Certificate) bool {
 	}
 	id := certs[0].DNSNames[0]
 	for _, n := range l.config.Members {
-		if n.ID == id && id < l.config.ID {
+		if n.ID == id && id != l.config.ID {
 			return true
 		}
 	}

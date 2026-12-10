@@ -1704,7 +1704,7 @@ main:has(> #overview:not([hidden])) > footer {
 
 .mesh-key-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 
-/* Address planning stays in one card; all controls keep their normal tab order. */
+/* Compact planner, with the same editing order on desktop and narrow cards. */
 .mesh-address-planner {
   padding: 20px;
   margin: 12px 0;
@@ -1715,34 +1715,68 @@ main:has(> #overview:not([hidden])) > footer {
   min-width: 0;
   container-type: inline-size;
 }
-.mesh-address-planner label { display: flex; flex-direction: column; gap: 8px; margin: 0; min-width: 0; }
-.mesh-address-planner :is(input, select) { width: 100%; min-width: 0; box-sizing: border-box; }
-.mesh-address-planner button { margin: 0; min-height: 44px; }
-.mesh-address-planner p { overflow-wrap: anywhere; margin: 12px 0; }
-.mesh-address-header { display: flex; justify-content: space-between; align-items: end; gap: 20px; }
-.mesh-address-header h4 { margin: 0; align-self: center; }
-.mesh-address-header > label { width: 240px; max-width: 100%; }
-.mesh-address-overall { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 16px 0; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.mesh-address-planner label { display: flex; flex-direction: column; gap: 6px; margin: 0; min-width: 0; font-size: 13px; }
+.mesh-address-planner :is(input, select) {
+  width: 100%; min-width: 0; box-sizing: border-box; min-height: 40px;
+  padding: 9px 12px; border: 1px solid var(--border); border-radius: 7px;
+  background: #fff; color: #172535; font: inherit; font-size: 14px;
+}
+.mesh-address-planner button { margin: 0; min-height: 40px; padding: 9px 14px; font-size: 13px; }
+.mesh-address-planner p { overflow-wrap: anywhere; margin: 10px 0; line-height: 1.65; font-size: 13px; }
+.mesh-address-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.mesh-address-heading { min-width: 0; }
+.mesh-address-header h4 { margin: 0; font-size: 16px; }
+.mesh-address-header > label { width: 230px; max-width: 100%; flex: none; }
+.mesh-address-overall { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 6px; font-size: 12px; }
 .mesh-address-overall > span { color: var(--muted); }
-.mesh-address-overall > strong { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
-.mesh-address-overall > button { margin-left: auto; }
-.mesh-address-number-row { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin: 16px 0; }
-.mesh-address-number-row > label { width: 160px; max-width: 100%; }
-.mesh-address-preview { display: grid; grid-template-columns: 1fr 1fr 1.5fr; gap: 16px; margin: 16px 0; padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--pale, #f4f8f7); }
-.mesh-address-preview > div { min-width: 0; }
-.mesh-address-preview dt { display: flex; flex-direction: column; gap: 3px; color: var(--muted); }
-.mesh-address-preview dt small { font-size: 11px; }
-.mesh-address-preview dd { margin: 8px 0 0; font-family: ui-monospace, monospace; color: var(--ink); overflow-wrap: anywhere; line-height: 1.6; }
-.mesh-address-manual { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 16px 0; }
-.mesh-address-manual > div { min-width: 0; }
-.mesh-address-manual > p { grid-column: 1 / -1; margin: 0; }
-.mesh-address-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
-.mesh-address-planner .mesh-address-limits { border-top: 1px solid var(--border); margin-bottom: 0; padding-top: 12px; font-size: 12px; }
+.mesh-address-overall > strong { font-family: ui-monospace, monospace; overflow-wrap: anywhere; font-weight: 500; }
+.mesh-address-overall > button { min-height: 28px; padding: 2px 6px; border: 0; background: transparent; color: var(--green); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.mesh-address-number-row { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
+.mesh-address-number-row > label { width: 150px; max-width: 100%; }
+.mesh-address-preview { display: grid; grid-template-columns: 1fr 1fr 1.45fr; gap: 0; margin: 14px 0; padding: 16px 0; border: 1px solid var(--border); border-radius: 8px; background: #f5f9f8; }
+.mesh-address-preview > div { min-width: 0; padding: 0 16px; display: grid; grid-template-rows: 38px auto; }
+.mesh-address-preview > div + div { border-left: 1px solid var(--border); }
+.mesh-address-preview dt { margin: 0; display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.mesh-address-preview dt small { font-size: 10px; line-height: 1.3; }
+.mesh-address-preview dd { margin: 8px 0 0; font-family: ui-monospace, monospace; font-size: 15px; color: #172535; overflow-wrap: anywhere; line-height: 1.6; }
+.mesh-address-manual { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; margin: 14px 0; border: 1px solid var(--border); border-radius: 8px; background: #f5f9f8; overflow: hidden; }
+.mesh-address-manual > div { min-width: 0; padding: 16px; }
+.mesh-address-manual > div + div { border-left: 1px solid var(--border); }
+.mesh-address-manual-field > label { gap: 3px; min-height: 38px; }
+.mesh-address-manual-field > label > span { font-weight: 600; line-height: 1.5; }
+.mesh-address-manual-field .config-parameter-help-link { font-weight: 400; }
+.mesh-address-field-controls { display: flex; align-items: stretch; gap: 8px; margin-top: 10px; }
+.mesh-address-field-controls > input { flex: 1; min-width: 0; margin: 0; font-family: ui-monospace, monospace; }
+.mesh-address-field-controls > button { display: inline-flex; justify-content: center; align-items: center; flex: none; width: 40px; padding: 8px; border: 1px solid var(--border); background: #fff; border-radius: 7px; }
+.mesh-address-key { font-family: ui-monospace, monospace; font-size: 10px; line-height: 1.3; color: var(--muted); }
+.mesh-address-manual > div > small { display: block; margin-top: 8px; line-height: 1.6; font-size: 12px; }
+.mesh-address-manual .config-error { color: var(--red, #c53030); }
+.mesh-address-planner .mesh-address-manual > p { grid-column: 1 / -1; margin: 0; padding: 10px 16px; border-top: 1px solid var(--border); font-size: 11px; line-height: 1.65; }
+.mesh-address-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; margin-top: 14px; }
+.mesh-address-feedback { flex: 1 1 260px; min-width: 0; }
+.mesh-address-planner .mesh-address-feedback p { margin: 3px 0; font-size: 12px; }
+.mesh-address-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mesh-address-planner .mesh-address-limits { border-top: 1px solid var(--border); margin: 14px 0 0; padding-top: 10px; font-size: 11px; }
 .mesh-address-planner .bad { color: var(--red, #c53030); }
 @container (max-width: 640px) {
   .mesh-address-header { flex-direction: column; align-items: stretch; gap: 12px; }
-  .mesh-address-header h4 { align-self: start; }
   .mesh-address-header > label { width: 100%; }
   .mesh-address-preview, .mesh-address-manual { grid-template-columns: minmax(0, 1fr); }
-  .mesh-address-overall > button { margin-left: 0; }
+  .mesh-address-manual > div { padding: 14px; }
+  .mesh-address-manual > div + div { border-left: 0; border-top: 1px solid var(--border); }
+  .mesh-address-preview { padding: 0; }
+  .mesh-address-preview > div { padding: 12px 14px; grid-template-rows: auto auto; }
+  .mesh-address-preview > div + div { border-left: 0; border-top: 1px solid var(--border); }
+  .mesh-address-footer { align-items: stretch; }
+  .mesh-address-actions { width: 100%; }
+  .mesh-address-actions > button { flex: 1 1 auto; }
 }
+
+.mesh-connect-mode, .mesh-connect-help { grid-column: 1 / -1; }
+.mesh-connect-mode select { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--ink); font: inherit; }
+.mesh-connect-help { margin: 0; }
+.mesh-connection-guide { border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-top: 16px; }
+.mesh-connection-guide h4 { margin: 0; }
+.mesh-connection-guide > p, .mesh-connection-cards p { color: var(--muted); line-height: 1.7; }
+.mesh-connection-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px; }
+.mesh-connection-cards > div { padding: 14px; background: #f4f8f7; border-radius: 8px; min-width: 0; }

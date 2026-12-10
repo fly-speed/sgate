@@ -12,20 +12,36 @@ import (
 
 const meshProtocol = "sgate-mesh-v1"
 
+// Keep six receive opportunities before declaring a silent peer dead. The
+// capability is negotiated independently of transport so TCP/WSS and DTLS do
+// not depend on operating-system keepalive or QUIC's idle timer.
+func (h meshHello) heartbeatInterval() time.Duration {
+	if !h.Heartbeat {
+		return 0
+	}
+	if h.FastHeartbeat {
+		return time.Second
+	}
+	return 5 * time.Second
+}
+
 type meshHello struct {
-	Access      bool                      `json:"access,omitempty"`
-	Nonce       string                    `json:"nonce,omitempty"`
-	ID          string                    `json:"id"`
-	Address     *meshAddressAdvertisement `json:"address,omitempty"`
-	Network     string                    `json:"network"`
-	MTU         int                       `json:"mtu"`
-	Heartbeat   bool                      `json:"heartbeat,omitempty"`
-	RoutingHash string                    `json:"routing_hash,omitempty"`
+	Access        bool                      `json:"access,omitempty"`
+	Nonce         string                    `json:"nonce,omitempty"`
+	ID            string                    `json:"id"`
+	Address       *meshAddressAdvertisement `json:"address,omitempty"`
+	Network       string                    `json:"network"`
+	MTU           int                       `json:"mtu"`
+	Heartbeat     bool                      `json:"heartbeat,omitempty"`
+	FastHeartbeat bool                      `json:"fast_heartbeat,omitempty"`
+	RoutingHash   string                    `json:"routing_hash,omitempty"`
 }
 type meshNetwork struct {
 	s             *Server
 	listener      *meshListener
 	mu            sync.Mutex
+	initiators    map[string]string
+	dialAttempts  map[string]uint64
 	links         map[string]*overlayLink
 	lastError     map[string]string
 	wg            sync.WaitGroup
@@ -42,6 +58,12 @@ type MeshTrafficSnapshot struct {
 }
 
 type MeshSnapshot struct {
+	Connect      string `json:"connect,omitempty"`
+	Direction    string `json:"direction,omitempty"`
+	Initiator    string `json:"initiator,omitempty"`
+	Connections  int    `json:"connections"`
+	DialAttempts uint64 `json:"dial_attempts"`
+
 	Traffic       *MeshTrafficSnapshot `json:"traffic,omitempty"`
 	Pool          string               `json:"pool,omitempty"`
 	Self          bool                 `json:"self,omitempty"`
@@ -96,7 +118,7 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 		if resolved.Pool.IsValid() {
 			pool = resolved.Pool.String()
 		}
-		snapshot := MeshSnapshot{Pool: pool, ID: n.ID, IP: ip, Endpoint: endpoint, Self: n.ID == s.cfg.Mesh.ID, Relay: resolved.Relay, Online: n.ID == s.cfg.Mesh.ID, Error: m.lastError[n.ID]}
+		snapshot := MeshSnapshot{Connect: n.connectionMode(), DialAttempts: m.dialAttempts[n.ID], Pool: pool, ID: n.ID, IP: ip, Endpoint: endpoint, Self: n.ID == s.cfg.Mesh.ID, Relay: resolved.Relay, Online: n.ID == s.cfg.Mesh.ID, Error: m.lastError[n.ID]}
 		if snapshot.Self {
 			snapshot.TopologyKnown = true
 			for _, peer := range nodes {
@@ -117,6 +139,13 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 			snapshot.NextHop = route.next
 			snapshot.Hops = route.hops
 			if route.hops == 1 {
+				snapshot.Connections = 1
+				snapshot.Initiator = m.initiators[n.ID]
+				if snapshot.Initiator == s.cfg.Mesh.ID {
+					snapshot.Direction = "outbound"
+				} else if snapshot.Initiator != "" {
+					snapshot.Direction = "inbound"
+				}
 				snapshot.Traffic = &MeshTrafficSnapshot{Generation: route.link.trafficGeneration, TX: route.link.trafficTX.Load(), RX: route.link.trafficRX.Load()}
 			}
 			snapshot.Transport = route.link.wire
@@ -138,7 +167,7 @@ func (m *meshNetwork) serve(ctx context.Context) {
 	m.wg.Add(1)
 	go func() { defer m.wg.Done(); m.watchTopology(ctx) }()
 	for _, n := range m.s.cfg.Mesh.Members {
-		if m.s.cfg.Mesh.ID < n.ID {
+		if n.dialsFrom(m.s.cfg.Mesh.ID) {
 			m.wg.Add(1)
 			go func(n MeshMember) { defer m.wg.Done(); m.dial(ctx, n) }(n)
 		}
@@ -162,12 +191,31 @@ func (m *meshNetwork) serve(ctx context.Context) {
 func (m *meshNetwork) dial(ctx context.Context, n MeshMember) {
 	retry := 250 * time.Millisecond
 	for ctx.Err() == nil {
+		// A live inbound connection also serves this peer. Do not dial a
+		// second connection just because this node has an active policy.
+		m.mu.Lock()
+		existing := m.links[n.ID]
+		m.mu.Unlock()
+		if existing != nil && existing.conn.Context().Err() == nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-existing.conn.Context().Done():
+			}
+			continue
+		}
 		for _, endpoint := range n.endpoints() {
 			auth, cancel := context.WithTimeout(ctx, 8*time.Second)
 			dial := m.dialTransport
 			if dial == nil {
 				dial = dialMeshTransport
 			}
+			m.mu.Lock()
+			if m.dialAttempts == nil {
+				m.dialAttempts = make(map[string]uint64)
+			}
+			m.dialAttempts[n.ID]++
+			m.mu.Unlock()
 			c, err := dial(auth, n, endpoint, m.s.cfg.Mesh.TLS, m.s.cfg.Stats)
 			cancel()
 			if err == nil {
@@ -176,11 +224,19 @@ func (m *meshNetwork) dial(ctx context.Context, n MeshMember) {
 				}
 			} else {
 				m.mu.Lock()
-				m.lastError[n.ID] = err.Error()
+				if current := m.links[n.ID]; current == nil || current.conn.Context().Err() != nil {
+					m.lastError[n.ID] = err.Error()
+				}
 				m.mu.Unlock()
 			}
 			if ctx.Err() != nil {
 				return
+			}
+			m.mu.Lock()
+			current := m.links[n.ID]
+			m.mu.Unlock()
+			if current != nil && current.conn.Context().Err() == nil {
+				break
 			}
 		}
 		timer := time.NewTimer(retry/2 + time.Duration(rand.Int64N(int64(retry/2)+1)))
@@ -201,7 +257,7 @@ func (m *meshNetwork) accept(ctx context.Context, c *meshConnection) {
 		return
 	}
 	for _, n := range m.s.cfg.Mesh.Members {
-		if n.ID < m.s.cfg.Mesh.ID && len(certs[0].DNSNames) == 1 && certs[0].DNSNames[0] == n.ID {
+		if n.ID != m.s.cfg.Mesh.ID && len(certs[0].DNSNames) == 1 && certs[0].DNSNames[0] == n.ID {
 			m.attach(ctx, c, n, false)
 			return
 		}
@@ -223,7 +279,7 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 		return false
 	}
 	st.SetDeadline(time.Now().Add(8 * time.Second))
-	h := meshHello{ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
+	h := meshHello{ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
 	if m.s.cfg.Mesh.addresses != nil {
 		h.Address, e = m.s.cfg.Mesh.localAdvertisement(time.Now())
 		if e != nil {
@@ -271,12 +327,26 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 	l.wire = c.wire
 	l.meshControl = true
 	l.routing = remote.RoutingHash != "" && remote.RoutingHash == h.RoutingHash
-	if remote.Heartbeat {
-		l.heartbeat = 5 * time.Second
-	}
+	// Legacy peers still send every five seconds; never shorten their budget.
+	l.heartbeat = remote.heartbeatInterval()
 	l.allow = func(p []byte) bool { return m.s.meshOutboundAllowed(p, n) }
 	m.mu.Lock()
 	old := m.links[n.ID]
+	initiator := n.ID
+	if dial {
+		initiator = m.s.cfg.Mesh.ID
+	}
+	if m.initiators == nil {
+		m.initiators = make(map[string]string)
+	}
+	// Simultaneous active dialing converges on the connection initiated by
+	// the smaller identity. Never replace a healthy preferred connection.
+	preferred := min(m.s.cfg.Mesh.ID, n.ID)
+	if old != nil && old.conn.Context().Err() == nil && (m.initiators[n.ID] == initiator || m.initiators[n.ID] == preferred) {
+		m.mu.Unlock()
+		return false
+	}
+	m.initiators[n.ID] = initiator
 	m.links[n.ID] = l
 	delete(m.lastError, n.ID)
 	m.rebuildRoutesLocked()
@@ -289,6 +359,7 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 		m.mu.Lock()
 		if m.links[n.ID] == l {
 			delete(m.links, n.ID)
+			delete(m.initiators, n.ID)
 		}
 		m.rebuildRoutesLocked()
 		m.mu.Unlock()

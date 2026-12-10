@@ -238,11 +238,44 @@ func logVPNServerFileSave(field, actor, peer string, created bool, previous, nex
 		Before bool   `json:"before"`
 		After  bool   `json:"after"`
 	}
+	type connectionChange struct {
+		ID     string `json:"id"`
+		Before string `json:"before"`
+		After  string `json:"after"`
+	}
+	connectionChanges := []connectionChange{}
 	changes := []relayChange{}
 	if field == "vpn-mesh-members-file" {
 		old, oldErr := vpn.DecodeMeshMembers(before)
 		current, err := vpn.DecodeMeshMembers(after)
 		if err == nil && (created || oldErr == nil) {
+			modes := func(nodes []vpn.MeshMember) map[string]string {
+				out := map[string]string{}
+				for _, n := range nodes {
+					value := n.Connect
+					if value == "" {
+						value = "auto"
+					}
+					out[n.ID] = value
+				}
+				return out
+			}
+			oldModes, newModes := modes(old), modes(current)
+			for id, next := range newModes {
+				prev, ok := oldModes[id]
+				if !ok {
+					prev = "absent"
+				}
+				if prev != next {
+					connectionChanges = append(connectionChanges, connectionChange{id, prev, next})
+				}
+			}
+			for id, prev := range oldModes {
+				if _, ok := newModes[id]; !ok {
+					connectionChanges = append(connectionChanges, connectionChange{id, prev, "absent"})
+				}
+			}
+			sort.Slice(connectionChanges, func(i, j int) bool { return connectionChanges[i].ID < connectionChanges[j].ID })
 			oldRelays, newRelays := map[string]bool{}, map[string]bool{}
 			for _, m := range old {
 				oldRelays[m.ID] = m.Relay
@@ -264,15 +297,16 @@ func logVPNServerFileSave(field, actor, peer string, created bool, previous, nex
 		}
 	}
 	record, _ := json.Marshal(struct {
-		Event            string        `json:"event"`
-		Field            string        `json:"field"`
-		Actor            string        `json:"actor"`
-		Peer             string        `json:"peer"`
-		Created          bool          `json:"created"`
-		PreviousRevision string        `json:"previous_revision"`
-		Revision         string        `json:"revision"`
-		RelayChanges     []relayChange `json:"relay_changes"`
-	}{"vpn_server_file_saved", field, actor, peer, created, previous, next, changes})
+		Event             string             `json:"event"`
+		Field             string             `json:"field"`
+		Actor             string             `json:"actor"`
+		Peer              string             `json:"peer"`
+		Created           bool               `json:"created"`
+		PreviousRevision  string             `json:"previous_revision"`
+		Revision          string             `json:"revision"`
+		RelayChanges      []relayChange      `json:"relay_changes"`
+		ConnectionChanges []connectionChange `json:"connection_changes"`
+	}{"vpn_server_file_saved", field, actor, peer, created, previous, next, changes, connectionChanges})
 	log.Printf("admin_audit %s", record)
 }
 

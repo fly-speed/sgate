@@ -68,17 +68,24 @@ func (c *udpConnection) writeUDPControl(message []byte) (int, error) {
 	payload := make([]byte, 4+len(message))
 	binary.BigEndian.PutUint32(payload, sequence)
 	copy(payload[4:], message)
-	for _, interval := range []time.Duration{400 * time.Millisecond, 800 * time.Millisecond, 1600 * time.Millisecond} {
+	// Keep retransmitting inside the caller's budget. The old fixed three
+	// attempts stopped sending after 1.2s, so a two-second loss burst could
+	// never recover even when the stream allowed six seconds to complete.
+	c.writeMu.Lock()
+	deadline := c.writeDeadline
+	c.writeMu.Unlock()
+	if deadline.IsZero() {
+		deadline = time.Now().Add(2800 * time.Millisecond)
+	}
+	for interval := 400 * time.Millisecond; ; interval = min(2*interval, 1600*time.Millisecond) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return 0, os.ErrDeadlineExceeded
+		}
 		if err := c.write(udpControl, payload); err != nil {
 			return 0, err
 		}
-		c.writeMu.Lock()
-		deadline := c.writeDeadline
-		c.writeMu.Unlock()
-		if !deadline.IsZero() {
-			interval = min(interval, time.Until(deadline))
-		}
-		confirmed, err := c.waitUDPControlACK(sequence, interval)
+		confirmed, err := c.waitUDPControlACK(sequence, min(interval, time.Until(deadline)))
 		if err != nil {
 			return 0, err
 		}
@@ -86,7 +93,6 @@ func (c *udpConnection) writeUDPControl(message []byte) (int, error) {
 			return len(message), nil
 		}
 	}
-	return 0, os.ErrDeadlineExceeded
 }
 
 func (c *udpConnection) waitUDPControlACK(sequence uint32, interval time.Duration) (bool, error) {

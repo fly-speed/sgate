@@ -109,7 +109,7 @@ type meshAuthTestStream struct{ net.Conn }
 func (c meshAuthTestStream) CancelRead(quic.StreamErrorCode) {}
 
 func TestMeshSessionRejectsBadGrantsAndDowngrade(t *testing.T) {
-	for _, kind := range []string{"valid", "wrong-key", "wrong-ip", "unknown-id", "missing-policy", "downgrade"} {
+	for _, kind := range []string{"valid", "wrong-key", "wrong-return-key", "wrong-ip", "unknown-id", "missing-policy", "downgrade"} {
 		t.Run(kind, func(t *testing.T) {
 			keyA, keyB := strings.Repeat("a1", 32), strings.Repeat("b2", 32)
 			a := &MeshConfig{ID: "a", access: &meshAccessPolicy{grants: map[string]MeshAccessGrant{"b": {ID: "b", IP: "192.0.2.2", Key: keyA}}}}
@@ -119,6 +119,8 @@ func TestMeshSessionRejectsBadGrantsAndDowngrade(t *testing.T) {
 			switch kind {
 			case "wrong-key":
 				memberA.Key = keyA
+			case "wrong-return-key":
+				memberB.Key = keyB
 			case "wrong-ip":
 				b.access.grants["a"] = MeshAccessGrant{ID: "a", IP: "192.0.2.99", Key: keyB}
 			case "unknown-id":

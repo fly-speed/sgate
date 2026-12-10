@@ -23,6 +23,8 @@ import (
 // and Pool are legacy static ownership fields; new configurations learn them
 // from signed announcements. The local identity can be synthesized at startup.
 type MeshMember struct {
+	Connect string `json:"connect,omitempty"` // auto (legacy ID ordering), active, passive.
+
 	Key       string       `json:"key,omitempty"`
 	ID        string       `json:"id"`
 	Relay     bool         `json:"relay,omitempty"`
@@ -177,8 +179,11 @@ func (m *MeshConfig) validateMembers(network netip.Prefix) error {
 			}
 		}
 		ids[n.ID] = true
+		if n.Connect != "" && n.Connect != "auto" && n.Connect != "active" && n.Connect != "passive" {
+			return errors.New("mesh connect must be auto, active or passive")
+		}
 		endpoints := n.endpoints()
-		if (len(endpoints) == 0 && !(m.addresses != nil && n.ID == m.ID)) || len(endpoints) > 8 {
+		if (len(endpoints) == 0 && n.Connect != "passive" && !(m.addresses != nil && n.ID == m.ID)) || len(endpoints) > 8 {
 			return errors.New("mesh member requires 1..8 endpoints")
 		}
 		seen := map[string]bool{}
@@ -225,6 +230,16 @@ func DecodeMeshMembers(data []byte) ([]MeshMember, error) {
 		return nil, err
 	}
 	return members, nil
+}
+
+func (n MeshMember) connectionMode() string {
+	if n.Connect == "" {
+		return "auto"
+	}
+	return n.Connect
+}
+func (n MeshMember) dialsFrom(local string) bool {
+	return n.ID != local && (n.Connect == "active" || n.connectionMode() == "auto" && local < n.ID)
 }
 
 func (n MeshMember) endpoints() []string {
