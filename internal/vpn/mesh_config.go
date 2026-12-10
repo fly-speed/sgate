@@ -51,20 +51,24 @@ type MeshConfig struct {
 }
 
 func LoadMesh(id, listen, members, ca, cert, key string, egress bool) (*MeshConfig, error) {
-	f, err := os.Open(members)
-	if err != nil {
-		return nil, invalidFields("读取组网成员表失败："+err.Error(), "vpn-mesh-members-file")
-	}
-	defer f.Close()
-	var nodes []MeshMember
-	d := json.NewDecoder(io.LimitReader(f, 1<<20))
-	d.DisallowUnknownFields()
-	if err = d.Decode(&nodes); err != nil {
-		return nil, invalidFields("组网成员表格式无效："+err.Error(), "vpn-mesh-members-file")
-	}
-	var trailing any
-	if err = d.Decode(&trailing); err != io.EOF {
-		return nil, invalidFields("组网成员表必须是一个 JSON 数组。", "vpn-mesh-members-file")
+	// Initial setup can configure the local node before adding any peers.
+	// Explicit paths remain strict so missing or corrupt files are visible.
+	nodes := []MeshMember{}
+	if members != "" {
+		f, err := os.Open(members)
+		if err != nil {
+			return nil, invalidFields("读取组网成员表失败："+err.Error(), "vpn-mesh-members-file")
+		}
+		defer f.Close()
+		d := json.NewDecoder(io.LimitReader(f, 1<<20))
+		d.DisallowUnknownFields()
+		if err = d.Decode(&nodes); err != nil {
+			return nil, invalidFields("组网成员表格式无效："+err.Error(), "vpn-mesh-members-file")
+		}
+		var trailing any
+		if err = d.Decode(&trailing); err != io.EOF || nodes == nil {
+			return nil, invalidFields("组网成员表必须是一个 JSON 数组。", "vpn-mesh-members-file")
+		}
 	}
 	b, err := os.ReadFile(ca)
 	if err != nil {

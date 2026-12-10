@@ -60,9 +60,14 @@ func DecodeMeshAccess(data []byte) ([]MeshAccessGrant, error) {
 	return rows, nil
 }
 func (m *MeshConfig) LoadAccess(path string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return invalidFields("无法读取组网接入授权文件。", "vpn-mesh-access-file")
+	// No grants yet: permit local initialization but authorize nobody.
+	data := []byte("[]")
+	if path != "" {
+		var err error
+		data, err = os.ReadFile(path)
+		if err != nil {
+			return invalidFields("无法读取组网接入授权文件。", "vpn-mesh-access-file")
+		}
 	}
 	defer clear(data)
 	rows, err := DecodeMeshAccess(data)

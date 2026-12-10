@@ -1,6 +1,7 @@
 package vpn
 
 import (
+	"flag"
 	"net"
 	"net/netip"
 	"os"
@@ -8,6 +9,51 @@ import (
 	"testing"
 	"time"
 )
+
+func TestMeshInitialSetupWithoutPeerFiles(t *testing.T) {
+	fs := flag.NewFlagSet("server", flag.ContinueOnError)
+	RegisterFlags(fs, "server")
+	base := "../../samples/mesh-default"
+	for key, value := range map[string]string{
+		"vpn-network": "10.77.0.0/16", "vpn-mesh-enabled": "true", "vpn-mesh-node-id": "server-c",
+		"vpn-mesh-network": "10.77.3.0/24", "vpn-mesh-ip": "10.77.3.1",
+		"vpn-mesh-ca": filepath.Join(base, "mesh-ca.pem"), "vpn-mesh-cert": filepath.Join(base, "server-c.pem"), "vpn-mesh-key": filepath.Join(base, "server-c.key"),
+	} {
+		if err := fs.Set(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := MeshFromSettings(fs)
+	if err != nil {
+		t.Fatal("local setup must not require peer files", err)
+	}
+	if len(m.Members) != 1 || m.Members[0].ID != "server-c" || m.local().IP.String() != "10.77.3.1" || len(m.access.grants) != 0 {
+		t.Fatal("unexpected initial membership or grants")
+	}
+	if _, err := m.accessGrant("server-a", &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 12345}); err == nil {
+		t.Fatal("uninitialized access grants authorized a peer")
+	}
+	m.Listen = "127.0.0.1:0"
+	s, _, _ := fixtureWire(t, 4, NoiseConfig{}, "quic", func(c *Config) {
+		c.Network = netip.MustParsePrefix("10.77.0.0/16")
+		c.Mesh = m
+	})
+	if len(s.MeshNodes()) != 1 || s.cfg.gateway().String() != "10.77.3.1" {
+		t.Fatal("standalone mesh node did not start with its configured VPN IP")
+	}
+	for _, field := range []string{"vpn-mesh-members-file", "vpn-mesh-access-file"} {
+		fs.Set(field, filepath.Join(t.TempDir(), "missing.json"))
+		if _, err := MeshFromSettings(fs); err == nil {
+			t.Fatal("explicit missing file accepted", field)
+		}
+		fs.Set(field, "")
+	}
+	fs.Set("vpn-mesh-network", "")
+	fs.Set("vpn-mesh-ip", "")
+	if _, err := MeshFromSettings(fs); err == nil {
+		t.Fatal("local subnet must still be configured")
+	}
+}
 
 func TestMeshTransitRejectsUntrustedRouterAndNestedControl(t *testing.T) {
 	nodes := []MeshMember{

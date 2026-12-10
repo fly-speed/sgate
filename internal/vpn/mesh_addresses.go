@@ -43,7 +43,7 @@ const meshAddressTTL = 120 * time.Second
 // ConfigureAddresses enables signed discovery with a locally configured subnet.
 // Empty values preserve legacy static member files.
 func (m *MeshConfig) ConfigureAddresses(envelope netip.Prefix, prefix, ip string) error {
-	dynamic := prefix != "" || ip != ""
+	dynamic := prefix != "" || ip != "" || len(m.Members) == 0
 	for _, n := range m.Members {
 		dynamic = dynamic || !n.IP.IsValid() || !n.Pool.IsValid()
 	}
