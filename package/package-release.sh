@@ -25,6 +25,24 @@ output=${3:-"$root/dist"}
 version=$(sed -n 's/^const Version = "\([0-9][0-9.]*\)"$/\1/p' "$root/internal/buildinfo/version.go")
 [ -n "$version" ] || { printf '%s\n' 'Cannot determine the sgate release version.' >&2; exit 1; }
 name="sgate-$version-$platform-$arch"
+authority=${SGATE_MESH_CA_DIR:-}
+if [ -n "$authority" ]; then
+    # Explicitly selected private releases never replace public archives.
+    name="$name-private-mesh-ca"
+    command -v openssl >/dev/null 2>&1 || { printf '%s\n' 'OpenSSL is required to validate the private CA.' >&2; exit 1; }
+    [ -f "$authority/mesh-ca.pem" ] && [ ! -L "$authority/mesh-ca.pem" ] &&
+    [ -f "$authority/mesh-ca-private.key" ] && [ ! -L "$authority/mesh-ca-private.key" ] || {
+        printf '%s\n' 'Private CA directory requires mesh-ca.pem and mesh-ca-private.key (regular files).' >&2; exit 1;
+    }
+    ca_pub=$(openssl x509 -in "$authority/mesh-ca.pem" -pubkey -noout) || exit 1
+    key_pub=$(openssl pkey -in "$authority/mesh-ca-private.key" -pubout -passin pass: 2>/dev/null) || exit 1
+    [ "$ca_pub" = "$key_pub" ] || { printf '%s\n' 'Private CA key does not match its certificate.' >&2; exit 1; }
+    openssl x509 -in "$authority/mesh-ca.pem" -checkend 86400 -noout >/dev/null || exit 1
+    openssl x509 -in "$authority/mesh-ca.pem" -noout -text | grep -q 'CA:TRUE' || {
+        printf '%s\n' 'Signing certificate is not a CA.' >&2; exit 1;
+    }
+    umask 077
+fi
 
 # Fail before creating an output directory when the selected Go is too old.
 go_command=${GO:-go}
@@ -80,6 +98,12 @@ for file in LICENSE sgate-client.cf sgate-server.cf sgate-proxies.json \
     cp "$root/$file" "$package/$file"
 done
 
+if [ -n "$authority" ]; then
+    mkdir -m 0700 "$package/samples/mesh-authority"
+    install -m 0644 "$authority/mesh-ca.pem" "$package/samples/mesh-authority/ca.pem"
+    install -m 0600 "$authority/mesh-ca-private.key" "$package/samples/mesh-authority/ca.key"
+fi
+
 cp "$root/package/install.sh" "$package/install.sh"
 chmod 0755 "$package/install.sh"
 
@@ -95,6 +119,12 @@ For a fresh installation, review conf/ before starting either service.
 The bundled certificate and private key are for testing.
 For foreground command-line tests after installation, run bin/server-alone.sh and bin/client-alone.sh in separate terminals.
 README
+if [ -n "$authority" ]; then
+    printf '%s\n' '' 'PRIVATE RELEASE: contains the shared mesh CA signing private key.' \
+        'Keep this archive confidential; every holder can issue trusted mesh identities.' \
+        'Server installation stores it in conf/mesh-authority/ca.key (0600).' \
+        'Generate a unique node certificate using the shared CA in the Web UI before enabling mesh.' >> "$package/README.txt"
+fi
 
 COPYFILE_DISABLE=1 tar -czf "$stage/$name.tar.gz" -C "$stage" "$name"
 (

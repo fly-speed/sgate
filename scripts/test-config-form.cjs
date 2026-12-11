@@ -4418,3 +4418,133 @@ test("stale file responses cannot unlock a newly opened wizard",async()=>{
  secondResolve({});await current;
  assert.equal(elements.get('vpn-wizard-next').disabled,false);
 });
+
+test("mesh identity generation supports both pages and only fills drafts after explicit submission", async () => {
+  for (const wizard of [false,true]) {
+    const {context,elements}=await page();
+    context.identityFields=["vpn-mesh-node-id","vpn-mesh-ca","vpn-mesh-cert","vpn-mesh-key"].map(key=>({key,value:key==="vpn-mesh-node-id"?"server-d":"/old/"+key}));
+    context.document.getElementById("vpn-wizard").querySelectorAll=()=>[];
+    context.wizardMode=wizard;
+    vm.runInContext(`state={authenticated:true,role:"server"};revision="v1";renderConfigFields(identityFields,{},"server");$("mesh-identity").showModal=function(){this.open=true};`,context);
+    const calls=[];
+    context.api=async(route,options)=>{
+      if(!options)return Object.fromEntries(context.identityFields.map(f=>[f.key,{path:f.value,revision:"old"}]));
+      calls.push([route,JSON.parse(options.body)]);
+      return {files:{"vpn-mesh-ca":{path:"/new/ca.pem",revision:"new"},"vpn-mesh-cert":{path:"/new/node.pem",revision:"new"},"vpn-mesh-key":{path:"/new/node.key",revision:"new"}},ca_pem:"PUBLIC CA",ca_key_path:"/new/ca.key"};
+    };
+    if(wizard)await vm.runInContext('openVPNWizard()',context);
+    vm.runInContext('var identityFieldsMap=wizardMode?vpnWizard.fields:new Map(configInputs.map(e=>[e.key,e]));meshIdentityButton(()=>identityFieldsMap,wizardMode).listeners.click()',context);
+    assert.equal(elements.get("mesh-identity").open,true);
+    await elements.get("mesh-identity-form").listeners.submit({preventDefault(){}});
+    assert.equal(calls.length,0,"implicit submit must not generate credentials");
+    await elements.get("mesh-identity-form").listeners.submit({preventDefault(){},submitter:elements.get("mesh-identity-generate")});
+    assert.deepEqual(calls,[["vpn-mesh-identity",{node_id:"server-d",mode:"existing-ca",revision:"v1",preserve_ca:false,ca_path:"/old/vpn-mesh-ca"}]]);
+    assert.equal(vm.runInContext('identityFieldsMap.get("vpn-mesh-cert").input.value',context),"/new/node.pem");
+    assert.equal(elements.get("mesh-identity-public").value,"PUBLIC CA");
+    assert.equal(vm.runInContext('identityFieldsMap.get("vpn-mesh-cert").original ?? identityFieldsMap.get("vpn-mesh-cert").entry.original',context),"/old/vpn-mesh-cert");
+    context.api=async(route,options)=>{calls.push([route,JSON.parse(options.body)]);return {files:{"vpn-mesh-key":{path:"/csr/node.key",revision:"csr"},"vpn-mesh-cert":{path:"/csr/node.pem"}},csr_pem:"PUBLIC CSR"};};
+    elements.get("mesh-identity-mode").value="csr";
+    elements.get("mesh-identity-mode").listeners.change();
+    assert.equal(elements.get("mesh-identity-preserve-row").hidden,true);
+    await elements.get("mesh-identity-form").listeners.submit({preventDefault(){},submitter:elements.get("mesh-identity-generate")});
+    assert.equal(calls.at(-1)[1].mode,"csr");
+    assert.equal(calls.at(-1)[1].preserve_ca,false);
+    assert.equal(vm.runInContext('identityFieldsMap.get("vpn-mesh-cert").input.value',context),"/csr/node.pem");
+    assert.equal(vm.runInContext('identityFieldsMap.get("vpn-mesh-ca").input.value',context),"/new/ca.pem");
+    assert.equal(elements.get("mesh-identity-public").value,"PUBLIC CSR");
+    context.selectedCertificate={size:10,text:async()=>"signed PEM"};
+    context.api=async(route,options)=>{
+      if(!options)return {"vpn-mesh-cert":{path:"/old/vpn-mesh-cert",revision:"old"}};
+      calls.push([route,JSON.parse(options.body)]);return {path:"/csr/uploaded.pem",revision:"signed"};
+    };
+    await vm.runInContext(wizard ? 'runVPNWizard("server-file",{key:"vpn-mesh-cert",selected:selectedCertificate})' : 'uploadVPNConfigFile(identityFieldsMap.get("vpn-mesh-cert"),selectedCertificate)',context);
+    assert.deepEqual(calls.at(-1),["vpn-server-files",{field:"vpn-mesh-cert",path:"/csr/node.pem",revision:"",content:"signed PEM",create:true}]);
+    assert.equal(vm.runInContext('identityFieldsMap.get("vpn-mesh-cert").input.value',context),"/csr/uploaded.pem");
+    context.api=async()=>{throw Error("generation failed")};
+    await elements.get("mesh-identity-form").listeners.submit({preventDefault(){},submitter:elements.get("mesh-identity-generate")});
+    assert.equal(vm.runInContext('identityFieldsMap.get("vpn-mesh-key").input.value',context),"/csr/node.key");
+    assert.match(elements.get("mesh-identity-status").textContent,/generation failed/);
+    assert.equal(vm.runInContext('configSaving',context),false);
+  }
+});
+
+test("certificate manager is server-only and requires explicit create, issue and download actions",async()=>{
+ const {context,elements}=await page();
+ context.records=[{id:"installed",kind:"ca",name:"Organization CA",can_sign:true,expires:"2031-12-11T00:00:00Z",fingerprint:"11:22"}];
+ const calls=[];let downloaded;
+ context.saveCertificateDownload=(blob,name)=>{downloaded={blob,name}};
+ context.api=async(route,options)=>{
+  calls.push([route,options?JSON.parse(options.body):null,options?.responseType]);
+  if(!options)return {records:context.records};
+  const body=JSON.parse(options.body);
+  if(body.action==="create-ca") {const r={id:"ca-12345",kind:"ca",name:body.name,can_sign:true,expires:"2036-12-11T00:00:00Z",fingerprint:"33:44"};context.records.push(r);return r;}
+  if(body.action==="issue-node") {const r={id:"mesh-identity-12345",kind:"node",node_id:body.node_id,issuer_id:body.id,issuer:"Organization CA",expires:"2027-12-11T00:00:00Z",fingerprint:"55:66"};context.records.push(r);return r;}
+  if(body.action==="export-node")return {zip:"node files only"};
+  throw Error("unexpected action");
+ };
+ vm.runInContext('state={role:"client"};updateNavigationRole("client")',context);
+ assert.equal(elements.get("vpn-certificates-nav").hidden,true);
+ await vm.runInContext('loadCertificateManager()',context);assert.equal(calls.length,0);
+ vm.runInContext('state={role:"server"};updateNavigationRole("server")',context);
+ assert.equal(elements.get("vpn-certificates-nav").hidden,false);
+ await vm.runInContext('loadCertificateManager()',context);
+ assert.equal(elements.get("certificate-ca-count").textContent,"1");
+ assert.equal(downloaded,undefined,"reading metadata must never download a key");
+ elements.get("certificate-ca-name").value="Branch CA";
+ await elements.get("certificate-ca-form").listeners.submit({preventDefault(){}});
+ assert.equal(calls.length,1,"implicit Enter must not create a CA");
+ await elements.get("certificate-ca-form").listeners.submit({preventDefault(){},submitter:elements.get("certificate-ca-create")});
+ assert.equal(calls[1][1].action,"create-ca");
+ assert.equal(elements.get("certificate-issuer").value,"ca-12345");
+ elements.get("certificate-node-id").value="server-d";
+ await elements.get("certificate-node-form").listeners.submit({preventDefault(){},submitter:elements.get("certificate-node-issue")});
+ assert.deepEqual(calls[3][1],{action:"issue-node",id:"ca-12345",node_id:"server-d"});
+ assert.equal(elements.get("certificate-node-count").textContent,"1");
+ await vm.runInContext('runCertificateAction("export-node",certificateView.records.find(r=>r.kind==="node"))',context);
+ assert.equal(calls.at(-1)[2],"blob");assert.equal(downloaded.name,"sgate-mesh-node-server-d.zip");
+ assert.equal(calls.some(([path])=>path!=="vpn-certificates"),false);
+});
+
+test("certificate import and draft adoption preserve unrelated settings and reject another node identity",async()=>{
+ const {context,elements}=await page();
+ context.identityFields=["vpn-mesh-node-id","vpn-mesh-ca","vpn-mesh-cert","vpn-mesh-key","vpn-network"].map(key=>({key,value:key==="vpn-mesh-node-id"?"server-d":key==="vpn-network"?"10.77.0.0/16":"/old/"+key}));
+ vm.runInContext('state={role:"server"};revision="r1";renderConfigFields(identityFields,{},"server");',context);
+ context.btoa=text=>Buffer.from(text,"binary").toString("base64");
+ elements.get("certificate-import-file").files=[{size:4,arrayBuffer:async()=>new Uint8Array([80,75,1,2]).buffer}];
+ const record={id:"mesh-identity-12345",kind:"node",node_id:"server-d",expires:"2027-12-11T00:00:00Z",fingerprint:"11:22"},calls=[];
+ context.record=record;
+ context.api=async(route,options)=>{
+  const body=options?JSON.parse(options.body):null;calls.push([route,body]);
+  if(!options)return {records:[record]};
+  if(body.action==="import-node")return record;
+  if(body.action==="use-node")return {node_id:"server-d",files:Object.fromEntries(["vpn-mesh-ca","vpn-mesh-cert","vpn-mesh-key"].map(key=>[key,{path:"/imported/"+key,revision:"new"}]))};
+  throw Error("unexpected request");
+ };
+ await vm.runInContext('runCertificateAction("import-node")',context);
+ assert.deepEqual(calls[0],['vpn-certificates',{action:"import-node",archive:"UEsBAg=="}]);
+ assert.equal(elements.get("certificate-import-file").value,"");
+ await vm.runInContext('runCertificateAction("use-node",record)',context);
+ assert.deepEqual(calls.at(-1),['vpn-certificates',{action:"use-node",id:record.id,revision:"r1"}]);
+ assert.equal(vm.runInContext('configInputs.find(e=>e.key==="vpn-mesh-cert").input.value',context),"/imported/vpn-mesh-cert");
+ assert.equal(vm.runInContext('configInputs.find(e=>e.key==="vpn-network").input.value',context),"10.77.0.0/16");
+ assert.equal(calls.some(([route])=>route==="config"||route==="apply"),false);
+ const before=calls.length;record.node_id="server-e";
+ await vm.runInContext('runCertificateAction("use-node",record)',context);
+ assert.equal(calls.length,before);assert.match(elements.get("certificates-status").textContent,/节点 ID/);
+});
+
+test("certificate responses after logout cannot repopulate lists or download private files",async()=>{
+ const {context,elements}=await page();vm.runInContext('state={role:"server"}',context);
+ let release,downloads=0;context.api=()=>new Promise(resolve=>release=resolve);context.saveCertificateDownload=()=>downloads++;
+ const pending=vm.runInContext('runCertificateAction("export-ca",{id:"installed"})',context);
+ vm.runInContext('epoch++;clearCertificateManager()',context);release({zip:"sensitive backup"});await pending;
+ assert.equal(downloads,0);assert.equal(elements.get("certificate-ca-list").children.length,0);assert.equal(elements.get("vpn-certificates-nav").hidden,true);
+});
+
+test("certificate archive requests use authenticated POST and do not pass download options into fetch",async()=>{
+ const {context}=await page();let request;const blob={archive:true};
+ context.fetch=async(path,options)=>{request={path,options};return {ok:true,headers:{get:()=>"application/zip"},blob:async()=>blob}};
+ vm.runInContext('state={csrf:"csrf-token"}',context);
+ const response=await vm.runInContext('api("vpn-certificates",{method:"POST",body:JSON.stringify({action:"export-ca",id:"installed"}),responseType:"blob"})',context);
+ assert.equal(response,blob);assert.equal(request.options.credentials,"same-origin");assert.equal(request.options.headers["X-CSRF-Token"],"csrf-token");assert.equal(request.options.responseType,undefined);
+});

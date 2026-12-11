@@ -82,6 +82,29 @@ class InstallTests(unittest.TestCase):
             self.assertTrue((self.target / "conf/sgate-proxies.json").is_file())
             self.assertTrue((self.target / "conf/sgate-proxies.json.dist").is_file())
 
+    def test_private_mesh_authority_is_server_only_and_preserved(self):
+        authority = self.root / "samples/mesh-authority"
+        authority.mkdir()
+        (authority / "ca.pem").write_text("public CA")
+        (authority / "ca.key").write_text("private signing key")
+        self.install("install", "client")
+        installed = self.target / "conf/mesh-authority"
+        self.assertFalse(installed.exists())
+        self.install("install", "server")
+        self.assertEqual((installed / "ca.key").read_text(), "private signing key")
+        self.assertEqual((installed / "ca.key").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(installed.stat().st_mode & 0o777, 0o700)
+        config = (self.target / "conf/sgate-server.cf").read_text()
+        self.assertIn('vpn-mesh-ca = "/opt/soft/sgate/conf/mesh-authority/ca.pem"', config)
+        self.assertIn('vpn-mesh-cert = ""', config)
+        self.assertIn('vpn-mesh-key = ""', config)
+        self.assertLess(config.index('vpn-mesh-ca ='), config.rfind('}'))
+        (installed / "ca.key").write_text("custom key")
+        (installed / "ca.pem").unlink()
+        self.install("install", "server")
+        self.assertEqual((installed / "ca.key").read_text(), "custom key")
+        self.assertFalse((installed / "ca.pem").exists())
+
     def test_default_installs_both(self):
         self.install("install")
         self.check_role("client")

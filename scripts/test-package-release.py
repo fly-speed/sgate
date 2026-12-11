@@ -25,6 +25,7 @@ class PackageReleaseTests(unittest.TestCase):
         self.output = pathlib.Path(self.tmp.name) / "output with spaces"
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"])
         self.env.pop("SUDO_USER", None)
+        self.env.pop("SGATE_MESH_CA_DIR", None)
 
     def command(self, name, body):
         path = self.bin / name
@@ -36,6 +37,17 @@ class PackageReleaseTests(unittest.TestCase):
             ["sh", str(self.script), "ubuntu", "amd64", str(self.output)],
             env=self.env, capture_output=True, text=True,
         )
+
+    def test_private_authority_requires_matching_ca_key(self):
+        authority = pathlib.Path(self.tmp.name) / "authority"
+        authority.mkdir()
+        shutil.copy2(ROOT / "samples/mesh-default/mesh-ca.pem", authority / "mesh-ca.pem")
+        shutil.copy2(ROOT / "samples/mesh-default/server-a.key", authority / "mesh-ca-private.key")
+        self.env["SGATE_MESH_CA_DIR"] = str(authority)
+        result = self.run_package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Private CA key does not match", result.stderr)
+        self.assertFalse(self.output.exists())
 
     def test_old_go_fails_before_creating_output(self):
         self.command("go", "echo 'go version go1.18.1 linux/amd64'")

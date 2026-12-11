@@ -84,6 +84,7 @@
             <div class="nav-children">
               <button data-tab="configuration" data-config-section="vpn" hidden><span data-i18n="VPN 参数">VPN 参数</span></button>
               <button data-tab="vpn-accounts"><span data-i18n="VPN 账号">VPN 账号</span></button>
+              <button id="vpn-certificates-nav" data-tab="vpn-certificates" hidden><span data-i18n="证书管理">证书管理</span></button>
               <button id="vpn-wizard-nav" data-tab="vpn-wizard" hidden><span data-i18n="VPN 配置向导">VPN 配置向导</span></button>
             </div>
           </details
@@ -261,6 +262,35 @@
           <p class="muted" data-i18n="监听 0.0.0.0 或 [::] 会向网络接口开放端口，请按需配置防火墙和目标服务认证。">监听 0.0.0.0 或 [::] 会向网络接口开放端口，请按需配置防火墙和目标服务认证。</p>
           <div id="tunnel-account-list" class="info-card"></div>
         </section>
+        <section id="vpn-certificates" class="tab" hidden>
+          <div class="section-heading"><div><h2 data-i18n="证书管理">证书管理</h2><p class="muted" data-i18n="先创建或选择 CA，再按唯一节点 ID 签发证书；其它节点可直接导入下载的节点证书包。">先创建或选择 CA，再按唯一节点 ID 签发证书；其它节点可直接导入下载的节点证书包。</p></div><button id="certificates-refresh" class="secondary" type="button" data-i18n="刷新列表">刷新列表</button></div>
+          <p class="muted" data-i18n="创建、签发和导入只保存证书文件，不替换运行中的证书；填入本节点草稿后仍需保存并应用。节点包包含该节点私钥，CA 备份另含签名私钥，请保密保管。">创建、签发和导入只保存证书文件，不替换运行中的证书；填入本节点草稿后仍需保存并应用。节点包包含该节点私钥，CA 备份另含签名私钥，请保密保管。</p>
+          <p id="certificates-status" role="status" aria-live="polite"></p>
+          <div class="certificate-workflows">
+            <form id="certificate-ca-form" class="info-card certificate-form">
+              <h3 data-i18n="1. 创建 CA">1. 创建 CA</h3>
+              <label><span data-i18n="CA 名称">CA 名称</span><input id="certificate-ca-name" maxlength="80" required autocomplete="off" placeholder="sgate mesh CA"></label>
+              <p class="muted" data-i18n="生成 CA 公钥证书和签名私钥，有效期十年；不会替换现有统一 CA。">生成 CA 公钥证书和签名私钥，有效期十年；不会替换现有统一 CA。</p>
+              <button id="certificate-ca-create" type="submit" class="primary" data-i18n="创建 CA 及签名私钥">创建 CA 及签名私钥</button>
+            </form>
+            <form id="certificate-node-form" class="info-card certificate-form">
+              <h3 data-i18n="2. 签发节点证书">2. 签发节点证书</h3>
+              <label><span data-i18n="签发 CA">签发 CA</span><select id="certificate-issuer" required></select></label>
+              <label><span data-i18n="节点 ID">节点 ID</span><input id="certificate-node-id" maxlength="253" required autocomplete="off" placeholder="server-d" pattern="[a-z0-9][a-z0-9.\-]*"></label>
+              <p class="muted" data-i18n="每个节点使用独立私钥，证书身份与节点 ID 一致，有效期最长一年。">每个节点使用独立私钥，证书身份与节点 ID 一致，有效期最长一年。</p>
+              <button id="certificate-node-issue" type="submit" class="primary" data-i18n="生成节点证书和 KEY">生成节点证书和 KEY</button>
+            </form>
+          </div>
+          <form id="certificate-import-form" class="info-card certificate-import">
+            <div><h3 data-i18n="导入节点证书包">导入节点证书包</h3><p class="muted" data-i18n="选择本页下载的 ZIP 包，自动检查证书链、节点身份、有效期和公私钥配对；节点包不包含 CA 签名私钥。">选择本页下载的 ZIP 包，自动检查证书链、节点身份、有效期和公私钥配对；节点包不包含 CA 签名私钥。</p></div>
+            <input id="certificate-import-file" type="file" accept=".zip,application/zip" required data-i18n-aria-label="节点证书 ZIP 包" aria-label="节点证书 ZIP 包">
+            <button id="certificate-import-submit" type="submit" class="secondary" data-i18n="导入证书包">导入证书包</button>
+          </form>
+          <div class="certificate-section-heading"><h3 data-i18n="CA 列表">CA 列表</h3><span id="certificate-ca-count" class="muted"></span></div>
+          <div id="certificate-ca-list" class="certificate-list"></div>
+          <div class="certificate-section-heading"><h3 data-i18n="节点证书列表">节点证书列表</h3><span id="certificate-node-count" class="muted"></span></div>
+          <div id="certificate-node-list" class="certificate-list"></div>
+        </section>
         <section id="vpn-accounts" class="tab" hidden>
           <div class="section-heading"><div><h2 data-i18n="VPN 账号">VPN 账号</h2>
             <p id="vpn-accounts-help" class="muted" data-i18n="VPN 凭据保存到专用文件。重启 VPN 后加载已保存的账号。">VPN 凭据保存到专用文件。重启 VPN 后加载已保存的账号。</p></div>
@@ -405,6 +435,19 @@
     <header><h2 id="vpn-managed-file-title"></h2><button id="vpn-managed-file-close" type="button" class="secondary" data-i18n="关闭">关闭</button></header>
     <form id="vpn-managed-file-form"><p id="vpn-managed-file-help"></p><div id="vpn-managed-file-rows"></div><p id="vpn-managed-file-status" role="status" aria-live="polite"></p>
     <div class="vpn-managed-file-actions"><button id="vpn-managed-file-add" type="button" class="secondary"></button><button id="vpn-managed-file-save" type="submit" class="primary" data-i18n="保存文件">保存文件</button></div></form>
+  </dialog>
+  <dialog id="mesh-identity" class="vpn-ice-help-dialog" aria-labelledby="mesh-identity-title">
+    <header><h2 id="mesh-identity-title" data-i18n="本机生成组网证书">本机生成组网证书</h2><button id="mesh-identity-close" type="button" class="secondary" data-i18n="关闭">关闭</button></header>
+    <form id="mesh-identity-form" class="mesh-identity-form">
+      <label><span data-i18n="组网节点 ID">组网节点 ID</span><input id="mesh-identity-node" readonly></label>
+      <label><span data-i18n="生成方式">生成方式</span><select id="mesh-identity-mode"><option value="existing-ca" data-i18n="使用统一 CA 签发节点证书">使用统一 CA 签发节点证书</option><option value="new-ca" data-i18n="新建 CA 并生成节点证书">新建 CA 并生成节点证书</option><option value="csr" data-i18n="仅生成私钥和 CSR">仅生成私钥和 CSR</option></select></label>
+      <label id="mesh-identity-preserve-row" class="mesh-identity-check"><input type="checkbox" id="mesh-identity-preserve"><span data-i18n="保留当前 CA 公钥信任">保留当前 CA 公钥信任</span></label>
+      <p id="mesh-identity-help" class="muted"></p>
+      <p class="muted" data-i18n="文件在服务端本机生成，私钥不返回浏览器；每次生成使用独立目录，不覆盖现有证书。路径仅填入草稿，保存并应用后生效。">文件在服务端本机生成，私钥不返回浏览器；每次生成使用独立目录，不覆盖现有证书。路径仅填入草稿，保存并应用后生效。</p>
+      <p id="mesh-identity-status" role="status" aria-live="polite"></p>
+      <div id="mesh-identity-result" hidden><p id="mesh-identity-details"></p><label><span id="mesh-identity-public-label"></span><textarea id="mesh-identity-public" readonly rows="8" spellcheck="false"></textarea></label></div>
+      <button id="mesh-identity-generate" type="submit" class="primary" data-i18n="生成并填入草稿">生成并填入草稿</button>
+    </form>
   </dialog>
   </body></html
 >

@@ -111,6 +111,10 @@ func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case r.URL.Path == "/api/vpn-certificates" && (r.Method == "GET" || r.Method == "POST"):
+		h.manageVPNCertificates(w, r)
+	case r.URL.Path == "/api/vpn-mesh-identity" && r.Method == "POST":
+		h.generateMeshIdentity(w, r)
 	case r.URL.Path == "/api/tunnel-accounts" && (r.Method == "GET" || r.Method == "PUT"):
 		h.tunnelAccounts(w, r)
 	case r.URL.Path == "/api/client-key" && (r.Method == "GET" || r.Method == "PUT"):

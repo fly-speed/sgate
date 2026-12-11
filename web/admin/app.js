@@ -243,6 +243,7 @@ function updateNavigationRole(role) {
   $("proxy-nav").hidden = !configured;
   $("vpn-nav").hidden = !configured;
   $("vpn-wizard-nav").hidden = !configured;
+  $("vpn-certificates-nav").hidden = role !== "server";
   $("tunnel-accounts-nav").hidden = role !== "server";
 }
 
@@ -1739,7 +1740,217 @@ function acceptExampleOnTab(input, example, canAccept = () => true) {
   });
 }
 
+let certificateView = {records:[], busy:false, request:0};
+function clearCertificateManager() {
+  certificateView = {records:[], busy:false, request:certificateView.request+1};
+  for (const id of ["certificate-ca-list","certificate-node-list","certificate-issuer"]) $(id).replaceChildren();
+  for (const id of ["certificate-ca-name","certificate-node-id","certificate-import-file"]) $(id).value="";
+  for (const id of ["certificate-ca-count","certificate-node-count"]) localText($(id),()=>"");
+  localText($("certificates-status"),()=>"");
+  $("vpn-certificates-nav").hidden=true;
+}
+function certificateButton(label,action,record) {
+  const button=document.createElement("button");button.type="button";button.className="secondary";
+  localText(button,()=>t(label));button.disabled=certificateView.busy;
+  button.addEventListener("click",()=>runCertificateAction(action,record));return button;
+}
+function updateCertificateBusy() {
+  for (const id of ["certificates-refresh","certificate-ca-create","certificate-ca-name","certificate-issuer","certificate-node-id","certificate-node-issue","certificate-import-file","certificate-import-submit"]) $(id).disabled=certificateView.busy;
+  $("certificate-node-issue").disabled=certificateView.busy||!certificateView.records.some(record=>record.kind==="ca"&&record.can_sign);
+  for (const button of $("vpn-certificates").querySelectorAll?.(".certificate-card button")||[]) button.disabled=certificateView.busy;
+}
+function renderCertificateManager() {
+  const selected=$("certificate-issuer").value;
+  $("certificate-issuer").replaceChildren();
+  for (const record of certificateView.records.filter(record=>record.kind==="ca"&&record.can_sign)) {
+    const option=document.createElement("option");option.value=record.id;option.textContent=record.name;$("certificate-issuer").append(option);
+  }
+  if (certificateView.records.some(record=>record.kind==="ca"&&record.can_sign&&record.id===selected)) $("certificate-issuer").value=selected;
+  for (const kind of ["ca","node"]) {
+    const list=$(kind==="ca"?"certificate-ca-list":"certificate-node-list");list.replaceChildren();
+    const records=certificateView.records.filter(record=>record.kind===kind);
+    localText($(kind==="ca"?"certificate-ca-count":"certificate-node-count"),()=>String(records.length));
+    if (!records.length) {const empty=document.createElement("p");empty.className="muted";localText(empty,()=>t(kind==="ca"?"尚无 CA，请先创建 CA 或安装统一 CA。":"尚无节点证书，可签发或导入证书包。"));list.append(empty);}
+    for (const record of records) {
+      const card=document.createElement("article");card.className="info-card certificate-card";
+      const heading=document.createElement("div");heading.className="certificate-card-heading";
+      const title=document.createElement("strong");title.textContent=kind==="node"?record.node_id:record.name;
+      const badge=document.createElement("span");badge.className="certificate-badge";
+      localText(badge,()=>t(kind==="node"?"节点证书":record.id==="installed"?"预置统一 CA":"本页创建的 CA"));heading.append(title,badge);
+      const detail=document.createElement("p");detail.className="muted";
+      localText(detail,()=>t("有效期至：")+new Date(record.expires).toLocaleString(sgateI18n.language())+(record.issuer?" · "+t("签发者：")+record.issuer:""));
+      const fingerprint=document.createElement("p");fingerprint.className="certificate-fingerprint";fingerprint.textContent="SHA-256 · "+record.fingerprint;
+      const actions=document.createElement("div");actions.className="certificate-card-actions";
+      if (kind==="ca"&&record.can_sign) actions.append(certificateButton("备份 CA（含签名私钥）","export-ca",record));
+      if (kind==="node") actions.append(certificateButton("下载节点证书包","export-node",record),certificateButton("填入本节点配置草稿","use-node",record));
+      card.append(heading,detail,fingerprint,actions);list.append(card);
+    }
+  }
+  updateCertificateBusy();
+}
+async function loadCertificateManager() {
+  if (state.role!=="server"||certificateView.busy) return;
+  const model=certificateView,request=++model.request,run=epoch;
+  localText($("certificates-status"),()=>t("正在读取证书列表…"));
+  try {
+    const data=await api("vpn-certificates");
+    if (model!==certificateView||run!==epoch||request!==model.request) return;
+    model.records=data.records||[];renderCertificateManager();localText($("certificates-status"),()=>"");
+  } catch(error) {if(model===certificateView&&run===epoch&&request===model.request)localText($("certificates-status"),()=>errorText(error));}
+}
+function saveCertificateDownload(blob,filename) {
+  const url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download=filename;
+  document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function certificateDraftFields(record) {
+  const fields=new Map(configInputs.map(entry=>[entry.key,entry]));
+  for (const key of ["vpn-mesh-node-id","vpn-mesh-ca","vpn-mesh-cert","vpn-mesh-key"]) {
+    const field=fields.get(key);
+    if (!field||field.overridden||field.readOnly) throw new Error(t("请先加载 VPN 参数并解除节点 ID 和证书参数的命令行覆盖。"));
+  }
+  const current=fields.get("vpn-mesh-node-id").input.value.trim();
+  if (current&&current!==record.node_id) throw new Error(t("证书节点 ID 与本节点草稿不一致，请先在 VPN 参数中修改节点 ID。"));
+  return fields;
+}
+async function runCertificateAction(action,record={}) {
+  if (state.role!=="server"||certificateView.busy) return;
+  const model=certificateView,run=epoch,payload={action};
+  if(record.id)payload.id=record.id;
+  let fields;
+  try {
+    if (action==="create-ca") {payload.name=$("certificate-ca-name").value.trim();if(!payload.name)throw new Error(t("请输入 CA 名称"));}
+    if (action==="issue-node") {
+      payload.id=$("certificate-issuer").value;payload.node_id=$("certificate-node-id").value.trim();
+      if(!payload.id)throw new Error(t("请先创建或选择签发 CA"));
+      if(!/^[a-z0-9][a-z0-9.-]*$/.test(payload.node_id)||payload.node_id.length>253)throw new Error(t("请先填写有效的组网节点 ID。"));
+    }
+    if(action==="use-node") {
+      if(configSaving||serviceRestarting)throw new Error(t("配置正在保存或重启，请稍后重试。"));
+      fields=certificateDraftFields(record);payload.revision=revision;
+    }
+    model.busy=true;++model.request;updateCertificateBusy();localText($("certificates-status"),()=>t("正在处理证书…"));
+    if(action==="import-node") {
+      const file=$("certificate-import-file").files?.[0];if(!file)throw new Error(t("请选择节点证书 ZIP 包"));
+      if(file.size>1024*1024)throw new Error(t("证书包不能超过 1 MiB"));
+      const bytes=new Uint8Array(await file.arrayBuffer());
+      let text="";for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode(...bytes.subarray(i,i+8192));payload.archive=btoa(text);
+    }
+    if(model!==certificateView||run!==epoch)return;
+    const exporting=action==="export-node"||action==="export-ca";
+    const result=await api("vpn-certificates",{method:"POST",body:JSON.stringify(payload),...(exporting?{responseType:"blob"}:{})});
+    payload.archive="";
+    if(model!==certificateView||run!==epoch)return;
+    if(exporting) {
+      saveCertificateDownload(result,action==="export-ca"?"sgate-mesh-ca-"+record.id+".zip":"sgate-mesh-node-"+record.node_id+".zip");
+      localText($("certificates-status"),()=>t("已下载证书包，请保密保存。"));
+    } else if(action==="use-node") {
+      if($("vpn-certificates").hidden===true||configSaving||serviceRestarting||payload.revision!==revision||[...fields.values()].some(entry=>!configInputs.includes(entry)))return;
+      certificateDraftFields(record);
+      const node=fields.get("vpn-mesh-node-id");node.input.value=result.node_id;node.input.dispatchEvent(new Event("input",{bubbles:true}));
+      for(const [key,file] of Object.entries(result.files||{})) {
+        if(!["vpn-mesh-ca","vpn-mesh-cert","vpn-mesh-key"].includes(key))continue;
+        const field=fields.get(key);field.input.value=field.uploadedPath=file.path;field.managedFile={...file,generated:true};field.input.dispatchEvent(new Event("input",{bubbles:true}));field.dirty=field.input.value!==field.original;setConfigError(field.input,"",field.error);updateConfigSaveButton(field);
+      }
+      revealConfigSection("vpn");const target=fields.get("vpn-mesh-cert");revealConfigField(target);target.input.focus();
+      localText($("pending-label"),()=>t("有未保存修改"));notice(()=>t("证书已填入本节点草稿，请检查后保存并应用。"));
+      localText($("certificates-status"),()=>t("证书已填入本节点草稿，请检查后保存并应用。"));
+    } else {
+      const listing=await api("vpn-certificates");
+      if(model!==certificateView||run!==epoch)return;
+      model.records=listing.records||[];renderCertificateManager();
+      if(action==="create-ca") {$("certificate-issuer").value=result.id;$("certificate-ca-name").value="";}
+      if(action==="issue-node")$("certificate-node-id").value="";
+      if(action==="import-node")$("certificate-import-file").value="";
+      localText($("certificates-status"),()=>t(action==="create-ca"?"CA 已创建，可继续签发节点证书。":action==="issue-node"?"节点证书已生成，可下载证书包并导入其它节点。":"证书包已导入，可填入本节点配置草稿。"));
+    }
+  }catch(error){if(model===certificateView&&run===epoch)localText($("certificates-status"),()=>errorText(error));}
+  finally{payload.archive="";model.busy=false;if(model===certificateView)updateCertificateBusy();}
+}
+$("certificates-refresh").addEventListener("click",()=>loadCertificateManager());
+for(const [form,button,action] of [["certificate-ca-form","certificate-ca-create","create-ca"],["certificate-node-form","certificate-node-issue","issue-node"],["certificate-import-form","certificate-import-submit","import-node"]]) {
+  $(form).addEventListener("keydown",event=>{if(event.key==="Enter"&&!event.isComposing&&event.target!==$(button))event.preventDefault();});
+  $(form).addEventListener("submit",event=>{event.preventDefault();if(event.submitter===$(button))return runCertificateAction(action);});
+}
+
 let vpnManagedEditor = null;
+let meshIdentityModel = null;
+function meshIdentityButton(readFields, wizard = false) {
+  const button = document.createElement("button"); button.type = "button"; button.className = "secondary mesh-identity-open";
+  localText(button, () => t("本机生成证书 / CSR"));
+  button.addEventListener("click", () => openMeshIdentity(readFields(), wizard));
+  return button;
+}
+function openMeshIdentity(fields, wizard = false) {
+  if (configSaving || serviceRestarting || !fields || state.role !== "server" || wizard && vpnWizard?.serverFilesState !== "ready") return;
+  const keys = ["vpn-mesh-node-id", "vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key"];
+  if (keys.some(key => !fields.get(key) || fields.get(key).overridden || fields.get(key).entry?.overridden)) {
+    notice(() => t("请先解除节点 ID 或证书参数的命令行覆盖，再生成证书。"), true); return;
+  }
+  const nodeID = fields.get("vpn-mesh-node-id").input.value.trim();
+  if (!/^[a-z0-9][a-z0-9.-]*$/.test(nodeID) || nodeID.length > 253) {
+    notice(() => t("请先填写有效的组网节点 ID。"), true); fields.get("vpn-mesh-node-id").input.focus(); return;
+  }
+  meshIdentityModel = {fields, wizard: wizard ? vpnWizard : null, nodeID, run:epoch, revision:wizard ? vpnWizard.revision : revision, busy:false};
+  $("mesh-identity-node").value = nodeID;
+  $("mesh-identity-mode").value = "existing-ca";
+  $("mesh-identity-preserve").checked = !!fields.get("vpn-mesh-ca").input.value;
+  $("mesh-identity-result").hidden = true; $("mesh-identity-public").value = "";
+  localText($("mesh-identity-status"), () => "");
+  updateMeshIdentityMode(); $("mesh-identity").showModal();
+}
+function updateMeshIdentityMode() {
+  const csr = $("mesh-identity-mode").value === "csr";
+  const existing = $("mesh-identity-mode").value === "existing-ca";
+  $("mesh-identity-preserve-row").hidden = csr || existing || !meshIdentityModel?.fields.get("vpn-mesh-ca").input.value;
+  localText($("mesh-identity-help"), () => t(existing ? "使用本机 conf/mesh-authority 中的统一 CA 为当前节点 ID 签发证书，私钥不返回浏览器。所有节点应信任该 CA；请保密含 CA 私钥的专用安装包。" : csr
+    ? "仅生成节点私钥和 CSR。请将 CSR 交给现有 CA 管理员签发，收到匹配证书后上传；签发前不能启用该节点组网。"
+    : "将创建新的本机 CA 和匹配节点 ID 的证书。其它节点必须导入生成的 CA 公钥信任包才能互认；不会自动修改其它节点的信任。默认测试 CA 没有签名私钥，无法直接为新 ID 签发。"));
+}
+$("mesh-identity-mode").addEventListener("change", updateMeshIdentityMode);
+$("mesh-identity-close").addEventListener("click", () => {if (!meshIdentityModel?.busy) $("mesh-identity").close();});
+$("mesh-identity").addEventListener("cancel", event => {if (meshIdentityModel?.busy) event.preventDefault();});
+$("mesh-identity").addEventListener("close", () => {meshIdentityModel=null; $("mesh-identity-public").value="";});
+$("mesh-identity-form").addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.isComposing && event.target !== $("mesh-identity-generate")) event.preventDefault();
+});
+$("mesh-identity-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const model=meshIdentityModel;
+  if (event.submitter !== $("mesh-identity-generate") || !model || model.busy || configSaving || serviceRestarting) return;
+  if (model.run!==epoch || model.wizard && model.wizard!==vpnWizard || model.fields.get("vpn-mesh-node-id").input.value.trim()!==model.nodeID) return;
+  const mode=$("mesh-identity-mode").value;
+  model.busy=configSaving=true; setConfigBusy(true);
+  for (const id of ["mesh-identity-generate","mesh-identity-close","mesh-identity-mode","mesh-identity-preserve"]) $(id).disabled=true;
+  localText($("mesh-identity-status"),()=>t("正在本机生成…")); $("mesh-identity-result").hidden=true;
+  try {
+    const result=await api("vpn-mesh-identity",{method:"POST",body:JSON.stringify({node_id:model.nodeID,mode,revision:model.revision,preserve_ca:mode==="new-ca"&&$("mesh-identity-preserve").checked,ca_path:model.fields.get("vpn-mesh-ca").input.value})});
+    if (model!==meshIdentityModel || model.run!==epoch || model.wizard && model.wizard!==vpnWizard || model.fields.get("vpn-mesh-node-id").input.value.trim()!==model.nodeID) return;
+    for (const [key,file] of Object.entries(result.files||{})) {
+      if (!["vpn-mesh-ca","vpn-mesh-cert","vpn-mesh-key"].includes(key)) continue;
+      const field=model.fields.get(key); field.input.value=file.path; field.input.dispatchEvent(new Event("input",{bubbles:true}));
+      if (model.wizard) {
+        model.wizard.serverFiles[key]={...file, generated:true};
+        if (field.upload) field.upload.disabled=false;
+        clearVPNWizardFieldError(key);
+      } else {
+        field.uploadedPath=file.path; field.managedFile={...file, generated:true}; field.dirty=field.input.value!==field.original;
+        setConfigError(field.input,"",field.error);
+      }
+    }
+    if (model.wizard) clearVPNWizardFieldError("vpn-mesh-node-id");
+    $("mesh-identity-public").value=mode==="csr"?result.csr_pem||"":result.ca_pem||"";
+    localText($("mesh-identity-public-label"),()=>t(mode==="csr"?"证书请求（CSR，可复制给 CA 管理员）":"CA 公钥信任包（请导入其它组网节点）"));
+    localText($("mesh-identity-details"),()=>mode==="csr"?t("已填入待签发证书的新路径，请上传为该 CSR 签发的证书后再应用。"):
+      (mode==="existing-ca" ? t("已由统一 CA 签发。") : t("CA 签名私钥仅保存在本机：")+(result.ca_key_path||"")+" · ")+t("节点证书到期：")+(result.expires||""));
+    $("mesh-identity-result").hidden=false;
+    localText($("mesh-identity-status"),()=>t("已生成并填入草稿，请检查后保存并应用。"));
+  } catch(error) {
+    if (model===meshIdentityModel) localText($("mesh-identity-status"),()=>errorText(error));
+  } finally {
+    model.busy=configSaving=false; setConfigBusy(serviceRestarting);
+    for (const id of ["mesh-identity-generate","mesh-identity-close","mesh-identity-mode","mesh-identity-preserve"]) $(id).disabled=false;
+  }
+});
 let vpnManagedRowSequence = 0;
 function addVPNManagedRow(model, data = {}) {
   const row = {element:document.createElement("article"),inputs:{}};
@@ -1982,6 +2193,7 @@ function renderVPNConfigFileControl(entry, editor) {
   entry.uploadFile = file;
   editor.replaceChildren();
   controls.append(entry.input, upload, file);
+  if (entry.key === "vpn-mesh-cert") controls.append(meshIdentityButton(() => new Map(configInputs.map(entry => [entry.key,entry]))));
   if (["vpn-mesh-members-file","vpn-mesh-access-file","vpn-turn-accounts-file"].includes(entry.key)) {
     const manage=document.createElement("button");manage.type="button";manage.className="secondary";localText(manage,()=>t("在线创建 / 编辑"));
     manage.addEventListener("click",()=>openVPNManagedFile(entry));controls.append(manage);
@@ -2001,18 +2213,19 @@ async function uploadVPNConfigFile(entry, selected) {
     notice(() => t("正在上传…"));
     const files = await api("vpn-server-files");
     if (run !== epoch || !configInputs.includes(entry)) return;
-    const current = files[entry.key];
+    const current = entry.managedFile?.path === entry.input.value ? entry.managedFile : files[entry.key];
     if (!current || (!current.revision && entry.overridden)) {
       throw new Error(t("VPN 文件或路径已变化，或文件不可覆盖，请重新打开向导"));
     }
     const content = await selected.text();
     if (run !== epoch || !configInputs.includes(entry)) return;
     const result = await api("vpn-server-files", {method:"PUT", body:JSON.stringify({
-      field:entry.key, revision:current.revision || "", content,
+      field:entry.key, ...(current.generated && current.path ? {path:current.path} : {}), revision:current.revision || "", content,
       ...(!current.revision ? {create:true} : {}),
     })});
     if (run !== epoch || !configInputs.includes(entry)) return;
     entry.input.value = entry.uploadedPath = result.path;
+    entry.managedFile = {...result, generated:current.generated};
     entry.dirty = entry.input.value !== entry.original;
     invalidateVPNProbe();
     localText($("pending-label"), () => entry.dirty ? t("有未保存修改") : t("已保存 · 待应用"));
@@ -2601,6 +2814,7 @@ function renderVPNServerFileControl(key, input) {
   });
   vpnWizard.fields.get(key).upload = upload;
   controls.append(input, upload, file);
+  if (key === "vpn-mesh-cert") controls.append(meshIdentityButton(() => vpnWizard?.fields, true));
   if (["vpn-mesh-members-file", "vpn-mesh-access-file", "vpn-turn-accounts-file"].includes(key)) {
     const manage = document.createElement("button"); manage.type = "button"; manage.className = "secondary";
     localText(manage, () => t("在线创建 / 编辑"));
@@ -3046,10 +3260,10 @@ async function runVPNWizard(action, details) {
       const content = await selected.text();
       if (run !== epoch) return;
       const result = await api("vpn-server-files", {method:"PUT",
-        body:JSON.stringify({field:key, revision:file.revision || "", content,
+        body:JSON.stringify({field:key, ...(file.generated && file.path ? {path:file.path} : {}), revision:file.revision || "", content,
           ...(!file.revision ? {create:true} : {})})});
       if (run !== epoch) return;
-      if (file.revision) wizard.serverFiles[key] = result;
+      wizard.serverFiles[key] = {...result, generated:file.generated};
       field.input.value = result.path;
       localText($("pending-label"), () => t("已保存 · 待应用"));
       vpnWizardResult(() => t("上传完成，请保存并应用配置。"));
@@ -3270,8 +3484,9 @@ async function api(path, options = {}) {
   const controller = new AbortController(),
     timer = setTimeout(() => controller.abort(), 20000);
   try {
+    const {responseType, ...requestOptions} = options;
     const r = await fetch("api/" + path, {
-      ...options,
+      ...requestOptions,
       credentials: "same-origin",
       signal: controller.signal,
       headers: {
@@ -3280,6 +3495,10 @@ async function api(path, options = {}) {
         ...(options.headers || {}),
       },
     });
+    if (r.ok && responseType === "blob") {
+      if (!r.headers.get("Content-Type")?.startsWith("application/zip")) throw new Error(t("服务器未返回有效的证书包"));
+      return await r.blob();
+    }
     const data = await r.json();
     if (!r.ok) {
       if (r.status === 401 && path !== "login" && path !== "setup") {
@@ -3356,6 +3575,7 @@ async function refreshAuth() {
 }
 
 function renderSignedOut() {
+  clearCertificateManager();
   vpnRecoveryPrompted = false;
  vpnProbeState=null;
   vpnRestartFields.clear();
@@ -4378,6 +4598,7 @@ function showAdminTab(tab, section = "") {
     account: "账号与会话",
     "tunnel-accounts": "客户端账号",
     "vpn-accounts": "VPN 账号",
+    "vpn-certificates": "证书管理",
     "vpn-wizard": "VPN 配置向导",
   }[tab]));
   if (tab === "configuration" && configRole) {
@@ -4395,6 +4616,7 @@ document.querySelectorAll("[data-tab]").forEach(button => button.addEventListene
   showAdminTab(tab, button.dataset.configSection);
   if (tab === "tunnel-accounts") loadTunnelAccounts().catch(e => notice(() => errorText(e), true));
   if (tab === "vpn-accounts") runVPNAccountAction("load");
+  if (tab === "vpn-certificates") loadCertificateManager();
   if (tab === "vpn-wizard") openVPNWizard();
   drawChart();
 }));

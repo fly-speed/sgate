@@ -75,6 +75,14 @@ require_file "$source_dir/docs/vpn-udp.md"
 for name in pion-dtls pion-logging pion-transport; do require_file "$source_dir/third_party/licenses/$name.LICENSE"; done
 require_file "$source_dir/scripts/test-vpn-linux.py"
 for name in $assets; do require_file "$source_dir/web/admin/$name"; done
+if [ "$role" = server ] || [ "$role" = all ]; then
+    if [ -d "$source_dir/samples/mesh-authority" ]; then
+        for name in ca.pem ca.key; do
+            require_file "$source_dir/samples/mesh-authority/$name"
+            [ ! -L "$source_dir/samples/mesh-authority/$name" ] || { printf '%s\n' '拒绝安装符号链接 CA 文件。' >&2; exit 1; }
+        done
+    fi
+fi
 for name in $licenses; do require_file "$source_dir/third_party/$name/LICENSE"; done
 if [ ! -f "$source_dir/sgate.key" ] && ! [ -e "$destination/conf/sgate.key" ] && ! [ -L "$destination/conf/sgate.key" ]; then
     if [ ! -r /dev/urandom ]; then
@@ -124,6 +132,14 @@ if [ -d "$source_dir/samples/mesh-default" ] && [ ! -e "$destination/conf/mesh-d
     for name in server-a.key server-b.key server-c.key; do
         replace_file "$source_dir/samples/mesh-default/$name" "$destination/conf/mesh-default/$name" 0600
     done
+fi
+# A private release may carry the operator's shared signing authority. Install
+# it for servers only, and preserve the complete existing directory on upgrade.
+if { [ "$role" = server ] || [ "$role" = all ]; } && [ -d "$source_dir/samples/mesh-authority" ] &&
+   [ ! -e "$destination/conf/mesh-authority" ] && [ ! -L "$destination/conf/mesh-authority" ]; then
+    ensure_directory conf/mesh-authority 0700
+    replace_file "$source_dir/samples/mesh-authority/ca.pem" "$destination/conf/mesh-authority/ca.pem" 0644
+    replace_file "$source_dir/samples/mesh-authority/ca.key" "$destination/conf/mesh-authority/ca.key" 0600
 fi
 # Integrated client/server builds also include VPN, so ship its guide and Linux verifier in every role.
 replace_file "$source_dir/docs/vpn.md" "$destination/docs/vpn.md" 0644
@@ -175,6 +191,20 @@ render_config() {
 # 专用示例不进入正式 conf/。两种配置都保留已有文件，以免覆盖手工修改的示例。
 install_config() {
     render_config "$source_dir/$1"
+    if [ "$1" = sgate-server.cf ] && [ -d "$source_dir/samples/mesh-authority" ]; then
+        # Fresh private installations trust the shared authority and require a
+        # unique generated identity instead of inheriting a public test key.
+        awk -v prefix="$prefix" '
+            /^[ \t]*vpn-mesh-(ca|cert|key)[ \t]*=/ { next }
+            /^[ \t]*}[ \t]*$/ {
+                print "    vpn-mesh-ca = \"" prefix "/conf/mesh-authority/ca.pem\""
+                print "    vpn-mesh-cert = \"\""
+                print "    vpn-mesh-key = \"\""
+            }
+            { print }
+        ' "$stage/config" > "$stage/private-config"
+        mv "$stage/private-config" "$stage/config"
+    fi
     replace_file "$stage/config" "$destination/$2.dist" 0600
     if [ -e "$destination/$2" ] || [ -L "$destination/$2" ]; then
         printf '保留现有配置：%s\n' "$destination/$2"

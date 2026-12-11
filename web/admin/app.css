@@ -1647,6 +1647,16 @@ main:has(> #overview:not([hidden])) > footer {
 
 .vpn-config-server-file:has(> button:nth-of-type(2)) { grid-template-columns: minmax(0,1fr) auto auto; }
 .vpn-managed-file-dialog { width: min(850px, calc(100% - 32px)); }
+.mesh-identity-form { display: grid; gap: 14px; padding: 20px; font-size: 13px; line-height: 1.7; }
+.mesh-identity-form label { display: grid; gap: 6px; }
+.mesh-identity-form input, .mesh-identity-form select, .mesh-identity-form textarea { width: 100%; min-width: 0; box-sizing: border-box; }
+.mesh-identity-form .mesh-identity-check { display: flex; align-items: center; gap: 8px; }
+.mesh-identity-check input { width: auto; }
+.mesh-identity-form textarea { font-family: var(--mono); font-size: 12px; resize: vertical; }
+.mesh-identity-form p { margin: 0; overflow-wrap: anywhere; }
+.vpn-config-server-file:has(> .mesh-identity-open) { grid-template-columns: minmax(0,1fr) auto; }
+.mesh-identity-open { grid-column: 1 / -1; }
+@media (max-width: 680px) { .vpn-config-server-file:has(> .mesh-identity-open) { grid-template-columns: minmax(0,1fr); } }
 #vpn-managed-file-form { padding: 0 20px 20px; font-size: 13px; line-height: 1.7; }
 .vpn-managed-row { padding: 14px; margin: 12px 0; border: 1px solid var(--border); border-radius: 8px; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .vpn-managed-row label { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
@@ -1792,3 +1802,24 @@ main:has(> #overview:not([hidden])) > footer {
 .vpn-wizard-file-status > p { flex: 1 1 240px; min-width: 0; margin: 0; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .vpn-wizard-file-status > button { flex: none; }
 .vpn-wizard-file-status.bad { color: #b42318; background: #fff7f5; border-color: #f4c7bf; }
+
+.certificate-workflows { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px; margin: 18px 0; }
+.certificate-form { display: flex; flex-direction: column; gap: 14px; }
+.certificate-form h3, .certificate-import h3, .certificate-form p, .certificate-import p { margin: 0; }
+.certificate-form label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+.certificate-form :is(input,select) { width: 100%; min-width: 0; min-height: 44px; }
+.certificate-form select { border: 1px solid #d6e0e5; border-radius: 10px; padding: 10px 12px; background: #fff; color: inherit; font: inherit; }
+.certificate-form > button { align-self: flex-start; margin-top: auto; }
+.certificate-import { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; margin-bottom: 24px; }
+.certificate-import > div { flex: 1 1 320px; }
+.certificate-import input { flex: 1 1 220px; min-width: 0; }
+.certificate-import p { margin-top: 6px; }
+.certificate-section-heading { display: flex; align-items: center; gap: 10px; margin-top: 24px; }
+.certificate-list { display: grid; gap: 12px; }
+.certificate-card { min-width: 0; }
+.certificate-card-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; overflow-wrap: anywhere; }
+.certificate-badge { padding: 3px 8px; border-radius: 5px; font-size: 12px; color: var(--green); background: #edf7f3; }
+.certificate-fingerprint { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; color: var(--muted); }
+.certificate-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#certificates-status { font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .certificate-workflows { grid-template-columns: minmax(0,1fr); } }
