@@ -132,6 +132,7 @@ type View struct {
 	ManageVPNAccounts    func(*VPNAccountChange) (VPNAccountsSnapshot, error)
 	ClientKeyPath        func() (string, error)
 	ServerVPNFilePaths   func() (map[string]string, error)
+	SaveMeshAccess       func(path string, data []byte, save func() error) (bool, error)
 	Apply                func() error
 	ApplyLive            func([]string) error
 	LiveFields           []string

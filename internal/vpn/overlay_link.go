@@ -44,6 +44,7 @@ func (l *overlayListener) Close() error {
 // overlayLink owns a bounded unreliable IP queue and one serialized control
 // stream. The authenticated transport supplies encryption and replay protection.
 type overlayLink struct {
+	meshGrant            *MeshAccessGrant
 	meshControl          bool
 	trafficGeneration    uint64
 	trafficTX, trafficRX atomic.Uint64

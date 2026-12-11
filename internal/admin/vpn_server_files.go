@@ -23,12 +23,13 @@ import (
 const maxVPNServerFile = 256 << 10
 
 type vpnServerFile struct {
-	Path       string           `json:"path"`
-	Revision   string           `json:"revision,omitempty"`
-	Access     []meshAccessEdit `json:"access,omitempty"`
-	MemberKeys map[string]bool  `json:"member_keys,omitempty"`
-	Members    []vpn.MeshMember `json:"members,omitempty"`
-	Users      []turnFileUser   `json:"users,omitempty"`
+	LiveApplied bool             `json:"live_applied,omitempty"`
+	Path        string           `json:"path"`
+	Revision    string           `json:"revision,omitempty"`
+	Access      []meshAccessEdit `json:"access,omitempty"`
+	MemberKeys  map[string]bool  `json:"member_keys,omitempty"`
+	Members     []vpn.MeshMember `json:"members,omitempty"`
+	Users       []turnFileUser   `json:"users,omitempty"`
 }
 
 func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
@@ -209,13 +210,20 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 		before, _ = regularRead(path, maxVPNServerFile)
 		defer clear(before)
 	}
+	liveApplied := false
 	if creating {
 		path, err = h.createVPNServerFile(input.Field, data)
+	} else if input.Field == "vpn-mesh-access-file" && h.view.SaveMeshAccess != nil {
+		liveApplied, err = h.view.SaveMeshAccess(path, data, func() error { return atomicFile(path, data) })
 	} else {
 		err = atomicFile(path, data)
 	}
 	if err != nil {
-		problem(w, 500, "无法覆盖服务端 VPN 文件")
+		if input.Field == "vpn-mesh-access-file" && h.view.SaveMeshAccess != nil {
+			problem(w, 400, "保存或在线加载 VPN 文件失败，请检查授权内容、文件权限及服务状态")
+		} else {
+			problem(w, 500, "无法覆盖服务端 VPN 文件")
+		}
 		return
 	}
 	if creating && managedVPNFile(input.Field) {
@@ -224,10 +232,12 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 		}
 		h.vpnDraftFiles[path] = input.Field
 	}
-	h.credentialFilesPending = true
+	if !liveApplied {
+		h.credentialFilesPending = true
+	}
 	next := digest([]byte(path + ":" + digest(data)))
 	logVPNServerFileSave(input.Field, session.Username, r.RemoteAddr, creating, current, next, before, data)
-	reply(w, 200, vpnServerFile{Path: path, Revision: next})
+	reply(w, 200, vpnServerFile{Path: path, Revision: next, LiveApplied: liveApplied})
 }
 
 // Record successful administrator writes without content, keys, cookies or CSRF

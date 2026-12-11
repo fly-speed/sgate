@@ -26,7 +26,7 @@ type meshRouteTable struct{ routes map[string]meshRoute }
 const meshTopologyTTL = 15 * time.Second
 
 func (m *MeshConfig) routingMembers() []MeshMember {
-	nodes := append([]MeshMember(nil), m.Members...)
+	nodes := append([]MeshMember(nil), m.accessMembers()...)
 	if m.addresses != nil {
 		seen := map[string]bool{}
 		for _, n := range nodes {
@@ -66,7 +66,7 @@ func (m *MeshConfig) routingHash() string {
 	return hex.EncodeToString(digest[:])
 }
 func (m *MeshConfig) member(id string) (MeshMember, bool) {
-	for _, n := range m.Members {
+	for _, n := range m.accessMembers() {
 		if n.ID == id {
 			if m.addresses != nil {
 				if n.ID == m.ID {

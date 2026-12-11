@@ -4548,3 +4548,18 @@ test("certificate archive requests use authenticated POST and do not pass downlo
  const response=await vm.runInContext('api("vpn-certificates",{method:"POST",body:JSON.stringify({action:"export-ca",id:"installed"}),responseType:"blob"})',context);
  assert.equal(response,blob);assert.equal(request.options.credentials,"same-origin");assert.equal(request.options.headers["X-CSRF-Token"],"csrf-token");assert.equal(request.options.responseType,undefined);
 });
+
+test("active mesh access saves report live application without requesting apply and retain other drafts",async()=>{
+ for(const live of [true,false]){
+  const {context,elements}=await page();context.fields=[{key:"vpn-mesh-access-file",value:"saved.json"},{key:"vpn-mtu",value:"1280"}];
+  vm.runInContext('state={role:"server"};renderConfigFields(fields,{},"server");configInputs[1].input.value="1300";configInputs[1].input.listeners.input()',context);
+  const dialog=elements.get("vpn-managed-file");dialog.showModal=()=>{};dialog.close=()=>dialog.listeners.close();
+  const calls=[];context.api=async(path,options)=>{calls.push([path,options]);if(!options)return {path:"saved.json",revision:"old",access:[{id:"node-b",ip:"192.0.2.20",has_key:true}]};return {path:"saved.json",revision:"next",live_applied:live};};
+  await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
+  await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){},submitter:elements.get("vpn-managed-file-save")});
+  assert.match(elements.get("notice").textContent,live?/在线生效，无需重启/:/保存路径并应用/);
+  assert.equal(vm.runInContext('configInputs[1].input.value',context),"1300");
+  assert.equal(calls.length,2);assert.equal(calls[1][0],"vpn-server-files");assert.equal(calls[1][1].method,"PUT");
+  assert.match(elements.get("pending-label").textContent,/未保存修改/);
+ }
+});

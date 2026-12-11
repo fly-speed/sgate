@@ -49,6 +49,9 @@ type meshListener struct {
 }
 
 func listenMeshTransports(c *MeshConfig, stats *Stats, network netip.Prefix) (*meshListener, error) {
+	if c.accessRuntime == nil {
+		c.accessRuntime = &meshAccessRuntime{}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &meshListener{ctx: ctx, cancel: cancel, incoming: make(chan *meshConnection, 64), config: c, stats: stats, network: network, probeGate: make(chan struct{}, 16)}
 	ok := false
@@ -247,7 +250,7 @@ func (l *meshListener) knownDialer(certs []*x509.Certificate) bool {
 		return false
 	}
 	id := certs[0].DNSNames[0]
-	for _, n := range l.config.Members {
+	for _, n := range l.config.accessMembers() {
 		if n.ID == id && id != l.config.ID {
 			return true
 		}

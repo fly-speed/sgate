@@ -52,6 +52,7 @@ type vpnWorker struct {
 	restartFromSaved bool // Protected by the controller mutex.
 	server           *vpn.Server
 	serverAccounts   *vpn.Config
+	meshAccess       *vpn.MeshConfig
 	mu               sync.Mutex
 	health           vpnHealth
 	stats            *vpn.Stats
@@ -223,6 +224,10 @@ func (v *vpnWorker) run(ctx context.Context, p *vpn.Prepared, open func(string) 
 		if v.serverAccounts != nil {
 			server.UpdateAccounts(*v.serverAccounts)
 			v.serverAccounts = nil
+		}
+		if v.meshAccess != nil {
+			server.UpdateMeshAccess(v.meshAccess)
+			v.meshAccess = nil
 		}
 		v.server = server
 		if server.UDPAddr() != nil {

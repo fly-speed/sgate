@@ -445,7 +445,7 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 	if p.Config.Mesh != nil {
 		h.Write(p.Config.Mesh.revision[:])
 		h.Write([]byte(p.Config.Mesh.LocalNetwork.String() + "/" + p.Config.Mesh.LocalIP.String()))
-		b, _ := json.Marshal(p.Config.Mesh.Members)
+		b, _ := json.Marshal(p.Config.Mesh.baseMembers())
 		h.Write(b)
 		for _, cert := range p.Config.Mesh.TLS.Certificates {
 			for _, der := range cert.Certificate {

@@ -258,7 +258,7 @@ func (m *meshNetwork) accept(ctx context.Context, c *meshConnection) {
 	if len(certs) == 0 {
 		return
 	}
-	for _, n := range m.s.cfg.Mesh.Members {
+	for _, n := range m.s.cfg.Mesh.accessMembers() {
 		if n.ID != m.s.cfg.Mesh.ID && len(certs[0].DNSNames) == 1 && certs[0].DNSNames[0] == n.ID {
 			m.attach(ctx, c, n, false)
 			return
@@ -289,7 +289,7 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 			return false
 		}
 	}
-	if m.s.cfg.Mesh.access != nil {
+	if m.s.cfg.Mesh.accessPolicy() != nil {
 		h.Access = true
 		h.ReceiverAuth = true
 		h.Nonce = meshNonce()
@@ -312,7 +312,18 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 	if e != nil || remote.ID != n.ID || remote.Network != h.Network || remote.MTU != h.MTU || !c.supportsPackets() {
 		return false
 	}
-	if err := m.s.cfg.Mesh.authenticateMesh(c, st, n, h, remote, dial); err != nil {
+	authConfig := *m.s.cfg.Mesh
+	authConfig.access = m.s.cfg.Mesh.accessPolicy()
+	authConfig.accessRuntime = nil
+	var usedGrant *MeshAccessGrant
+	if authConfig.access != nil && (!dial || !(h.ReceiverAuth && remote.ReceiverAuth)) {
+		grant, err := authConfig.accessGrant(n.ID, c.RemoteAddr())
+		if err != nil {
+			return false
+		}
+		usedGrant = &grant
+	}
+	if err := authConfig.authenticateMesh(c, st, n, h, remote, dial); err != nil {
 		m.setAddressError(n.ID, err)
 		return false
 	}
@@ -329,6 +340,7 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 	st.SetDeadline(time.Time{})
 	l := newOverlayTransportLink(c.connection, st, m.s.cfg.Stats)
 	l.wire = c.wire
+	l.meshGrant = usedGrant
 	l.meshControl = true
 	l.namedRouting = h.NamedRouting && remote.NamedRouting
 	l.routing = l.namedRouting || remote.RoutingHash != "" && remote.RoutingHash == h.RoutingHash
@@ -336,6 +348,14 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 	l.heartbeat = remote.heartbeatInterval()
 	l.allow = func(p []byte) bool { return m.s.meshOutboundAllowed(p, n) }
 	m.mu.Lock()
+	if usedGrant != nil {
+		policy := m.s.cfg.Mesh.accessPolicy()
+		grant, ok := policy.grants[n.ID]
+		if !ok || grant != *usedGrant {
+			m.mu.Unlock()
+			return false
+		}
+	}
 	old := m.links[n.ID]
 	initiator := n.ID
 	if dial {

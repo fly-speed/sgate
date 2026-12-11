@@ -195,7 +195,7 @@ func (m *MeshConfig) learnAddressFrom(a *meshAddressAdvertisement, envelope neti
 	}
 	if !known {
 		ids := map[string]bool{m.ID: true}
-		for _, n := range m.Members {
+		for _, n := range m.accessMembers() {
 			ids[n.ID] = true
 		}
 		for id := range state.records {
@@ -229,7 +229,7 @@ func (m *MeshConfig) rebuildAddressTableLocked() {
 	state.table.Store(&meshAddressTable{members: members})
 }
 func (m *MeshConfig) authorizedMember(id string) (MeshMember, bool) {
-	for _, n := range m.Members {
+	for _, n := range m.accessMembers() {
 		if n.ID == id {
 			return n, true
 		}

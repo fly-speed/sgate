@@ -35,19 +35,22 @@ type MeshMember struct {
 }
 
 type MeshConfig struct {
-	access         *meshAccessPolicy
-	LocalNetwork   netip.Prefix
-	LocalIP        netip.Addr
-	LocalRelay     bool
-	addresses      *meshAddressState
-	ID             string
-	Listen         string
-	UDPListen      string
-	TCPListen      string
-	Members        []MeshMember
-	TLS            *tls.Config
-	revision       [32]byte
-	InternetEgress bool
+	access          *meshAccessPolicy
+	accessRuntime   *meshAccessRuntime
+	accessSynthetic map[string]bool
+	AccessPath      string
+	LocalNetwork    netip.Prefix
+	LocalIP         netip.Addr
+	LocalRelay      bool
+	addresses       *meshAddressState
+	ID              string
+	Listen          string
+	UDPListen       string
+	TCPListen       string
+	Members         []MeshMember
+	TLS             *tls.Config
+	revision        [32]byte
+	InternetEgress  bool
 }
 
 func LoadMesh(id, listen, members, ca, cert, key string, egress bool) (*MeshConfig, error) {

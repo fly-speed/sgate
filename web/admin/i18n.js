@@ -3,6 +3,10 @@
 // UI translations only: editable values and protocol/configuration keys are never translated.
 const sgateI18n = (() => {
   const messages = {
+    "在被连接节点登记主动方节点 ID、实际来源外网 IP，并签发 KEY。正在使用的授权文件保存后立即在线生效，无需重启；修改或删除会断开使用旧授权的连接，其它节点不受影响。新建文件或更换路径仍需保存路径并应用。已保存 KEY 可显示，留空保留。": "Register the initiator node ID, actual external source IPv4 and KEY on the receiving node. Saving the active grant file updates admission immediately without restarting. Changes or removals close sessions using the old grant; other peers remain connected. New files or paths still require saving and applying. Saved keys can be revealed or retained by leaving them blank.",
+    "接入授权已在线生效": "Access grants updated live",
+    "接入授权已保存并在线生效，无需重启。": "Access grants saved and applied live. No restart required.",
+    "保存或在线加载 VPN 文件失败，请检查授权内容、文件权限及服务状态": "Failed to save or reload the VPN file. Check grant contents, file permissions and service state",
     "证书管理": "Certificate management",
     "先创建或选择 CA，再按唯一节点 ID 签发证书；其它节点可直接导入下载的节点证书包。": "Create or select a CA, then issue certificates for unique node IDs. Other nodes can import the downloaded node bundle.",
     "创建、签发和导入只保存证书文件，不替换运行中的证书；填入本节点草稿后仍需保存并应用。节点包包含该节点私钥，CA 备份另含签名私钥，请保密保管。": "Creating, issuing and importing only save certificate files, without replacing active certificates. Fill this node's draft, then save and apply. Node bundles contain node private keys; CA backups also contain the signing key. Keep them confidential.",

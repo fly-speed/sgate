@@ -66,7 +66,7 @@ func (l *meshListener) serveProbeConnection(c *meshConnection) {
 	if readJSON(stream, &request) != nil || request.Kind != "mesh-info" {
 		return
 	}
-	if l.config.access != nil {
+	if l.config.accessPolicy() != nil {
 		id := c.certs[0].DNSNames[0]
 		grant, err := l.config.accessGrant(id, c.RemoteAddr())
 		if err != nil {
@@ -106,7 +106,7 @@ func (l *meshListener) serveProbeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "mesh probe busy", 429)
 		return
 	}
-	if l.config.access != nil {
+	if l.config.accessPolicy() != nil {
 		id := r.TLS.PeerCertificates[0].DNSNames[0]
 		address, err := net.ResolveTCPAddr("tcp", r.RemoteAddr)
 		if err != nil {

@@ -145,7 +145,7 @@ $("vpn-ice-help-close").addEventListener("click", () => $("vpn-ice-help").close(
 
 // Documentation uses metadata only; never read editable values or secret contents.
 const parameterHelpTopics = [
-  ["vpn-mesh-access-file vpn-mesh-members-file", "本节点接入授权文件登记对端节点 ID、实际来源外网 IPv4 和独立 KEY；成员文件中的 key 则填写由目标节点签发的 KEY。接收方签发 KEY，主动方使用它建立双向会话，无需反向 KEY；独立反向连接仍需授权。不能用 VPN IP 代替外网来源 IP。KEY 为安全随机的 64 个十六进制字符，在线生成后可复制；保存后默认隐藏，可点击“显示 KEY”查看，已有条目留空保留。修改授权或撤销成员后需应用配置以重建会话；空授权数组拒绝所有接入。探测也校验来源 IP 和 KEY。", "Local access grants register each incoming node ID, actual external source IPv4 and unique KEY. Membership key values are issued by the destination node. The receiver issues the KEY and the initiator uses it for a bidirectional session, without a reverse KEY. Independent reverse connections still need authorization; VPN addresses are not external source addresses. Generate random 64-character hexadecimal keys. Saved keys are hidden by default; click Show KEY to reveal them, or leave existing keys blank to retain them. Apply grant changes or revocations to rebuild sessions; an empty grants array denies all peers. Probes also verify source IP and KEY."],
+  ["vpn-mesh-access-file vpn-mesh-members-file", "本节点接入授权文件登记对端节点 ID、实际来源外网 IPv4 和独立 KEY；成员文件中的 key 则填写由目标节点签发的 KEY。接收方签发 KEY，主动方使用它建立双向会话，无需反向 KEY；独立反向连接仍需授权。不能用 VPN IP 代替外网来源 IP。KEY 为安全随机的 64 个十六进制字符，在线生成后可复制；保存后默认隐藏，可点击“显示 KEY”查看，已有条目留空保留。正在使用的授权文件保存后立即在线生效；修改或删除授权会断开使用旧授权的会话。成员配置或文件路径变更仍需应用；空授权数组拒绝所有独立入站接入。探测也校验来源 IP 和 KEY。", "Local access grants register each incoming node ID, actual external source IPv4 and unique KEY. Membership key values are issued by the destination node. The receiver issues the KEY and the initiator uses it for a bidirectional session, without a reverse KEY. Independent reverse connections still need authorization; VPN addresses are not external source addresses. Generate random 64-character hexadecimal keys. Saved keys are hidden by default; click Show KEY to reveal them, or leave existing keys blank to retain them. Saving the active grant file updates admission immediately. Changing or removing grants disconnects sessions using the old grant. Membership or path changes still require applying; an empty grants array rejects all independent inbound access. Probes also verify source IP and KEY."],
   ["vpn-mode vpn-network vpn-tun-name vpn-manage-network vpn-client-ip", "先确定运行模式和不与物理网络重叠的 VPN 子网，再配置设备与网络管理。服务端和客户端子网必须一致，客户端地址由服务端分配。自动管理网络需要管理员权限；应用网络设置会重建 VPN，可能中断连接。", "Choose the mode and a VPN subnet that does not overlap physical networks, then configure the device and network management. Both endpoints must use the same subnet; the server assigns client addresses. Automatic network management requires administrator privileges. Applying network changes rebuilds VPN and may interrupt connections."],
   ["vpn-server vpn-quic-listen vpn-udp-listen vpn-tcp-listen vpn-key-file key-file vpn-tls-cert vpn-tls-key", "客户端 URL 的协议、地址和端口必须对应服务端监听。纯 UDP 与 QUIC 使用不同 UDP 端口；TCP/WSS 共用 TLS 监听。共享密钥须两端一致，VPN 密钥或证书留空时按参数说明复用代理设置。只开放实际启用的监听，并同步放行防火墙。", "The client URL scheme, address and port must match a server listener. Raw UDP and QUIC need different UDP ports; TCP/WSS share a TLS listener. Shared keys must match. Empty VPN key or certificate paths reuse proxy settings as described above. Open the enabled listeners in the firewall."],
   ["vpn-require-account vpn-accounts-file vpn-credentials-file vpn-key-file", "VPN 账号与代理账号、网页管理员账号相互独立。服务端配置账号文件后启用账号认证，客户端凭据文件提供一个对应账号；账号认证不能替代传输所需的共享密钥。可先分别保存文件路径，再在应用配置时检查文件内容。", "VPN accounts are separate from proxy and Web administrator accounts. A server account file enables account authentication; the client credentials file supplies a matching account. Account authentication does not replace the transport shared key. Paths can be saved individually before file contents are checked when applying."],
@@ -2128,7 +2128,7 @@ async function openVPNManagedFile(entry, onSaved = null, probeFields = null){
     const model={entry,file,onSaved,probeFields,access:entry.key==="vpn-mesh-access-file",mesh:entry.key==="vpn-mesh-members-file",rows:[],busy:false,run};vpnManagedEditor=model;
     $("vpn-managed-file-rows").replaceChildren();
     localText($("vpn-managed-file-title"),()=>t(model.access?"允许对端接入 · 本节点授权":model.mesh?"主动连接与对端身份校验":"在线管理 TURN 账号"));
-    localText($("vpn-managed-file-help"),()=>t(model.access?"在被连接节点登记主动方节点 ID、实际来源外网 IP，并签发 KEY。主动方用该 KEY 连接后可双向传输，无需反向授权；保存文件后请应用配置。已保存 KEY 可显示，留空保留。":model.mesh?"主动连接填写目标公网端点和目标签发的 KEY；接收方只需登记接入授权，无需成员条目或反向 KEY。一条连接双向通信；若双方都主动连接，则各自签发入站 KEY。旧节点保留双向认证兼容。保存文件后需应用配置。":"原密码不会返回浏览器；已有账号留空保留密码。密码至少 12 字节，保存后应用或重启 VPN 生效。"));
+    localText($("vpn-managed-file-help"),()=>t(model.access?"在被连接节点登记主动方节点 ID、实际来源外网 IP，并签发 KEY。正在使用的授权文件保存后立即在线生效，无需重启；修改或删除会断开使用旧授权的连接，其它节点不受影响。新建文件或更换路径仍需保存路径并应用。已保存 KEY 可显示，留空保留。":model.mesh?"主动连接填写目标公网端点和目标签发的 KEY；接收方只需登记接入授权，无需成员条目或反向 KEY。一条连接双向通信；若双方都主动连接，则各自签发入站 KEY。旧节点保留双向认证兼容。保存文件后需应用配置。":"原密码不会返回浏览器；已有账号留空保留密码。密码至少 12 字节，保存后应用或重启 VPN 生效。"));
     localText($("vpn-managed-file-add"),()=>t(model.access?"添加接入授权":model.mesh?"添加成员":"添加账号"));
     localText($("vpn-managed-file-status"),()=>file.revision?t("正在编辑已配置文件"):t("保存后创建独立文件；请再保存新路径并应用配置。"));
     const rows=model.access?file.access:model.mesh?file.members:file.users;
@@ -2162,9 +2162,9 @@ $("vpn-managed-file-form").addEventListener("submit",async event=>{
     const entry=model.entry;entry.input.value=entry.uploadedPath=result.path;entry.dirty=entry.input.value!==entry.original;
     entry.managedFile=result;
     setConfigError(entry.input,"",entry.error);
-    invalidateVPNProbe();localText($("pending-label"),()=>entry.dirty?t("有未保存修改"):t("已保存 · 待应用"));
+    invalidateVPNProbe();localText($("pending-label"),()=>entry.dirty||Object.keys(configEdits()).length?t("有未保存修改"):t(result.live_applied?"接入授权已在线生效":"已保存 · 待应用"));
     model.onSaved?.(result);
-    notice(()=>t("文件已保存，请保存路径并应用配置。"));$("vpn-managed-file").close();
+    notice(()=>t(result.live_applied?"接入授权已保存并在线生效，无需重启。":"文件已保存，请保存路径并应用配置。"));$("vpn-managed-file").close();
   }catch(error){if(model===vpnManagedEditor)localText($("vpn-managed-file-status"),()=>errorText(error))}
   finally{model.busy=configSaving=false;setConfigBusy(serviceRestarting);for(const row of model.rows){for(const input of Object.values(row.inputs))input.disabled=false;row.removeButton.disabled=false;if(row.probeButton)row.probeButton.disabled=!!row.probing;row.updateConnectionMode?.()}for(const id of ["vpn-managed-file-add","vpn-managed-file-save","vpn-managed-file-close"])$(id).disabled=false}
 });
@@ -2228,8 +2228,8 @@ async function uploadVPNConfigFile(entry, selected) {
     entry.managedFile = {...result, generated:current.generated};
     entry.dirty = entry.input.value !== entry.original;
     invalidateVPNProbe();
-    localText($("pending-label"), () => entry.dirty ? t("有未保存修改") : t("已保存 · 待应用"));
-    notice(() => t("上传完成，请保存并应用配置。"));
+    localText($("pending-label"), () => entry.dirty||Object.keys(configEdits()).length ? t("有未保存修改") : t(result.live_applied?"接入授权已在线生效":"已保存 · 待应用"));
+    notice(() => t(result.live_applied?"接入授权已保存并在线生效，无需重启。":"上传完成，请保存并应用配置。"));
   } catch (error) {
     if (run === epoch && configInputs.includes(entry)) {
       setConfigError(entry.input, errorText(error), entry.error);
@@ -3266,7 +3266,7 @@ async function runVPNWizard(action, details) {
       wizard.serverFiles[key] = {...result, generated:file.generated};
       field.input.value = result.path;
       localText($("pending-label"), () => t("已保存 · 待应用"));
-      vpnWizardResult(() => t("上传完成，请保存并应用配置。"));
+      vpnWizardResult(() => t(result.live_applied?"接入授权已保存并在线生效，无需重启。":"上传完成，请保存并应用配置。"));
     } else if (wizard.imports.has(action)) {
       clearVPNWizardFieldError(action === "key" ? "vpn-key-file" : "vpn-tls-ca");
       const result = await importVPNWizardFile(action);

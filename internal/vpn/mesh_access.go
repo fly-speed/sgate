@@ -79,6 +79,7 @@ func (m *MeshConfig) LoadAccess(path string) error {
 		if r.ID == m.ID {
 			return invalidFields("接入授权不能使用本节点 ID。", "vpn-mesh-access-file")
 		}
+		r.Key = strings.ToLower(r.Key)
 		policy.grants[r.ID] = r
 	}
 	for _, n := range m.Members {
@@ -95,6 +96,7 @@ func (m *MeshConfig) LoadAccess(path string) error {
 	}
 	// A receiving node needs only its own grant. Synthesize a passive peer
 	// in memory; never write membership files or grant relay privileges.
+	m.accessSynthetic = map[string]bool{}
 	for _, r := range rows {
 		found := false
 		for _, n := range m.Members {
@@ -102,9 +104,12 @@ func (m *MeshConfig) LoadAccess(path string) error {
 		}
 		if !found {
 			m.Members = append(m.Members, MeshMember{ID: r.ID, Connect: "passive"})
+			m.accessSynthetic[r.ID] = true
 		}
 	}
 	m.access = policy
+	m.accessRuntime = &meshAccessRuntime{}
+	m.AccessPath = path
 	return nil
 }
 func meshSourceIP(address net.Addr) (netip.Addr, error) {
@@ -119,7 +124,11 @@ func meshSourceIP(address net.Addr) (netip.Addr, error) {
 	return ip.Unmap(), err
 }
 func (m *MeshConfig) accessGrant(id string, address net.Addr) (MeshAccessGrant, error) {
-	r, ok := m.access.grants[id]
+	policy := m.accessPolicy()
+	if policy == nil {
+		return MeshAccessGrant{}, errors.New("mesh access authentication not configured")
+	}
+	r, ok := policy.grants[id]
 	ip, err := meshSourceIP(address)
 	if !ok || err != nil || ip.String() != r.IP {
 		return MeshAccessGrant{}, errors.New("mesh access rejected: node identity or external source IP is not authorized")
@@ -147,10 +156,10 @@ func verifyMeshAccessProof(key, domain, from, to, challenge, proof string) bool 
 	return len(want) == 64 && len(proof) == 64 && subtle.ConstantTimeCompare([]byte(want), []byte(proof)) == 1
 }
 func (m *MeshConfig) authenticateMesh(c *meshConnection, stream controlChannel, member MeshMember, local, remote meshHello, dial bool) error {
-	if m.access == nil && !remote.Access {
+	if m.accessPolicy() == nil && !remote.Access {
 		return nil
 	}
-	if m.access == nil || !remote.Access || len(local.Nonce) != 64 || len(remote.Nonce) != 64 {
+	if m.accessPolicy() == nil || !remote.Access || len(local.Nonce) != 64 || len(remote.Nonce) != 64 {
 		return errors.New("mesh IP/key authentication required on both nodes")
 	}
 	if local.ReceiverAuth && remote.ReceiverAuth {

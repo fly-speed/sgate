@@ -148,6 +148,7 @@ func (c *controller) managementView() admin.View {
 		ManageVPNAccounts:    c.manageVPNAccounts,
 		ClientKeyPath:        c.clientKeyPath,
 		ServerVPNFilePaths:   c.serverVPNFilePaths,
+		SaveMeshAccess:       c.saveMeshAccess,
 		ApplyLive:            c.applyLive,
 		LiveFields:           c.liveFields(),
 		Runtime:              c.status,
