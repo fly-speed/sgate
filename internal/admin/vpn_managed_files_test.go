@@ -91,7 +91,7 @@ func TestManagedMeshFileValidatesMembersAndCertificateUploads(t *testing.T) {
 	if read.Code != 200 || !strings.Contains(read.Body.String(), "server-a") {
 		t.Fatal(read.Code, read.Body.String())
 	}
-	for _, bad := range []string{"[]", strings.Replace(member, "10.77.0.64/26", "10.77.0.0/26", 1), strings.Replace(member, "192.0.2.10:8447", "invalid", 1), member + " []"} {
+	for _, bad := range []string{"null", strings.Replace(member, "10.77.0.64/26", "10.77.0.0/26", 1), strings.Replace(member, "192.0.2.10:8447", "invalid", 1), member + " []"} {
 		w = request(h, "PUT", "/api/vpn-server-files", map[string]any{"field": "vpn-mesh-members-file", "revision": file.Revision, "content": bad}, cookie, csrf, "")
 		if w.Code != 400 {
 			t.Fatal("invalid member file accepted", w.Code, w.Body.String())

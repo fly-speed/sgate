@@ -220,6 +220,11 @@ func (v *vpnWorker) run(ctx context.Context, p *vpn.Prepared, open func(string) 
 			return err
 		}
 		defer server.Close()
+		stopHostServices, err := vpn.StartHostServices(ctx, server, device.Name(), config.HostServices)
+		if err != nil {
+			return err
+		}
+		defer stopHostServices()
 		v.mu.Lock()
 		if v.serverAccounts != nil {
 			server.UpdateAccounts(*v.serverAccounts)

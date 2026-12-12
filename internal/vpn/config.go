@@ -29,6 +29,7 @@ type Device interface {
 	Close() error
 }
 type Config struct {
+	HostServices         HostServices
 	TURN                 *TURNConfig
 	peerLANTest          bool
 	peerLANUDPTest       bool

@@ -4563,3 +4563,39 @@ test("active mesh access saves report live application without requesting apply 
   assert.match(elements.get("pending-label").textContent,/未保存修改/);
  }
 });
+
+test("host service permissions have a real switch, separate drafts and translated mesh category", async () => {
+ const {context,elements}=await page();
+ context.options=[{key:"vpn-host-services-enabled",value:"false",validation:{type:"boolean",choices:["true","false"]}},{key:"vpn-host-services-sources",value:""},{key:"vpn-host-services-ports",value:""}].map(x=>({...x,group:"独立 VPN"}));
+ vm.runInContext('state={authenticated:true,role:"server"};revision="v1";renderConfigFields(options,{},"server")',context);
+ const entries=vm.runInContext('configInputs',context);
+ const enabled=entries.find(x=>x.key==="vpn-host-services-enabled");
+ assert.equal(enabled.input.type,"checkbox");assert.equal(enabled.input.checked,false);
+ enabled.input.checked=true;enabled.input.listeners.input();
+ const edits=JSON.parse(vm.runInContext('JSON.stringify(configEdits())',context));
+ assert.deepEqual(edits,{"vpn-host-services-enabled":"true"});
+ assert.equal(vm.runInContext('vpnParameterFamily("host-services").id',context),"mesh");
+ const flatten=node=>[node,...node.children.flatMap(flatten)];
+ assert.match(flatten(elements.get("config-fields")).map(n=>n.textContent||"").join(" "),/允许 VPN 内网访问本机服务/);
+});
+
+test("mesh member editor saves and reopens an empty list without inventing a required row",async()=>{
+ const {context,elements}=await page();
+ vm.runInContext('renderConfigFields([{key:"vpn-mesh-members-file",value:"members.json",group:"独立 VPN"}],{},"server")',context);
+ const dialog=vm.runInContext('$("vpn-managed-file")',context);dialog.showModal=()=>{dialog.open=true};dialog.close=()=>{dialog.open=false;dialog.listeners.close()};
+ let members=[{id:"server-b",connect:"active",endpoints:["quic://192.0.2.2:8447"]}],saved=[];
+ context.api=async(path,options)=>{
+  if(!options)return {path:"members.json",revision:"v"+saved.length,members};
+  const body=JSON.parse(options.body);saved.push(body);members=body.members;return {path:"members.json",revision:"v"+saved.length};
+ };
+ await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
+ const row=vm.runInContext('vpnManagedEditor.rows[0]',context);row.element.remove=()=>{};row.removeButton.listeners.click();
+ await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){},submitter:elements.get("vpn-managed-file-save")});
+ assert.equal(saved.length,1);assert.deepEqual(saved[0].members,[]);assert.equal(dialog.open,false);
+ await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
+ assert.equal(vm.runInContext('vpnManagedEditor.rows.length',context),0);
+ await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){},submitter:elements.get("vpn-managed-file-save")});
+ assert.equal(saved.length,2);assert.deepEqual(saved[1].members,[]);
+ await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
+ elements.get("vpn-managed-file-add").listeners.click();assert.equal(vm.runInContext('vpnManagedEditor.rows.length',context),1);
+});

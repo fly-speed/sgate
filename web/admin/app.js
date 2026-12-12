@@ -60,6 +60,7 @@ const vpnParameterSections = [
   {id:"certificates", title:"VPN 证书与校验", keys:["vpn-tls-cert","vpn-tls-key","vpn-tls-ca","vpn-tls-skip-verify"]},
   {id:"routing", title:"路由与 DNS", keys:["vpn-routes","vpn-ip-whitelist","vpn-dns","vpn-dns-service","vpn-block-ipv6"]},
   {id:"access", title:"访问控制与出口", keys:["vpn-max-clients","vpn-egress-interface","vpn-allow-private","vpn-allow-client-to-client","vpn-internet-egress"]},
+  {id:"host-services", title:"VPN 内网访问本机服务", keys:["vpn-host-services-enabled","vpn-host-services-sources","vpn-host-services-ports"]},
   {id:"peers", title:"P2P 与 ICE", keys:["vpn-peer-mode","vpn-peer-interface","vpn-peer-listen","vpn-ice-policy","vpn-ice-servers-file"]},
   {id:"mesh", title:"组网开关与成员", keys:["vpn-mesh-enabled","vpn-mesh-node-id","vpn-mesh-members-file","vpn-mesh-access-file"]},
   {id:"mesh-addresses", title:"节点地址与通告", keys:["vpn-mesh-network","vpn-mesh-ip","vpn-mesh-relay"]},
@@ -75,7 +76,7 @@ const vpnParameterSections = [
 const vpnServerParameterFamilies = [
   {id:"base", title:"基础与运行", description:"运行模式、虚拟网络、性能与白噪音。", categories:["basic","performance","noise","other"]},
   {id:"clients", title:"客户端接入与访问", description:"客户端接入监听、认证、访问权限与 P2P 发现。", categories:["listeners","identity","certificates","routing","access","peers"]},
-  {id:"mesh", title:"服务节点组网", description:"服务节点之间的连接、成员表和双向认证证书。", categories:["mesh","mesh-addresses","mesh-listeners","mesh-certificates"]},
+  {id:"mesh", title:"服务节点组网", description:"服务节点之间的连接、成员表和双向认证证书。", categories:["mesh","mesh-addresses","mesh-listeners","mesh-certificates","host-services"]},
   {id:"turn", title:"TURN 中继服务", description:"为客户端 P2P 提供 TURN 中继、账号与端口配置。", categories:["turn-listeners","turn-auth"]},
 ];
 function vpnParameterFamily(category) {
@@ -152,6 +153,7 @@ const parameterHelpTopics = [
   ["vpn-tls-ca vpn-tls-skip-verify vpn-peer-mode vpn-peer-listen tls-ca", "CA 用于信任服务端证书，证书还须匹配实际连接的主机名或 IP。客户端 P2P 需要可信的控制连接；纯 UDP 接入的独立 P2P 控制连接始终校验证书。主连接跳过校验不能让该控制连接跳过校验。", "The CA establishes trust in the server certificate; the certificate must also match the connected hostname or IP. Client P2P needs a trusted control channel. Raw UDP P2P always verifies its separate control connection, regardless of the primary connection's skip-verification setting."],
   ["vpn-peer-mode vpn-peer-interface vpn-peer-listen vpn-ice-policy vpn-ice-servers-file vpn-allow-client-to-client", "先允许客户端互访，再由客户端选择 auto 尝试直连。ICE 的 all 探测可用候选，relay 只使用 TURN，legacy 用于兼容旧打洞机制。STUN 发现公网映射，TURN 在不能直连时转发；all 不会自动提供 TURN。直连建立失败或失效时回退 VPN 服务端中转，前提是原会话和转发路径可用。网卡留空可自动选择。", "Enable client communication, then select auto on clients to attempt P2P. ICE all checks available candidates, relay uses TURN only, and legacy supports older hole punching. STUN discovers public mappings; TURN forwards traffic when direct paths fail. all does not supply a TURN service automatically. Failed or lost P2P paths fall back to VPN server forwarding if the original session and path remain available. Leave the interface empty for automatic selection."],
   ["vpn-routes vpn-ip-whitelist vpn-dns vpn-dns-service vpn-block-ipv6 vpn-manage-network vpn-network", "路由决定哪些 IPv4 流量进入 VPN；直连白名单优先于 VPN 和 DNS 路由，不能与 VPN 子网重叠。DNS 地址还需要可达的转发路径。自动配置依赖网络管理开关；IPv6 当前不能通过 VPN 转发，阻断开关用于防止公网 IPv6 绕过。", "Routes select IPv4 traffic for VPN. The bypass whitelist takes priority over VPN and DNS routes and must not overlap the VPN subnet. DNS servers also need a reachable forwarding path. Automatic configuration depends on network management. IPv6 forwarding is unsupported; blocking prevents public IPv6 traffic from bypassing VPN."],
+  ["vpn-host-services-enabled vpn-host-services-sources vpn-host-services-ports", "开启后仅对 VPN 网卡上、目标为本节点 VPN IP 的流量增加 INPUT 放行。来源可填 server-b（仅节点 VPN IP，不含其客户端网段）、VPN IP/CIDR，或 *；端口如 tcp:8000,udp:53。节点 ID 随认证地址通告更新，离线或未知时不放行。启用后不匹配来源或端口的 VPN TCP/UDP 入站会被拒绝，ICMP 等其它协议保持原策略，公网规则不会改变。修改需保存并应用；关闭、停止 VPN 或正常退出时清理专属规则。UFW 重载后会自动重建。仅支持 Linux，需 vpn-manage-network=true。", "Adds INPUT permissions only for the VPN interface and local VPN IP. Sources accept node IDs (host IP only), VPN IPv4/CIDRs or *. Ports use tcp:8000,udp:53. Node addresses follow authenticated advertisements; unknown/offline IDs are not allowed. Unmatched VPN TCP/UDP input is rejected. Other protocols retain existing policy. Save and apply changes. Disable or stop removes owned rules; UFW reload is repaired. Requires Linux and automatic network management."],
   ["vpn-allow-private vpn-allow-client-to-client vpn-internet-egress vpn-egress-interface vpn-max-clients vpn-manage-network", "私网访问、客户端互访和互联网出口分别控制不同的转发权限，按所需访问范围开启。服务端出口网卡留空按当前路由识别；组网服务器不修改自身默认出网路由。降低客户端数量上限只限制新连接，不会踢出现有客户端。", "Private-network access, client communication and internet egress control different forwarding permissions. Enable the access you need. An empty server egress interface follows the current route; mesh servers retain their host default route. Lowering the client limit restricts new connections without disconnecting existing clients."],
   ["vpn-mesh-enabled vpn-mesh-node-id vpn-mesh-access-file vpn-mesh-network vpn-mesh-ip vpn-mesh-relay vpn-mesh-members-file vpn-mesh-ca vpn-mesh-cert vpn-mesh-key", "开启组网前，需要唯一节点 ID、成员表及匹配的双向认证证书。节点 ID 必须匹配证书 DNS SAN，证书与私钥必须配对，并由可信 CA 签发。本节点地址段由 vpn-mesh-network 设置，本节点 IP 由 vpn-mesh-ip 设置；连接后以签名通告自动学习远端地址。成员表仅需节点身份、端点和中继授权，不能出现地址段冲突。可先单独保存各项，开启组网或应用时统一校验并定位错误。关闭组网保留配置。", "Before enabling mesh, provide a unique node ID, membership file and matching mutual-authentication certificates. The ID must match a certificate DNS SAN; the certificate and private key must match and chain to a trusted CA. Set the local prefix with vpn-mesh-network and node IP with vpn-mesh-ip. Signed announcements learn remote ownership automatically. Membership only needs identities, endpoints and relay authorization; address ranges must not overlap. Save fields independently, then validate dependencies when enabling or applying. Disabling mesh retains settings."],
   ["vpn-mesh-listen vpn-mesh-udp-listen vpn-mesh-tcp-listen vpn-mesh-members-file vpn-mesh-enabled vpn-mesh-ca vpn-mesh-cert vpn-mesh-key", "成员表中的外部端点须对应目标节点实际监听，使用物理网络可达地址而非 VPN 虚拟地址。QUIC、UDP/DTLS 和 TCP/WSS 均使用组网双向证书认证；UDP 与 QUIC 不能占用同一 UDP 端口。至少保留所需的可达路径，防火墙同步放行。通过第三节点中继还需在成员表配置相应 relay 能力。", "External membership endpoints must match the destination listener and use physically reachable addresses, not VPN virtual addresses. QUIC, UDP/DTLS and TCP/WSS use mesh mutual certificate authentication. UDP and QUIC cannot share a UDP port. Keep a reachable path and open its firewall ports. Routing through a third node also requires the appropriate relay capability in membership."],
@@ -632,7 +634,7 @@ function renderConfigFields(fields, runtime, role) {
     label.htmlFor = id;
     const name = document.createElement("span");
     name.className = "config-key";
-    localText(name, () => field.key === "vpn-mesh-enabled" ? t("开启服务节点组网") + " (vpn-mesh-enabled)" : field.key === "vpn-ip-whitelist"
+    localText(name, () => field.key.startsWith("vpn-host-services-") ? t(({"vpn-host-services-enabled":"允许 VPN 内网访问本机服务","vpn-host-services-sources":"允许的来源节点","vpn-host-services-ports":"允许的服务端口"})[field.key]) + " (" + field.key + ")" : field.key === "vpn-mesh-enabled" ? t("开启服务节点组网") + " (vpn-mesh-enabled)" : field.key === "vpn-ip-whitelist"
       ? t("IP 直连白名单")
       : configRole === "client" && field.key === "username"
       ? t("服务端账号") + " (username)"
@@ -675,7 +677,7 @@ function renderConfigFields(fields, runtime, role) {
         !field.secret &&
         /^(admin_enabled|master_|app_)/.test(field.key) &&
         ["true", "false", "yes", "no", "y", "n"].includes(field.value));
-    const meshSwitch = field.key === "vpn-mesh-enabled";
+    const meshSwitch = ["vpn-mesh-enabled","vpn-host-services-enabled"].includes(field.key);
     const input = document.createElement(!meshSwitch && (boolean || field.validation?.choices) ? "select" : "input");
     if (meshSwitch) {
       input.type = "checkbox";
@@ -2132,7 +2134,7 @@ async function openVPNManagedFile(entry, onSaved = null, probeFields = null){
     localText($("vpn-managed-file-add"),()=>t(model.access?"添加接入授权":model.mesh?"添加成员":"添加账号"));
     localText($("vpn-managed-file-status"),()=>file.revision?t("正在编辑已配置文件"):t("保存后创建独立文件；请再保存新路径并应用配置。"));
     const rows=model.access?file.access:model.mesh?file.members:file.users;
-    for(const data of rows?.length?rows:[{}])addVPNManagedRow(model,{...data,has_key:data.has_key||file.member_keys?.[data.id]});
+    for(const data of rows?.length?rows:model.mesh&&file.revision?[]:[{}])addVPNManagedRow(model,{...data,has_key:data.has_key||file.member_keys?.[data.id]});
     $("vpn-managed-file").showModal();
   }catch(error){if(run===epoch){setConfigError(entry.input,errorText(error),entry.error);notice(()=>errorText(error),true)}}
   finally{configSaving=false;setConfigBusy(serviceRestarting)}
@@ -2148,7 +2150,7 @@ $("vpn-managed-file-form").addEventListener("keydown",event=>{
 });
 $("vpn-managed-file-form").addEventListener("submit",async event=>{
   event.preventDefault();const model=vpnManagedEditor;if(!model||model.busy||event.submitter!==$("vpn-managed-file-save"))return;
-  if(!model.rows.length&&!model.access){localText($("vpn-managed-file-status"),()=>t("至少保留一个条目。"));return}
+  if(!model.rows.length&&!model.access&&!model.mesh){localText($("vpn-managed-file-status"),()=>t("至少保留一个条目。"));return}
   model.busy=configSaving=true;setConfigBusy(true);
   for(const row of model.rows){for(const input of Object.values(row.inputs))input.disabled=true;row.removeButton.disabled=true;if(row.probeButton)row.probeButton.disabled=true}
   for(const id of ["vpn-managed-file-add","vpn-managed-file-save","vpn-managed-file-close"])$(id).disabled=true;
@@ -2527,7 +2529,7 @@ function syncSavedVPNFields(fields, pending) {
     entry.original = fields[entry.key];
     if (!entry.dirty) {
       entry.input.value = entry.original;
-      if (entry.key === "vpn-mesh-enabled") entry.input.checked = /^(true|1|t)$/i.test(entry.original);
+      if (["vpn-mesh-enabled","vpn-host-services-enabled"].includes(entry.key)) entry.input.checked = /^(true|1|t)$/i.test(entry.original);
     }
     entry.dirty = entry.input.value !== entry.original;
     updateConfigSaveButton(entry, configSaving || serviceRestarting);

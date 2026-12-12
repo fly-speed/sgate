@@ -76,6 +76,9 @@ func Settings(role string) []Setting {
 			Setting{"vpn-tls-key", "", "VPN 证书私钥；留空复用 tls-key。", "VPN server private key PEM file; empty reuses tls-key"},
 			Setting{"vpn-max-clients", "64", "最多同时认证客户端数，1～254；降低上限不踢现有客户端，仅限制新连接；各客户端虚拟 IP 唯一。", "maximum authenticated VPN clients (1..254); lowering the limit does not disconnect existing clients"},
 			Setting{"vpn-egress-interface", "", "macOS/Linux 物理出口网卡；留空按当前路由识别。", "macOS/Linux outbound network interface; empty detects it from the current route"},
+			Setting{"vpn-host-services-enabled", "false", "允许 VPN 内网访问本机服务；仅 Linux，需自动网络管理；应用后生效，关闭或停止 VPN 自动清理专属规则，不修改公网策略。", "allow selected VPN sources to access local services; Linux with automatic network management; applies on apply; owned rules are removed on disable or stop"},
+			Setting{"vpn-host-services-sources", "", "允许的来源：节点 ID（如 server-b，仅该节点 VPN IP）、VPN IPv4/CIDR，逗号分隔；* 表示整个 VPN 网段。节点未上线或地址尚未通告时不放行；默认未设置。", "comma-separated node IDs (node VPN IP only), VPN IPv4/CIDRs, or * for the VPN network; unresolved/offline nodes are not allowed; unset by default"},
+			Setting{"vpn-host-services-ports", "", "允许的本机 TCP/UDP 目标端口，逗号分隔，如 tcp:8000,udp:53,tcp:8001-8010；默认未设置。启用后其它 VPN TCP/UDP 入站拒绝，ICMP 等其它协议沿用原有策略。", "local destination ports, e.g. tcp:8000,udp:53,tcp:8001-8010; unset by default; other VPN TCP/UDP input is rejected; other protocols keep existing policy"},
 			Setting{"vpn-allow-private", "false", "允许访问服务器侧私网；客户端互访由 vpn-allow-client-to-client 单独控制。", "allow access to server-side private networks; VPN client communication is controlled separately by vpn-allow-client-to-client"},
 			Setting{"vpn-allow-client-to-client", "false", "允许 VPN 客户端通过 VPN IP 相互访问；默认关闭，独立于 vpn-allow-private，保存后立即生效。", "allow VPN clients to communicate using VPN IPs; disabled by default, independent of vpn-allow-private; applies immediately"})
 	}
@@ -131,7 +134,7 @@ func RegisterFlags(fs *flag.FlagSet, role string) {
 	}
 	for _, s := range Settings(role) {
 		switch s.Key {
-		case "vpn-mesh-relay", "vpn-mesh-enabled", "vpn-internet-egress", "vpn-require-account", "vpn-manage-network", "vpn-allow-private", "vpn-allow-client-to-client", "vpn-block-ipv6", "vpn-noise-traffic", "vpn-noise-idle", "vpn-tls-skip-verify":
+		case "vpn-host-services-enabled", "vpn-mesh-relay", "vpn-mesh-enabled", "vpn-internet-egress", "vpn-require-account", "vpn-manage-network", "vpn-allow-private", "vpn-allow-client-to-client", "vpn-block-ipv6", "vpn-noise-traffic", "vpn-noise-idle", "vpn-tls-skip-verify":
 			fs.Bool(s.Key, s.Default == "true", s.Usage)
 		case "vpn-noise-rate", "vpn-tcp-notsent-lowat":
 			cli.ByteSizeVar(fs, new(int), s.Key, 0, s.Usage)
@@ -329,6 +332,7 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 		p.Config.MaxClients = fs.Lookup("vpn-max-clients").Value.(flag.Getter).Get().(int)
 		p.Config.AllowPrivate = get("vpn-allow-private") == "true"
 		p.Config.AllowClientToClient = get("vpn-allow-client-to-client") == "true"
+		p.Config.HostServices = HostServices{Enabled: get("vpn-host-services-enabled") == "true", Sources: get("vpn-host-services-sources"), Ports: get("vpn-host-services-ports")}
 		p.Config.Mesh, noiseErr = MeshFromSettings(fs)
 		if noiseErr != nil {
 			return nil, noiseErr
@@ -338,6 +342,9 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 			p.Network.MeshOnly = !p.Config.Mesh.InternetEgress
 		}
 
+		if err := p.Config.HostServices.validate(network, p.Manage, p.Config.Mesh != nil); err != nil {
+			return nil, err
+		}
 		if q := get("quic-listen"); q != "" && p.Config.Address != "" {
 			_, a, e1 := net.SplitHostPort(q)
 			_, b, e2 := net.SplitHostPort(p.Config.Address)

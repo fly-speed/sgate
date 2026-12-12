@@ -3,6 +3,10 @@
 // UI translations only: editable values and protocol/configuration keys are never translated.
 const sgateI18n = (() => {
   const messages = {
+    "VPN 内网访问本机服务": "VPN access to local services",
+    "允许 VPN 内网访问本机服务": "Allow VPN access to local services",
+    "允许的来源节点": "Allowed source nodes",
+    "允许的服务端口": "Allowed service ports",
     "在被连接节点登记主动方节点 ID、实际来源外网 IP，并签发 KEY。正在使用的授权文件保存后立即在线生效，无需重启；修改或删除会断开使用旧授权的连接，其它节点不受影响。新建文件或更换路径仍需保存路径并应用。已保存 KEY 可显示，留空保留。": "Register the initiator node ID, actual external source IPv4 and KEY on the receiving node. Saving the active grant file updates admission immediately without restarting. Changes or removals close sessions using the old grant; other peers remain connected. New files or paths still require saving and applying. Saved keys can be revealed or retained by leaving them blank.",
     "接入授权已在线生效": "Access grants updated live",
     "接入授权已保存并在线生效，无需重启。": "Access grants saved and applied live. No restart required.",
@@ -1493,6 +1497,9 @@ const sgateI18n = (() => {
     "vpn-tls-key": ["VPN 证书私钥；留空复用 tls-key。", "VPN server private key PEM file; empty reuses tls-key"],
     "vpn-max-clients": ["最多同时认证客户端数，1～254；降低上限不踢现有客户端，仅限制新连接；各客户端虚拟 IP 唯一。", "maximum authenticated VPN clients (1..254); lowering the limit does not disconnect existing clients"],
     "vpn-egress-interface": ["macOS/Linux 物理出口网卡；留空按当前路由识别。", "macOS/Linux outbound network interface; empty detects it from the current route"],
+    "vpn-host-services-enabled": ["允许 VPN 内网访问本机服务；仅 Linux，需自动网络管理；应用后生效，关闭或停止 VPN 自动清理专属规则，不修改公网策略。", "allow selected VPN sources to access local services; Linux with automatic network management; applies on apply; owned rules are removed on disable or stop"],
+    "vpn-host-services-sources": ["允许的来源：节点 ID（如 server-b，仅该节点 VPN IP）、VPN IPv4/CIDR，逗号分隔；* 表示整个 VPN 网段。节点未上线或地址尚未通告时不放行；默认未设置。", "comma-separated node IDs (node VPN IP only), VPN IPv4/CIDRs, or * for the VPN network; unresolved/offline nodes are not allowed; unset by default"],
+    "vpn-host-services-ports": ["允许的本机 TCP/UDP 目标端口，逗号分隔，如 tcp:8000,udp:53,tcp:8001-8010；默认未设置。启用后其它 VPN TCP/UDP 入站拒绝，ICMP 等其它协议沿用原有策略。", "local destination ports, e.g. tcp:8000,udp:53,tcp:8001-8010; unset by default; other VPN TCP/UDP input is rejected; other protocols keep existing policy"],
     "vpn-allow-private": ["允许访问服务器侧私网；客户端互访由 vpn-allow-client-to-client 单独控制。", "allow access to server-side private networks; VPN client communication is controlled separately by vpn-allow-client-to-client"],
     "vpn-mesh-enabled": ["开启服务节点组网；关闭后保留节点配置，应用或重启 VPN 后生效。旧配置未设置此项时，仍按节点 ID 是否填写判断。", "Enable the server mesh. Turning it off retains node settings; apply or restart VPN to take effect. Legacy configurations without this option use the node ID to determine whether mesh is enabled."],
     "vpn-mesh-network": ["本节点独立地址段，位于 vpn-network 整体范围内；自动通告给其它节点，不能重叠。", "Local node subnet within vpn-network; advertised automatically and must not overlap peers."],

@@ -244,3 +244,43 @@ func TestBundledMeshCertificatesUseDistinctIdentities(t *testing.T) {
 		}
 	}
 }
+
+func TestMeshEmptyMemberFileCanApplyAndStart(t *testing.T) {
+	for _, raw := range []string{"null", "{}", "[] []"} {
+		if _, err := DecodeMeshMembers([]byte(raw)); err == nil {
+			t.Fatalf("invalid member file accepted: %s", raw)
+		}
+	}
+	members, err := DecodeMeshMembers([]byte("[]"))
+	if err != nil || members == nil || len(members) != 0 {
+		t.Fatalf("empty JSON array rejected: %v", err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "members.json")
+	if err = os.WriteFile(path, []byte("[]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fs := flag.NewFlagSet("server", flag.ContinueOnError)
+	RegisterFlags(fs, "server")
+	for key, value := range map[string]string{
+		"vpn-network": "10.77.0.0/16", "vpn-mesh-enabled": "true", "vpn-mesh-node-id": "server-c",
+		"vpn-mesh-network": "10.77.3.0/24", "vpn-mesh-ip": "10.77.3.1", "vpn-mesh-members-file": path,
+		"vpn-mesh-ca": "../../samples/mesh-default/mesh-ca.pem", "vpn-mesh-cert": "../../samples/mesh-default/server-c.pem", "vpn-mesh-key": "../../samples/mesh-default/server-c.key",
+	} {
+		if err = fs.Set(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := MeshFromSettings(fs)
+	if err != nil {
+		t.Fatal("cannot apply empty member file", err)
+	}
+	if len(m.Members) != 1 || m.Members[0].ID != "server-c" {
+		t.Fatal("local member not retained", m.Members)
+	}
+	m.Listen = "127.0.0.1:0"
+	server, _, _ := fixtureWire(t, 4, NoiseConfig{}, "quic", func(c *Config) { c.Network = netip.MustParsePrefix("10.77.0.0/16"); c.Mesh = m })
+	if len(server.MeshNodes()) != 1 || server.cfg.gateway().String() != "10.77.3.1" {
+		t.Fatal("empty remote membership changed local identity or VPN IP")
+	}
+}

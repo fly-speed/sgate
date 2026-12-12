@@ -105,10 +105,28 @@ func TestManagedMeshKeysAreRedactedRetainedAndRevoked(t *testing.T) {
 			if strings.Contains(string(data), key) {
 				t.Fatal("rotation retained old key")
 			}
-			if field == "vpn-mesh-access-file" {
+			{
 				w = save([]map[string]any{}, f.Revision, false)
 				if w.Code != 200 {
 					t.Fatal("cannot revoke all", w.Code, w.Body.String())
+				}
+				json.Unmarshal(w.Body.Bytes(), &f)
+				data, _ = os.ReadFile(f.Path)
+				if string(data) != "[]" {
+					t.Fatal("empty list not saved as JSON array")
+				}
+				reopened := request(h, "GET", "/api/vpn-server-files?field="+field+"&path="+url.QueryEscape(f.Path), nil, cookie, "", "")
+				if reopened.Code != 200 {
+					t.Fatal("cannot reopen empty file", reopened.Body.String())
+				}
+				var empty vpnServerFile
+				json.Unmarshal(reopened.Body.Bytes(), &empty)
+				if len(empty.Members) != 0 || len(empty.Access) != 0 {
+					t.Fatal("reopened empty list gained entries")
+				}
+				w = save([]map[string]any{row}, empty.Revision, false)
+				if w.Code != 200 {
+					t.Fatal("cannot add after clearing", w.Body.String())
 				}
 			}
 		})

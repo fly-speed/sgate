@@ -229,8 +229,13 @@ func DecodeMeshMembers(data []byte) ([]MeshMember, error) {
 		return nil, err
 	}
 	var trailing any
-	if err := d.Decode(&trailing); err != io.EOF {
+	if err := d.Decode(&trailing); err != io.EOF || members == nil {
 		return nil, errors.New("mesh members must contain one JSON array")
+	}
+	// An empty file means no configured remote peers. Address setup adds the
+	// local member before runtime validation; inbound grants remain separate.
+	if len(members) == 0 {
+		return members, nil
 	}
 	m := &MeshConfig{Members: members}
 	if err := m.validateMembers(netip.Prefix{}); err != nil {
