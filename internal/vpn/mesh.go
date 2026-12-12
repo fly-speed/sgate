@@ -26,29 +26,36 @@ func (h meshHello) heartbeatInterval() time.Duration {
 }
 
 type meshHello struct {
-	NamedRouting  bool                      `json:"named_routing,omitempty"`
-	ReceiverAuth  bool                      `json:"receiver_auth,omitempty"`
-	Access        bool                      `json:"access,omitempty"`
-	Nonce         string                    `json:"nonce,omitempty"`
-	ID            string                    `json:"id"`
-	Address       *meshAddressAdvertisement `json:"address,omitempty"`
-	Network       string                    `json:"network"`
-	MTU           int                       `json:"mtu"`
-	Heartbeat     bool                      `json:"heartbeat,omitempty"`
-	FastHeartbeat bool                      `json:"fast_heartbeat,omitempty"`
-	RoutingHash   string                    `json:"routing_hash,omitempty"`
+	Preference     bool                      `json:"preference,omitempty"`
+	SelectionNonce string                    `json:"selection_nonce,omitempty"`
+	ReplaceToken   string                    `json:"replace_token,omitempty"`
+	MultiHop       bool                      `json:"multi_hop,omitempty"`
+	NamedRouting   bool                      `json:"named_routing,omitempty"`
+	ReceiverAuth   bool                      `json:"receiver_auth,omitempty"`
+	Access         bool                      `json:"access,omitempty"`
+	Nonce          string                    `json:"nonce,omitempty"`
+	ID             string                    `json:"id"`
+	Address        *meshAddressAdvertisement `json:"address,omitempty"`
+	Network        string                    `json:"network"`
+	MTU            int                       `json:"mtu"`
+	Heartbeat      bool                      `json:"heartbeat,omitempty"`
+	FastHeartbeat  bool                      `json:"fast_heartbeat,omitempty"`
+	RoutingHash    string                    `json:"routing_hash,omitempty"`
 }
 type meshNetwork struct {
-	s             *Server
-	listener      *meshListener
-	mu            sync.Mutex
-	initiators    map[string]string
-	dialAttempts  map[string]uint64
-	links         map[string]*overlayLink
-	lastError     map[string]string
-	wg            sync.WaitGroup
-	routes        atomic.Pointer[meshRouteTable]
-	dialTransport meshDialFunc
+	s                *Server
+	listener         *meshListener
+	mu               sync.Mutex
+	initiators       map[string]string
+	dialAttempts     map[string]uint64
+	links            map[string]*overlayLink
+	lastError        map[string]string
+	wg               sync.WaitGroup
+	routes           atomic.Pointer[meshRouteTable]
+	dialTransport    meshDialFunc
+	preferencePolicy *meshPreferencePolicy
+	preferenceProbe  func(context.Context, MeshMember, string) bool
+	upgradeAfter     map[string]time.Time
 }
 
 // MeshTrafficSnapshot counts IP payload on a direct neighbor link, excluding probes
@@ -60,11 +67,13 @@ type MeshTrafficSnapshot struct {
 }
 
 type MeshSnapshot struct {
-	Connect      string `json:"connect,omitempty"`
-	Direction    string `json:"direction,omitempty"`
-	Initiator    string `json:"initiator,omitempty"`
-	Connections  int    `json:"connections"`
-	DialAttempts uint64 `json:"dial_attempts"`
+	Path         []string          `json:"path,omitempty"`
+	PathLinks    []MeshHopSnapshot `json:"path_links,omitempty"`
+	Connect      string            `json:"connect,omitempty"`
+	Direction    string            `json:"direction,omitempty"`
+	Initiator    string            `json:"initiator,omitempty"`
+	Connections  int               `json:"connections"`
+	DialAttempts uint64            `json:"dial_attempts"`
 
 	Traffic       *MeshTrafficSnapshot `json:"traffic,omitempty"`
 	Pool          string               `json:"pool,omitempty"`
@@ -92,6 +101,7 @@ func (m *meshNetwork) close() {
 	}
 	m.mu.Unlock()
 	for _, l := range links {
+		l.noteEnd("local_stop", nil)
 		l.conn.CloseWithError(0, "mesh node stopped")
 	}
 	m.listener.Close()
@@ -140,6 +150,21 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 			snapshot.Online = true
 			snapshot.NextHop = route.next
 			snapshot.Hops = route.hops
+			snapshot.Path = append([]string{s.cfg.Mesh.ID}, route.path...)
+			// Legacy fixtures may have no explicit path. Never invent unknown
+			// intermediate identities for an older peer.
+			if len(route.path) == 0 && route.hops == 1 {
+				snapshot.Path = []string{s.cfg.Mesh.ID, n.ID}
+			}
+			if len(snapshot.Path) == route.hops+1 {
+				for i, info := range route.hopStates(now) {
+					source := "peer"
+					if i == 0 {
+						source = "local"
+					}
+					snapshot.PathLinks = append(snapshot.PathLinks, MeshHopSnapshot{From: snapshot.Path[i], To: snapshot.Path[i+1], Transport: info.Transport, State: info.State, Source: source, AgeMS: info.AgeMS})
+				}
+			}
 			if route.hops == 1 {
 				snapshot.Connections = 1
 				snapshot.Initiator = m.initiators[n.ID]
@@ -172,6 +197,8 @@ func (m *meshNetwork) serve(ctx context.Context) {
 		if n.dialsFrom(m.s.cfg.Mesh.ID) {
 			m.wg.Add(1)
 			go func(n MeshMember) { defer m.wg.Done(); m.dial(ctx, n) }(n)
+			m.wg.Add(1)
+			go func(n MeshMember) { defer m.wg.Done(); m.watchPreference(ctx, n) }(n)
 		}
 	}
 	admit := make(chan struct{}, 64)
@@ -218,13 +245,17 @@ func (m *meshNetwork) dial(ctx context.Context, n MeshMember) {
 			}
 			m.dialAttempts[n.ID]++
 			m.mu.Unlock()
+			wire, _, _ := meshEndpoint(endpoint)
+			m.logLifecycle("dial_start", n.ID, "outbound", wire, nil, "", retry.Milliseconds())
 			c, err := dial(auth, n, endpoint, m.s.cfg.Mesh.TLS, m.s.cfg.Stats)
 			cancel()
 			if err == nil {
+				c.endpoint = endpoint
 				if m.attach(ctx, c, n, true) {
 					retry = 250 * time.Millisecond
 				}
 			} else {
+				m.logLifecycle("dial_failed", n.ID, "outbound", wire, nil, meshErrorClass(err), retry.Milliseconds())
 				m.mu.Lock()
 				if current := m.links[n.ID]; current == nil || current.conn.Context().Err() != nil {
 					m.lastError[n.ID] = err.Error()
@@ -265,7 +296,30 @@ func (m *meshNetwork) accept(ctx context.Context, c *meshConnection) {
 		}
 	}
 }
-func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMember, dial bool) (established bool) {
+func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMember, dial bool) bool {
+	return m.attachPreference(ctx, c, n, dial, nil)
+}
+func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n MeshMember, dial bool, attempt *meshUpgradeAttempt) (established bool) {
+	direction := "inbound"
+	if dial {
+		direction = "outbound"
+	}
+	stage := "stream"
+	defer func() {
+		if !established {
+			m.logLifecycle("handshake_rejected", n.ID, direction, c.wire, nil, stage, 0)
+		}
+	}()
+	stopOnCancel := context.AfterFunc(ctx, func() { c.CloseWithError(0, "mesh context ended") })
+	defer stopOnCancel()
+	notified := false
+	if attempt != nil {
+		defer func() {
+			if !notified {
+				attempt.ready <- false
+			}
+		}()
+	}
 	defer m.listener.active.Delete(c)
 	defer c.CloseWithError(0, "mesh finished")
 	auth, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -281,9 +335,16 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 		return false
 	}
 	st.SetDeadline(time.Now().Add(8 * time.Second))
-	h := meshHello{ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
+	h := meshHello{Preference: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
+	if h.SelectionNonce == "" {
+		return false
+	}
+	if attempt != nil {
+		h.ReplaceToken = attempt.from.selectionID
+	}
 	if m.s.cfg.Mesh.addresses != nil {
 		h.NamedRouting = true
+		h.MultiHop = true
 		h.Address, e = m.s.cfg.Mesh.localAdvertisement(time.Now())
 		if e != nil {
 			return false
@@ -297,6 +358,7 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 			return false
 		}
 	}
+	stage = "hello_identity_network_mtu"
 	var remote meshHello
 	if dial {
 		e = writeJSONLimit(st, h, 64<<10)
@@ -312,6 +374,7 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 	if e != nil || remote.ID != n.ID || remote.Network != h.Network || remote.MTU != h.MTU || !c.supportsPackets() {
 		return false
 	}
+	stage = "access_source_ip"
 	authConfig := *m.s.cfg.Mesh
 	authConfig.access = m.s.cfg.Mesh.accessPolicy()
 	authConfig.accessRuntime = nil
@@ -323,10 +386,14 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 		}
 		usedGrant = &grant
 	}
+	stage = "access_authentication"
 	if err := authConfig.authenticateMesh(c, st, n, h, remote, dial); err != nil {
-		m.setAddressError(n.ID, err)
+		if attempt == nil && remote.ReplaceToken == "" {
+			m.setAddressError(n.ID, err)
+		}
 		return false
 	}
+	stage = "address_advertisement"
 	if m.s.cfg.Mesh.addresses != nil {
 		if remote.Address == nil || remote.Address.ID != n.ID {
 			m.setAddressError(n.ID, errors.New("peer must upgrade and advertise its own address range"))
@@ -337,12 +404,50 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 			return false
 		}
 	}
+	selectionID := ""
+	if h.Preference && remote.Preference {
+		selectionID = meshSelectionID(m.s.cfg.Mesh.ID, n.ID, h, remote)
+		if selectionID == "" {
+			return false
+		}
+	}
+	initiator := n.ID
+	if dial {
+		initiator = m.s.cfg.Mesh.ID
+	}
+	upgraded := attempt != nil || remote.ReplaceToken != ""
+	var replacing *overlayLink
+	stage = "protocol_upgrade_guard"
+	if upgraded {
+		if !h.Preference || !remote.Preference {
+			return false
+		}
+		token := remote.ReplaceToken
+		if attempt != nil {
+			token = h.ReplaceToken
+		}
+		m.mu.Lock()
+		replacing = m.links[n.ID]
+		valid := m.upgradeAllowedLocked(replacing, n, c.wire, initiator, token)
+		m.mu.Unlock()
+		if !valid || attempt != nil && replacing != attempt.from {
+			return false
+		}
+		stage = "protocol_upgrade_confirmation"
+		if err := meshPreferenceExchange(ctx, st, dial, m.preferenceTiming().confirm); err != nil {
+			return false
+		}
+	}
 	st.SetDeadline(time.Time{})
 	l := newOverlayTransportLink(c.connection, st, m.s.cfg.Stats)
 	l.wire = c.wire
+	l.preference = h.Preference && remote.Preference
+	l.selectionID = selectionID
+	l.dialEndpoint = c.endpoint
 	l.meshGrant = usedGrant
 	l.meshControl = true
 	l.namedRouting = h.NamedRouting && remote.NamedRouting
+	l.multiHop = l.namedRouting && h.MultiHop && remote.MultiHop
 	l.routing = l.namedRouting || remote.RoutingHash != "" && remote.RoutingHash == h.RoutingHash
 	// Legacy peers still send every five seconds; never shorten their budget.
 	l.heartbeat = remote.heartbeatInterval()
@@ -357,29 +462,41 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 		}
 	}
 	old := m.links[n.ID]
-	initiator := n.ID
-	if dial {
-		initiator = m.s.cfg.Mesh.ID
+	if upgraded && old != replacing {
+		m.mu.Unlock()
+		return false
 	}
 	if m.initiators == nil {
 		m.initiators = make(map[string]string)
 	}
 	// Simultaneous active dialing converges on the connection initiated by
 	// the smaller identity. Never replace a healthy preferred connection.
+	stage = "duplicate_connection"
 	preferred := min(m.s.cfg.Mesh.ID, n.ID)
-	if old != nil && old.conn.Context().Err() == nil && (m.initiators[n.ID] == initiator || m.initiators[n.ID] == preferred) {
+	if !upgraded && old != nil && old.conn.Context().Err() == nil && (m.initiators[n.ID] == initiator || m.initiators[n.ID] == preferred) {
 		m.mu.Unlock()
 		return false
 	}
 	m.initiators[n.ID] = initiator
+	l.started = time.Now()
 	m.links[n.ID] = l
+	if upgraded {
+		if m.upgradeAfter == nil {
+			m.upgradeAfter = map[string]time.Time{}
+		}
+		m.upgradeAfter[n.ID] = time.Now().Add(m.preferenceTiming().cooldown)
+	}
 	delete(m.lastError, n.ID)
 	m.rebuildRoutesLocked()
 	m.mu.Unlock()
 	m.publishTopology()
-	if old != nil {
-		old.conn.CloseWithError(0, "replaced")
+	established = true
+	m.logLifecycle("connected", n.ID, direction, c.wire, l, "authenticated", 0)
+	if attempt != nil {
+		attempt.ready <- true
+		notified = true
 	}
+	m.closeReplacedLink(ctx, old, upgraded, n.ID, c.wire)
 	defer func() {
 		m.mu.Lock()
 		if m.links[n.ID] == l {
@@ -400,6 +517,9 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 		if msg.Kind == "mesh-topology" {
 			return m.receiveTopology(l, msg.MeshNeighbors)
 		}
+		if msg.Kind == "mesh-routes-v3" {
+			return m.receivePathRouteDetails(l, msg.MeshPaths, msg.MeshPathDetails, msg.MeshNeighborIDs)
+		}
 		if msg.Kind == "mesh-topology-v2" {
 			return m.receiveNamedTopology(l, msg.MeshNeighborIDs)
 		}
@@ -415,6 +535,14 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 		resolved, _ := m.s.cfg.Mesh.member(n.ID)
 		return m.s.meshPeerMessage(resolved, msg)
 	}, func(packets [][]byte) { m.s.receiveMeshBatch(n, packets) })
+	reason := l.endReason.Load()
+	if ctx.Err() != nil {
+		reason = &overlayEndReason{"context", "canceled"}
+	}
+	if reason == nil {
+		reason = &overlayEndReason{"transport", meshErrorClass(context.Cause(c.Context()))}
+	}
+	m.logLifecycle("disconnected", n.ID, direction, c.wire, l, reason.Stage+":"+reason.Class, 0)
 	return true
 }
 func (m *meshNetwork) send(ip netip.Addr, p []byte) bool {
@@ -430,12 +558,16 @@ func (m *meshNetwork) message(id string, msg peerMessage) bool {
 	if !ok {
 		return false
 	}
-	if route.hops == 2 {
+	if route.hops > 1 {
 		if !route.link.routing {
 			return false
 		}
 		inner := msg
 		msg = peerMessage{Kind: "mesh-forward", MeshOrigin: m.s.cfg.Mesh.ID, MeshDestination: id, MeshForward: &inner}
+		if route.link.multiHop {
+			msg.MeshVisited = []string{m.s.cfg.Mesh.ID}
+			msg.MeshHopLimit = meshMaxHops
+		}
 	}
 	return route.link.control(msg) == nil
 }
@@ -456,7 +588,7 @@ func (s *Server) meshOutboundAllowed(p []byte, n MeshMember) bool {
 		return false
 	}
 	if origin.ID != own.ID {
-		if !own.Relay || route.hops != 1 {
+		if !own.Relay || (route.hops > 1 && !route.link.multiHop) {
 			return false
 		}
 	} else if src != own.IP {
@@ -501,7 +633,7 @@ func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte) {
 	// Ordinary members may only originate their own pool. An explicitly trusted
 	// relay can carry another member's source after first-hop validation.
 	if origin.ID != n.ID {
-		if !n.Relay || dest.ID != local.ID {
+		if !n.Relay {
 			s.cfg.Stats.drops.Add(1)
 			return
 		}
@@ -509,7 +641,8 @@ func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte) {
 		link := s.mesh.links[n.ID]
 		routing := link != nil && link.routing
 		s.mesh.mu.Unlock()
-		if !routing {
+		reverse, reverseOK := s.mesh.route(origin.ID)
+		if !routing || !reverseOK || reverse.next != n.ID {
 			s.cfg.Stats.drops.Add(1)
 			return
 		}
@@ -520,7 +653,7 @@ func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte) {
 	}
 	if dest.ID != local.ID {
 		route, exists := s.mesh.route(dest.ID)
-		if !local.Relay || origin.ID != n.ID || !exists || route.hops != 1 || route.next == n.ID || !route.link.routing {
+		if !local.Relay || !exists || (route.hops > 1 && !route.link.multiHop) || route.next == n.ID || !route.link.routing {
 			s.cfg.Stats.drops.Add(1)
 			return
 		}

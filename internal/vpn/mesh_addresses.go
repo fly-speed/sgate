@@ -271,7 +271,7 @@ func (m *meshNetwork) publishAddresses(links []*overlayLink) {
 	}
 	if state.local.Relay {
 		for id, a := range state.records {
-			if route, ok := m.route(id); ok && route.hops == 1 {
+			if _, ok := m.route(id); ok {
 				ads = append(ads, a)
 			}
 		}

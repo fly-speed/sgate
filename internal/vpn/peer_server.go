@@ -38,6 +38,10 @@ type peerMessage struct {
 	PacketStream    bool                      `json:"packet_stream,omitempty"`
 	ProbeSequence   uint64                    `json:"probe_sequence,omitempty"`
 	ProbeReply      bool                      `json:"probe_reply,omitempty"`
+	MeshPathDetails [][]meshHopState          `json:"mesh_path_details,omitempty"`
+	MeshPaths       [][]string                `json:"mesh_paths,omitempty"`
+	MeshVisited     []string                  `json:"mesh_visited,omitempty"`
+	MeshHopLimit    int                       `json:"mesh_hop_limit,omitempty"`
 	MeshNeighbors   uint64                    `json:"mesh_neighbors,omitempty"`
 	MeshNeighborIDs []string                  `json:"mesh_neighbor_ids,omitempty"`
 	MeshOrigin      string                    `json:"mesh_origin,omitempty"`

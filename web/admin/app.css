@@ -1599,7 +1599,7 @@ main:has(> #overview:not([hidden])) > footer {
 .mesh-edge { fill: none; stroke: var(--green); stroke-width: 2; }
 .mesh-edge.relay { stroke: #b67915; stroke-dasharray: 8 5; }
 .mesh-edge.reported { stroke: #a0aab5; stroke-width: 1.5; stroke-dasharray: 3 5; }
-.mesh-node { position: absolute; width: 26.666667%; height: 74px; padding: 10px 14px; text-align: left; border: 1px solid #ccd9d4; border-radius: 9px; background: #fff; color: #172535; box-shadow: 0 2px 5px #10251b08; }
+.mesh-node { position: absolute; width: 256px; height: 74px; padding: 10px 14px; text-align: left; border: 1px solid #ccd9d4; border-radius: 9px; background: #fff; color: #172535; box-shadow: 0 2px 5px #10251b08; }
 .mesh-node strong, .mesh-node > span, .mesh-node small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35; }
 .mesh-node strong { font-size: 13px; }
 .mesh-node > span { font: 12px ui-monospace, SFMono-Regular, Consolas, monospace; margin-top: 3px; }
@@ -1823,3 +1823,10 @@ main:has(> #overview:not([hidden])) > footer {
 .certificate-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #certificates-status { font-size: 13px; overflow-wrap: anywhere; }
 @media (max-width: 760px) { .certificate-workflows { grid-template-columns: minmax(0,1fr); } }
+
+.mesh-edge-label { font: 11px system-ui, sans-serif; fill: var(--ink); paint-order: stroke; stroke: #f7faf9; stroke-width: 4px; stroke-linejoin: round; }
+.mesh-edge.stale, .mesh-edge.unknown { stroke: #8793a0; stroke-dasharray: 3 5; }
+.mesh-edge.disconnected { stroke: #c24040; stroke-dasharray: 3 5; }
+.mesh-node-details > h4 { margin-top: 14px; }
+.mesh-hop-table { width: 100%; margin-top: 8px; font-size: 12px; }
+.mesh-hop-table td { padding: 8px; overflow-wrap: anywhere; }

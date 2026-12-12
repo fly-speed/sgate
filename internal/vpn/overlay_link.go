@@ -44,6 +44,11 @@ func (l *overlayListener) Close() error {
 // overlayLink owns a bounded unreliable IP queue and one serialized control
 // stream. The authenticated transport supplies encryption and replay protection.
 type overlayLink struct {
+	endReason            atomic.Pointer[overlayEndReason]
+	preference           bool
+	selectionID          string
+	dialEndpoint         string
+	started              time.Time
 	meshGrant            *MeshAccessGrant
 	meshControl          bool
 	trafficGeneration    uint64
@@ -60,6 +65,10 @@ type overlayLink struct {
 	wire                 string
 	heartbeat            time.Duration
 	routing              bool
+	multiHop             bool
+	routePaths           [][]string
+	routeDetails         [][]meshHopState
+	routesAt             time.Time
 	namedRouting         bool
 	topologyIDs          []string
 	topology             uint64
@@ -141,7 +150,7 @@ func (l *overlayLink) send(p []byte) bool {
 	return true
 }
 func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), control func(peerMessage) error, receiveBatch ...func([][]byte)) {
-	stop := context.AfterFunc(ctx, func() { l.conn.CloseWithError(0, "overlay stopped") })
+	stop := context.AfterFunc(ctx, func() { l.noteEnd("context", ctx.Err()); l.conn.CloseWithError(0, "overlay stopped") })
 	defer stop()
 	var receiveMu sync.Mutex
 	var wg sync.WaitGroup
@@ -181,10 +190,14 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 			limit := 4096
 			if l.meshControl {
 				limit = 64 << 10
+				if l.multiHop {
+					limit = 256 << 10
+				}
 			}
 			err := writeJSONLimit(l.stream, m, limit)
 			l.stream.SetWriteDeadline(time.Time{})
 			if err != nil {
+				l.noteEnd("control_write", err)
 				return
 			}
 		}
@@ -302,6 +315,7 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 				clear(owned[:n])
 				clear(packets[:])
 				if err != nil {
+					l.noteEnd("packet_send", err)
 					return
 				}
 			}
@@ -411,6 +425,7 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 				}
 			}
 			if err != nil {
+				l.noteEnd("packet_receive", err)
 				return
 			}
 			consume(data)
@@ -425,11 +440,16 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 		limit := uint32(4096)
 		if l.meshControl {
 			limit = 64 << 10
+			if l.multiHop {
+				limit = 256 << 10
+			}
 		}
-		if readJSONLimit(l.stream, &m, limit) != nil {
+		if err := readJSONLimit(l.stream, &m, limit); err != nil {
+			l.noteEnd("control_read", err)
 			break
 		}
-		if control(m) != nil {
+		if err := control(m); err != nil {
+			l.noteEnd("control_handler", err)
 			break
 		}
 	}

@@ -59,6 +59,9 @@ func meshFixtureWithSetup(t *testing.T, count int, p2p bool, setup func([]*Serve
 		if len(wires) > 0 {
 			wire = wires[i%len(wires)]
 		}
+		if wire == "dual" {
+			cfg.Mesh.TCPListen = "127.0.0.1:0"
+		}
 		if wire == "udp" {
 			cfg.Mesh.Listen = ""
 			cfg.Mesh.UDPListen = "127.0.0.1:0"

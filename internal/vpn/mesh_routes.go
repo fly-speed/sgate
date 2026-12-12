@@ -9,17 +9,39 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
-// Transit is deliberately limited to one intermediate node. A relay advertises
-// only its live direct neighbors; transit never recursively follows a relay.
-// This prevents routing loops even during simultaneous link failures.
+// Paths are immutable, bounded and never contain the local identity. Only an
+// explicitly trusted adjacent relay may advertise transit reachability.
+const meshMaxHops = 8
+
+// Wire observations align with the edges of an advertised path. They are
+// display-only: reachability and authorization never depend on them.
+type meshHopState struct {
+	Transport string `json:"transport,omitempty"`
+	State     string `json:"state"`
+	AgeMS     int64  `json:"age_ms,omitempty"`
+}
+type MeshHopSnapshot struct {
+	From      string `json:"from"`
+	To        string `json:"to"`
+	Transport string `json:"transport,omitempty"`
+	State     string `json:"state"`
+	Source    string `json:"source"`
+	AgeMS     int64  `json:"age_ms"`
+}
 type meshRoute struct {
-	link *overlayLink
-	next string
-	hops int
+	link         *overlayLink
+	next         string
+	hops         int
+	path         []string
+	expires      time.Time
+	observations []meshHopState
+	observedAt   time.Time
 }
 type meshRouteTable struct{ routes map[string]meshRoute }
 
@@ -116,25 +138,47 @@ func (m *meshNetwork) rebuildRoutesLocked() {
 	table := &meshRouteTable{routes: make(map[string]meshRoute, len(nodes))}
 	for id, l := range m.links {
 		if l.conn.Context().Err() == nil {
-			table.routes[id] = meshRoute{l, id, 1}
+			table.routes[id] = meshRoute{link: l, next: id, hops: 1, path: []string{id}}
 		}
 	}
 	now := time.Now()
-	for _, dst := range nodes {
-		if dst.ID == m.s.cfg.Mesh.ID {
+	for _, via := range nodes {
+		l := m.links[via.ID]
+		resolved, _ := m.s.cfg.Mesh.member(via.ID)
+		if !resolved.Relay || l == nil || !l.routing || l.conn.Context().Err() != nil {
 			continue
 		}
-		if _, ok := table.routes[dst.ID]; ok {
-			continue
+		offer := func(path []string, expires time.Time, observations []meshHopState, observedAt time.Time) {
+			if len(path) < 2 || len(path) > meshMaxHops || slices.Contains(path, m.s.cfg.Mesh.ID) {
+				return
+			}
+			dst := path[len(path)-1]
+			if _, known := m.s.cfg.Mesh.member(dst); !known {
+				return
+			}
+			r, exists := table.routes[dst]
+			if exists && (r.hops < len(path) || r.hops == len(path) && strings.Join(r.path, "\x00") <= strings.Join(path, "\x00")) {
+				return
+			}
+			table.routes[dst] = meshRoute{link: l, next: via.ID, hops: len(path), path: append([]string(nil), path...), expires: expires, observations: observations, observedAt: observedAt}
 		}
-		for _, via := range nodes {
-			l := m.links[via.ID]
-			resolved, _ := m.s.cfg.Mesh.member(via.ID)
-			if !resolved.Relay || l == nil || !l.routing || l.conn.Context().Err() != nil || now.Sub(l.topologyAt) > meshTopologyTTL || !m.hasNeighbor(l, dst.ID) {
+		if l.multiHop {
+			if now.Sub(l.routesAt) > meshTopologyTTL {
 				continue
 			}
-			table.routes[dst.ID] = meshRoute{l, via.ID, 2}
-			break
+			for i, path := range l.routePaths {
+				var info []meshHopState
+				if i < len(l.routeDetails) {
+					info = l.routeDetails[i]
+				}
+				offer(path, l.routesAt.Add(meshTopologyTTL), info, l.routesAt)
+			}
+		} else if now.Sub(l.topologyAt) <= meshTopologyTTL {
+			for _, dst := range nodes {
+				if dst.ID != m.s.cfg.Mesh.ID && m.hasNeighbor(l, dst.ID) {
+					offer([]string{via.ID, dst.ID}, l.topologyAt.Add(meshTopologyTTL), nil, l.topologyAt)
+				}
+			}
 		}
 	}
 	m.routes.Store(table)
@@ -145,7 +189,7 @@ func (m *meshNetwork) route(id string) (meshRoute, bool) {
 		return meshRoute{}, false
 	}
 	r, ok := table.routes[id]
-	return r, ok && r.link.conn.Context().Err() == nil
+	return r, ok && r.link.conn.Context().Err() == nil && (r.expires.IsZero() || time.Now().Before(r.expires))
 }
 func (m *meshNetwork) publishTopology() {
 	m.mu.Lock()
@@ -170,7 +214,10 @@ func (m *meshNetwork) publishTopology() {
 	m.rebuildRoutesLocked()
 	m.mu.Unlock()
 	for _, l := range links {
-		if l.namedRouting {
+		if l.multiHop {
+			paths, details := m.pathAdvertisements(l)
+			_ = l.control(peerMessage{Kind: "mesh-routes-v3", MeshPaths: paths, MeshPathDetails: details, MeshNeighborIDs: ids})
+		} else if l.namedRouting {
 			_ = l.control(peerMessage{Kind: "mesh-topology-v2", MeshNeighborIDs: ids})
 		} else if l.routing {
 			_ = l.control(peerMessage{Kind: "mesh-topology", MeshNeighbors: bits})
@@ -221,6 +268,187 @@ func (m *meshNetwork) receiveNamedTopology(l *overlayLink, ids []string) error {
 	m.mu.Unlock()
 	return nil
 }
+
+// Split horizon: never advertise a path back to any node already on it.
+func (m *meshNetwork) pathsFor(to *overlayLink) [][]string {
+	paths, _ := m.pathAdvertisements(to)
+	return paths
+}
+func (r meshRoute) hopStates(now time.Time) []meshHopState {
+	out := make([]meshHopState, r.hops)
+	for i := range out {
+		if i == 0 {
+			out[i] = meshHopState{Transport: r.link.wire, State: "connected"}
+			if r.link.conn.Context().Err() != nil {
+				out[i].State = "disconnected"
+			}
+		} else if i-1 < len(r.observations) {
+			out[i] = r.observations[i-1]
+			if !r.observedAt.IsZero() {
+				out[i].AgeMS += max(int64(0), now.Sub(r.observedAt).Milliseconds())
+			}
+			if out[i].AgeMS >= meshTopologyTTL.Milliseconds() {
+				out[i].State = "stale"
+			}
+		} else {
+			out[i].State = "unknown"
+		}
+	}
+	return out
+}
+func (m *meshNetwork) pathAdvertisements(to *overlayLink) ([][]string, [][]meshHopState) {
+	table := m.routes.Load()
+	if table == nil || !m.s.cfg.Mesh.local().Relay {
+		return nil, nil
+	}
+	m.mu.Lock()
+	target := ""
+	for id, l := range m.links {
+		if l == to {
+			target = id
+			break
+		}
+	}
+	m.mu.Unlock()
+	type entry struct {
+		path    []string
+		details []meshHopState
+	}
+	var entries []entry
+	now := time.Now()
+	for _, r := range table.routes {
+		if len(r.path) == 0 || len(r.path) >= meshMaxHops || slices.Contains(r.path, target) || r.link.conn.Context().Err() != nil || !r.expires.IsZero() && !now.Before(r.expires) {
+			continue
+		}
+		if r.hops > 1 && !r.link.multiHop {
+			continue
+		}
+		entries = append(entries, entry{append([]string{m.s.cfg.Mesh.ID}, r.path...), r.hopStates(now)})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return strings.Join(entries[i].path, "\x00") < strings.Join(entries[j].path, "\x00")
+	})
+	var paths [][]string
+	var details [][]meshHopState
+	for _, e := range entries {
+		paths = append(paths, e.path)
+		details = append(details, e.details)
+	}
+	return paths, details
+}
+func validMeshHop(h meshHopState) bool {
+	return (h.Transport == "" || h.Transport == "quic" || h.Transport == "udp" || h.Transport == "tcp" || h.Transport == "wss") &&
+		(h.State == "connected" || h.State == "disconnected" || h.State == "unknown" || h.State == "stale") && h.AgeMS >= 0 && h.AgeMS <= int64(24*time.Hour/time.Millisecond)
+}
+func sameMeshRoutes(a, b *meshRouteTable) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if len(a.routes) != len(b.routes) {
+		return false
+	}
+	for id, r := range a.routes {
+		q, ok := b.routes[id]
+		if !ok || r.link != q.link || !slices.Equal(r.path, q.path) {
+			return false
+		}
+	}
+	return true
+}
+func (m *meshNetwork) receivePathRoutes(l *overlayLink, paths [][]string, neighbors ...[]string) error {
+	return m.receivePathRouteDetails(l, paths, nil, neighbors...)
+}
+func (m *meshNetwork) receivePathRouteDetails(l *overlayLink, paths [][]string, details [][]meshHopState, neighbors ...[]string) error {
+	if !l.multiHop || len(paths) > 63 {
+		return errors.New("invalid multi-hop mesh routes")
+	}
+	if len(neighbors) > 0 {
+		if len(neighbors[0]) > 63 {
+			return errors.New("too many mesh neighbors")
+		}
+		seen := map[string]bool{}
+		for _, id := range neighbors[0] {
+			if len(id) > 253 || !meshProbeIdentity.MatchString(id) || seen[id] {
+				return errors.New("invalid mesh neighbor")
+			}
+			seen[id] = true
+		}
+	}
+	m.mu.Lock()
+	sender := ""
+	for id, link := range m.links {
+		if link == l {
+			sender = id
+			break
+		}
+	}
+	if sender == "" {
+		m.mu.Unlock()
+		return errors.New("unknown mesh route sender")
+	}
+	seenDest := map[string]bool{}
+	var accepted [][]string
+	var acceptedDetails [][]meshHopState
+	for index, path := range paths {
+		if len(path) < 2 || len(path) > meshMaxHops || path[0] != sender {
+			m.mu.Unlock()
+			return errors.New("invalid mesh route path")
+		}
+		seen := map[string]bool{}
+		for _, id := range path {
+			if len(id) > 253 || !meshProbeIdentity.MatchString(id) || seen[id] {
+				m.mu.Unlock()
+				return errors.New("cyclic or invalid mesh route path")
+			}
+			seen[id] = true
+		}
+		dst := path[len(path)-1]
+		if seenDest[dst] {
+			m.mu.Unlock()
+			return errors.New("duplicate mesh route destination")
+		}
+		seenDest[dst] = true
+		// A stale update during convergence is harmless and must not close a link.
+		if !seen[m.s.cfg.Mesh.ID] {
+			accepted = append(accepted, append([]string(nil), path...))
+			var info []meshHopState
+			if len(details) == len(paths) && len(details[index]) == len(path)-1 {
+				good := true
+				for _, hop := range details[index] {
+					if !validMeshHop(hop) {
+						good = false
+						break
+					}
+				}
+				if good {
+					info = append([]meshHopState(nil), details[index]...)
+				}
+			}
+			acceptedDetails = append(acceptedDetails, info)
+		}
+	}
+	old := m.routes.Load()
+	l.routePaths, l.routesAt = accepted, time.Now()
+	l.routeDetails = acceptedDetails
+	l.topologyAt = l.routesAt
+	l.topologyIDs = []string{m.s.cfg.Mesh.ID}
+	for _, path := range accepted {
+		if len(path) == 2 {
+			l.topologyIDs = append(l.topologyIDs, path[1])
+		}
+	}
+	if len(neighbors) > 0 {
+		l.topologyIDs = append([]string(nil), neighbors[0]...)
+	}
+	m.rebuildRoutesLocked()
+	changed := !sameMeshRoutes(old, m.routes.Load())
+	m.mu.Unlock()
+	if changed {
+		m.publishTopology()
+	}
+	return nil
+}
+
 func (m *meshNetwork) forwardControl(from MeshMember, msg peerMessage) error {
 	inner := msg.MeshForward
 	origin, known := m.s.cfg.Mesh.member(msg.MeshOrigin)
@@ -240,24 +468,48 @@ func (m *meshNetwork) forwardControl(from MeshMember, msg peerMessage) error {
 	default:
 		return errors.New("unsupported transit control message")
 	}
+	visited := msg.MeshVisited
+	if len(visited) > 0 {
+		if len(visited) > meshMaxHops || msg.MeshHopLimit <= 0 || msg.MeshHopLimit > meshMaxHops || len(visited)+msg.MeshHopLimit != meshMaxHops+1 || visited[0] != origin.ID || visited[len(visited)-1] != from.ID {
+			return errors.New("invalid transit hop budget or path")
+		}
+		seen := map[string]bool{}
+		for _, id := range visited {
+			if len(id) > 253 || !meshProbeIdentity.MatchString(id) || seen[id] || id == m.s.cfg.Mesh.ID {
+				return errors.New("cyclic transit control path")
+			}
+			seen[id] = true
+		}
+	}
+	if from.ID != origin.ID && !from.Relay {
+		return errors.New("unauthorized transit router")
+	}
 	if destination.ID == m.s.cfg.Mesh.ID {
 		if !from.Relay || from.ID == origin.ID {
 			return errors.New("unauthorized transit router")
 		}
 		return m.s.meshPeerMessage(origin, *inner)
 	}
-	if !m.s.cfg.Mesh.local().Relay || from.ID != origin.ID {
-		return errors.New("transit requires an authorized one-hop origin")
+	if !m.s.cfg.Mesh.local().Relay {
+		return errors.New("transit requires an authorized relay")
+	}
+	if len(visited) == 0 && from.ID != origin.ID {
+		return errors.New("missing multi-hop control path")
 	}
 	if inner.Kind != "revoke" && !m.s.cfg.Live.Snapshot().AllowClientToClient {
 		return nil
 	}
-	// Only a direct next hop is allowed here. Never recursively wrap or relay.
 	route, ok := m.route(destination.ID)
-	if !ok || route.hops != 1 {
+	if !ok || !route.link.routing || route.next == from.ID || slices.Contains(visited, route.next) {
 		return nil
 	}
-	if !route.link.routing {
+	if len(visited) > 0 {
+		if msg.MeshHopLimit <= 1 || route.hops > 1 && !route.link.multiHop {
+			return nil
+		}
+		msg.MeshVisited = append(append([]string(nil), visited...), m.s.cfg.Mesh.ID)
+		msg.MeshHopLimit--
+	} else if route.hops != 1 {
 		return nil
 	}
 	return route.link.control(msg)

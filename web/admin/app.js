@@ -3780,6 +3780,32 @@ function vpnObservationText(v) {
 }
 // The diagram is a local view: live routes plus fresh neighbor advertisements.
 // Peer advertisements never turn an unreachable node into a reachable one.
+function meshNodePath(node,self) {
+ const path=node?.path;
+ if(Array.isArray(path)&&path.length>=2&&path.length<=9&&path.length===node.hops+1&&path[0]===self?.id&&path[path.length-1]===node.id&&path.every(id=>typeof id==="string"&&id.length>0&&id.length<=253)&&new Set(path).size===path.length)return path;
+ if(node?.hops===1)return [self.id,node.id];
+ if(node?.hops===2&&typeof node.next_hop==="string"&&node.next_hop!==self.id&&node.next_hop!==node.id)return [self.id,node.next_hop,node.id];
+ return [];
+}
+function meshNodeHops(node,self) {
+ const path=meshNodePath(node,self),links=Array.isArray(node.path_links)?node.path_links:[];
+ return path.slice(1).map((to,i)=>{
+  const from=path[i],raw=links[i],valid=raw?.from===from&&raw?.to===to;
+  const transport=valid&&["quic","udp","tcp","wss"].includes(raw.transport)?raw.transport:i===0&&["quic","udp","tcp","wss"].includes(node.transport)?node.transport:"";
+  const age=valid&&Number.isFinite(raw.age_ms)&&raw.age_ms>=0?raw.age_ms:0;
+  let state=valid&&["connected","disconnected","unknown","stale"].includes(raw.state)?raw.state:i===0&&node.online?"connected":"unknown";
+  if(i>0&&age>=15000)state="stale";
+  return {from,to,transport,state,source:i===0?"local":"peer",age_ms:age};
+ });
+}
+function meshRouteText(node,self) {
+ const path=meshNodePath(node,self);
+ return (path.length?path:[self.id,...(node.next_hop?[node.next_hop]:[]),"…",node.id]).join(" → ");
+}
+function meshHopLabel(hop) {
+ const labels={connected:"已连接",disconnected:"已断开",unknown:"未知",stale:"已过期"};
+ return (hop.transport?hop.transport.toUpperCase():t("未知协议"))+" · "+t(labels[hop.state]||"未知");
+}
 function meshTopologyModel(input) {
  const byID=new Map();
  for(const node of Array.isArray(input)?input:[]){
@@ -3788,16 +3814,19 @@ function meshTopologyModel(input) {
  const nodes=[...byID.values()].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
  const self=nodes.find(n=>n.self);
  const edges=new Map(), rank={reported:0,relay:1,direct:2};
- const add=(from,to,kind,transport="")=>{
+ const add=(from,to,kind,transport="",info=null)=>{
   if(from===to||!byID.has(from)||!byID.has(to))return;
   const key=JSON.stringify([from,to].sort());
-  if(!edges.has(key)||rank[kind]>rank[edges.get(key).kind])edges.set(key,{from,to,kind,transport});
+  const old=edges.get(key);
+  if(!old||rank[kind]>rank[old.kind]||rank[kind]===rank[old.kind]&&info&&(old.state==="unknown"&&info.state!=="unknown"||info.age_ms<(old.age_ms??Infinity)))edges.set(key,{from,to,kind,transport,...(info?{state:info.state,source:info.source,age_ms:info.age_ms}:{})});
  };
  if(self){
   for(const n of nodes){
    if(n.self)continue;
-   if(n.online&&n.hops===1)add(self.id,n.id,"direct",n.transport||"");
-   if(n.online&&n.hops===2){
+   if(n.online&&Array.isArray(n.path)&&meshNodePath(n,self).length){
+    for(const [i,hop] of meshNodeHops(n,self).entries())add(hop.from,hop.to,i===0?"direct":"relay",hop.transport,hop);
+   }else if(n.online&&n.hops===1)add(self.id,n.id,"direct",n.transport||"");
+   if(n.online&&!Array.isArray(n.path)&&n.hops===2){
     const via=byID.get(n.next_hop);
     if(via?.online&&via.hops===1&&via.relay)add(via.id,n.id,"relay");
    }
@@ -3817,7 +3846,7 @@ function renderVPNMeshTopology(v) {
  const model=meshTopologyModel(v.mesh_nodes),key=JSON.stringify([v.generation,model.nodes]);
  if(vpnMeshView?.key===key)return;
  const previousSelection=vpnMeshView?.selected,focused=document.activeElement?.dataset?.meshNode;
- const scrollTop=vpnMeshView?.scroll?.scrollTop;
+ const scrollTop=vpnMeshView?.scroll?.scrollTop,scrollLeft=vpnMeshView?.scroll?.scrollLeft;
  const previousPositions=vpnMeshView?.positions;
  container.replaceChildren();
  const heading=document.createElement("div");heading.className="mesh-topology-heading";
@@ -3837,19 +3866,23 @@ function renderVPNMeshTopology(v) {
  const scroll=document.createElement("div");scroll.className="mesh-map-scroll";scroll.tabIndex=0;
  localAttr(scroll,"aria-label",()=>t("服务节点拓扑，可滚动查看并选择节点"));
  const canvas=document.createElement("div");canvas.className="mesh-map";
- const direct=model.nodes.filter(n=>!n.self&&n.online&&n.hops===1);
- const far=model.nodes.filter(n=>!n.self&&!direct.includes(n));
- const height=Math.max(250,Math.max(direct.length,far.length)*94+64),positions=new Map();
- canvas.style.height=height+"px";
- for(const [column,nodes] of [[0,[model.self]],[1,direct],[2,far]])nodes.forEach((n,i)=>positions.set(n.id,{x:24+column*324,y:32+(height-64-nodes.length*94)/2+i*94}));
- const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox",`0 0 960 ${height}`);svg.setAttribute("preserveAspectRatio","none");svg.setAttribute("aria-hidden","true");svg.setAttribute("focusable","false");
+ const columns=new Map();
+ const maxHop=Math.max(1,...model.nodes.filter(n=>n.online).map(n=>Math.min(8,Number(n.hops)||0)));
+ for(const n of model.nodes){const col=n.self?0:n.online?Math.max(1,Math.min(8,Number(n.hops)||1)):maxHop+1;if(!columns.has(col))columns.set(col,[]);columns.get(col).push(n)}
+ const width=Math.max(960,(Math.max(...columns.keys())+1)*384),height=Math.max(250,...[...columns.values()].map(nodes=>nodes.length*94+64)),positions=new Map();
+ canvas.style.width=width+"px";canvas.style.height=height+"px";
+ for(const [column,nodes] of columns)nodes.forEach((n,i)=>positions.set(n.id,{x:24+column*384,y:32+(height-64-nodes.length*94)/2+i*94}));
+ const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox",`0 0 ${width} ${height}`);svg.setAttribute("preserveAspectRatio","none");svg.setAttribute("aria-hidden","true");svg.setAttribute("focusable","false");
  for(const edge of model.edges){
   let a=positions.get(edge.from),b=positions.get(edge.to);if(!a||!b)continue;
   if(a.x>b.x)[a,b]=[b,a];
   const x1=a.x+256,y1=a.y+37,x2=b.x,y2=b.y+37;
   const path=document.createElementNS("http://www.w3.org/2000/svg","path");
   path.setAttribute("d",a.x===b.x?`M ${x1} ${y1} C ${x1+28} ${y1}, ${x1+28} ${y2}, ${x1} ${y2}`:`M ${x1} ${y1} C ${(x1+x2)/2} ${y1}, ${(x1+x2)/2} ${y2}, ${x2} ${y2}`);
-  path.setAttribute("class","mesh-edge "+edge.kind);svg.append(path);
+  path.setAttribute("class","mesh-edge "+edge.kind+(edge.state?" "+edge.state:""));svg.append(path);
+  if(edge.state){
+   const label=document.createElementNS("http://www.w3.org/2000/svg","text");label.setAttribute("x",String((x1+x2)/2));label.setAttribute("y",String((y1+y2)/2-9));label.setAttribute("text-anchor","middle");label.setAttribute("class","mesh-edge-label");localText(label,()=>meshHopLabel(edge));svg.append(label);
+  }
  }
  canvas.append(svg);
  const details=document.createElement("div");details.className="mesh-node-details";details.setAttribute("aria-live","polite");
@@ -3862,7 +3895,7 @@ function renderVPNMeshTopology(v) {
   details.replaceChildren();
   const name=document.createElement("h4");name.textContent=n.id;details.append(name);
   const list=document.createElement("dl");
-  const route=n.self?()=>t("本节点"):!n.online?()=>t("当前没有可用路径"):()=>[model.self.id,...(n.hops>1?[n.next_hop]:[]),n.id].join(" → ");
+  const route=n.self?()=>t("本节点"):!n.online?()=>t("当前没有可用路径"):()=>meshRouteText(n,model.self);
   const fields=[["VPN IP",()=>n.ip||"—"],["连接状态",()=>stateLabel(n)],["当前路径",route],["本节点使用协议",()=>n.self?"—":(n.transport||"—").toUpperCase()],["外层端点",()=>n.endpoint||"—"],["中继能力",()=>t(n.relay?"已启用":"未启用")],["已知相邻节点",()=>n.topology_known?(Array.isArray(n.neighbors)&&n.neighbors.length?n.neighbors.join(", "):t("无")):t("邻接信息暂不可用")]];
   fields.push(["节点地址段",()=>n.pool||"—"]);
   if(!n.self&&n.connect)fields.push(["连接方式",()=>t(n.connect==="active"?"主动连接":n.connect==="passive"?"仅允许对端接入":"自动（兼容旧配置）")]);
@@ -3870,9 +3903,19 @@ function renderVPNMeshTopology(v) {
   if(n.error)fields.push(["连接信息",()=>n.error]);
   for(const [label,value] of fields){const dt=document.createElement("dt"),dd=document.createElement("dd");localText(dt,()=>t(label));localText(dd,value);list.append(dt,dd)}
   details.append(list);
+  if(!n.self&&n.online){
+   const heading=document.createElement("h4");localText(heading,()=>t("逐跳连接状态"));details.append(heading);
+   const hops=meshNodeHops(n,model.self);
+   if(!hops.length){const unknown=document.createElement("p");localText(unknown,()=>t("完整路径信息暂不可用，请更新路径中的节点。"));details.append(unknown)}
+   else{
+    const table=document.createElement("table");table.className="mesh-hop-table";
+    for(const hop of hops){const row=document.createElement("tr"),edge=document.createElement("td"),state=document.createElement("td"),source=document.createElement("td");edge.textContent=hop.from+" → "+hop.to;localText(state,()=>meshHopLabel(hop));localText(source,()=>t(hop.source==="local"?"本机确认":"对端通告")+(hop.source==="peer"?" · "+(hop.age_ms/1000).toFixed(1)+" s":""));row.append(edge,state,source);table.append(row)}
+    details.append(table);
+   }
+  }
  };
  for(const n of model.nodes){
-  const pos=positions.get(n.id),button=document.createElement("button");button.type="button";button.className="mesh-node"+(n.self?" self":!n.online?" unreachable":n.hops>1?" relayed":"");button.dataset.meshNode=n.id;button.style.left=(pos.x/960*100)+"%";button.style.top=pos.y+"px";
+  const pos=positions.get(n.id),button=document.createElement("button");button.type="button";button.className="mesh-node"+(n.self?" self":!n.online?" unreachable":n.hops>1?" relayed":"");button.dataset.meshNode=n.id;button.style.left=(pos.x/width*100)+"%";button.style.top=pos.y+"px";
   localAttr(button,"aria-label",()=>n.id+" · "+(n.ip||"")+" · "+stateLabel(n));button.title=n.id;
   const name=document.createElement("strong"),ip=document.createElement("span"),status=document.createElement("small");name.textContent=n.id;ip.textContent=n.ip||"—";
   localText(status,()=>stateLabel(n)+(n.self?"":n.online&&n.hops===1&&n.transport?" · "+n.transport.toUpperCase():n.online&&n.next_hop?" · "+n.next_hop:"")+(n.relay?" · "+t("可中继"):""));
@@ -3884,6 +3927,7 @@ function renderVPNMeshTopology(v) {
  select(view.selected);
  const anchor=previousPositions?.has(view.selected)?view.selected:model.self.id;
  scroll.scrollTop=scrollTop===undefined?Math.max(0,positions.get(model.self.id).y-160):scrollTop+(previousPositions?.has(anchor)?positions.get(anchor).y-previousPositions.get(anchor).y:0);
+ scroll.scrollLeft=scrollLeft||0;
  if(focused&&buttons.has(focused))buttons.get(focused).focus({preventScroll:true});
 }
 
@@ -3899,7 +3943,7 @@ function renderVPNOverlay(v) {
  for(const label of ["节点 / VPN IP","连接状态","外层端点","链路质量"]){const th=document.createElement("th");localText(th,()=>t(label));header.append(th)}
  head.append(header);table.append(head);const body=document.createElement("tbody");
  const pathLabel=state=>state==="direct"?"直连":state==="turn"?"TURN 中继":"中转";
- const rows=[...nodes.map(n=>[n.id+" / "+n.ip,n.online?"在线":"离线",(n.transport?n.transport.toUpperCase()+" · ":"")+n.endpoint,n.error,n.hops>1?n.next_hop+" → "+n.id:""]),...paths.map(p=>[p.ip,p.tcp_state&&p.tcp_state!==p.state?"TCP "+pathLabel(p.tcp_state)+" / UDP "+pathLabel(p.state):pathLabel(p.state),p.data_endpoint?"TCP "+p.data_endpoint+" · UDP "+(p.udp_data_endpoint||p.endpoint):p.endpoint,p.error,p.direct_rtt_ms?Number(p.direct_rtt_ms).toFixed(1)+" ms / "+Number(p.relay_rtt_ms||0).toFixed(1)+" ms · "+(100*Number(p.probe_loss||0)).toFixed(1)+"%":""] )];
+ const rows=[...nodes.map(n=>[n.id+" / "+n.ip,n.online?"在线":"离线",(n.transport?n.transport.toUpperCase()+" · ":"")+n.endpoint,n.error,n.hops>1?meshRouteText(n,nodes.find(n=>n.self)||{id:"?"}):""]),...paths.map(p=>[p.ip,p.tcp_state&&p.tcp_state!==p.state?"TCP "+pathLabel(p.tcp_state)+" / UDP "+pathLabel(p.state):pathLabel(p.state),p.data_endpoint?"TCP "+p.data_endpoint+" · UDP "+(p.udp_data_endpoint||p.endpoint):p.endpoint,p.error,p.direct_rtt_ms?Number(p.direct_rtt_ms).toFixed(1)+" ms / "+Number(p.relay_rtt_ms||0).toFixed(1)+" ms · "+(100*Number(p.probe_loss||0)).toFixed(1)+"%":""] )];
  for(const values of rows){const row=document.createElement("tr");for(let i=0;i<4;i++){const td=document.createElement("td");if(i===1)localText(td,()=>t(values[i]));else td.textContent=values[i===3?4:i]||"—";if(values[3])td.title=values[3];row.append(td)}body.append(row)}
  table.append(body);container.append(table);
  const q=v.stats||{},summary=document.createElement("p");summary.className="muted";

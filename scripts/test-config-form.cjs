@@ -4599,3 +4599,35 @@ test("mesh member editor saves and reopens an empty list without inventing a req
  await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
  elements.get("vpn-managed-file-add").listeners.click();assert.equal(vm.runInContext('vpnManagedEditor.rows.length',context),1);
 });
+
+test("multi-hop topology draws actual adjacent edges with per-hop protocols", async()=>{
+ const {context,elements}=await page();
+ context.view={enabled:true,role:"server",mesh_nodes:[
+  {id:"d",self:true,online:true},
+  {id:"c",online:true,hops:1,next_hop:"c",transport:"tcp",relay:true,path:["d","c"],path_links:[{from:"d",to:"c",transport:"tcp",state:"connected",source:"local",age_ms:0}]},
+  {id:"b",online:true,hops:2,next_hop:"c",transport:"tcp",path:["d","c","b"],path_links:[{from:"d",to:"c",transport:"tcp",state:"connected",age_ms:0},{from:"c",to:"b",transport:"quic",state:"connected",age_ms:1000}]},
+  {id:"a",online:true,hops:3,next_hop:"c",transport:"tcp",path:["d","c","b","a"],path_links:[{from:"d",to:"c",transport:"tcp",state:"connected",age_ms:0},{from:"c",to:"b",transport:"quic",state:"connected",age_ms:1000},{from:"b",to:"a",transport:"wss",state:"connected",age_ms:2000}]}
+ ]};
+ const model=JSON.parse(vm.runInContext('JSON.stringify(meshTopologyModel(view.mesh_nodes))',context));
+ assert.deepEqual(model.edges.map(e=>[e.from,e.to,e.transport]),[["d","c","tcp"],["c","b","quic"],["b","a","wss"]]);
+ assert.equal(vm.runInContext('meshRouteText(view.mesh_nodes[3],view.mesh_nodes[0])',context),'d → c → b → a');
+ vm.runInContext('renderVPNMeshTopology(view)',context);
+ const canvas=elements.get('vpn-mesh-topology').children[2].children[0];
+ canvas.children.find(e=>e.dataset.meshNode==='a').listeners.click();
+ const text=e=>[e.textContent||'',...e.children.map(text)].join(' ');
+ assert.match(text(elements.get('vpn-mesh-topology')),/d → c → b → a/);
+ assert.match(text(elements.get('vpn-mesh-topology')),/WSS · 已连接/);
+ assert.equal(vm.runInContext('vpnMeshView.positions.get("a").x>vpnMeshView.positions.get("b").x',context),true);
+ vm.runInContext('vpnMeshView.scroll.scrollLeft=350; view.mesh_nodes[3].path_links[2].age_ms=16000;renderVPNMeshTopology(view)',context);
+ assert.equal(vm.runInContext('vpnMeshView.scroll.scrollLeft',context),350);
+ assert.match(text(elements.get('vpn-mesh-topology')),/WSS · 已过期/);
+});
+
+test("multi-hop topology does not guess missing remote protocols or cyclic paths",async()=>{
+ const {context}=await page();
+ context.self={id:'d'};context.node={id:'a',online:true,hops:3,next_hop:'c',transport:'tcp',path:['d','c','b','a']};
+ const hops=JSON.parse(vm.runInContext('JSON.stringify(meshNodeHops(node,self))',context));
+ assert.deepEqual(hops.map(h=>[h.transport,h.state]),[['tcp','connected'],['','unknown'],['','unknown']]);
+ vm.runInContext("node.path=['d','c','d','a']",context);
+ assert.equal(vm.runInContext('meshRouteText(node,self)',context),'d → c → … → a');
+});

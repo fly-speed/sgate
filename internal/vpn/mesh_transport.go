@@ -23,7 +23,8 @@ import (
 // All four mesh transports authenticate the node certificate against the mesh
 // CA. UDP uses certificate-based DTLS, never the client VPN's shared PSK.
 type meshConnection struct {
-	probe bool
+	endpoint string
+	probe    bool
 	connection
 	certs []*x509.Certificate
 	wire  string
