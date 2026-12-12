@@ -23,6 +23,7 @@ import (
 // All four mesh transports authenticate the node certificate against the mesh
 // CA. UDP uses certificate-based DTLS, never the client VPN's shared PSK.
 type meshConnection struct {
+	metrics  *meshQUICMetrics
 	endpoint string
 	probe    bool
 	connection
@@ -67,7 +68,7 @@ func listenMeshTransports(c *MeshConfig, stats *Stats, network netip.Prefix) (*m
 		t.NextProtos = []string{meshProbeProtocol, meshProtocol}
 		t.ClientAuth = tls.RequireAndVerifyClientCert
 		var err error
-		l.quic, err = listenOverlay(c.Listen, t, quicConfig())
+		l.quic, err = listenOverlay(c.Listen, t, meshQUICConfig())
 		if err != nil {
 			return nil, err
 		}
@@ -79,7 +80,7 @@ func listenMeshTransports(c *MeshConfig, stats *Stats, network netip.Prefix) (*m
 				if err != nil {
 					return
 				}
-				conn := &meshConnection{connection: quicConnection{q}, certs: q.ConnectionState().TLS.PeerCertificates, wire: "quic"}
+				conn := &meshConnection{metrics: takeMeshQUICMetrics(q), connection: quicConnection{q}, certs: q.ConnectionState().TLS.PeerCertificates, wire: "quic"}
 				if q.ConnectionState().TLS.NegotiatedProtocol == meshProbeProtocol {
 					if !l.admit() {
 						q.CloseWithError(1, "mesh stopped")
@@ -382,11 +383,11 @@ func dialMeshTransportMode(ctx context.Context, n MeshMember, endpoint string, b
 		return nil
 	}
 	if wire == "quic" {
-		c, err := quic.DialAddr(ctx, address, t, quicConfig())
+		c, err := quic.DialAddr(ctx, address, t, meshQUICConfig())
 		if err != nil {
 			return nil, err
 		}
-		return &meshConnection{probe: c.ConnectionState().TLS.NegotiatedProtocol == meshProbeProtocol, connection: quicConnection{c}, certs: c.ConnectionState().TLS.PeerCertificates, wire: wire}, nil
+		return &meshConnection{metrics: takeMeshQUICMetrics(c), probe: c.ConnectionState().TLS.NegotiatedProtocol == meshProbeProtocol, connection: quicConnection{c}, certs: c.ConnectionState().TLS.PeerCertificates, wire: wire}, nil
 	}
 	if wire == "udp" {
 		a, err := net.ResolveUDPAddr("udp4", address)

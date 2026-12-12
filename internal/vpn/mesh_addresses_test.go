@@ -57,7 +57,11 @@ func TestMeshStarDiscoversSignedPeersThroughTrustedRelay(t *testing.T) {
 				from, to := nodes[pair[0]], nodes[pair[1]]
 				await(t, "signed peer discovery and two-hop route", func() bool {
 					r, ok := from.mesh.route(to.cfg.Mesh.ID)
-					return ok && r.hops == 2 && r.next == b.cfg.Mesh.ID
+					reverse, reverseOK := to.mesh.route(from.cfg.Mesh.ID)
+					// Discovery converges asynchronously in each direction. Strict
+					// reverse-path checks cannot accept payload until the receiver
+					// has also learned the sender through the relay.
+					return ok && r.hops == 2 && r.next == b.cfg.Mesh.ID && reverseOK && reverse.hops == 2 && reverse.next == b.cfg.Mesh.ID
 				})
 				member, ok := from.cfg.Mesh.member(to.cfg.Mesh.ID)
 				if !ok || member.Relay || member.Key != "" || member.Connect != "passive" {
@@ -83,7 +87,9 @@ func TestMeshStarDiscoversSignedPeersThroughTrustedRelay(t *testing.T) {
 			}
 			ca, _, _ := startClient(t, clients[0])
 			cc, _, _ := startClient(t, clients[2])
-			await(t, "star clients connected", func() bool { return len(a.Clients()) == 1 && len(c.Clients()) == 1 })
+			await(t, "star clients connected", func() bool {
+				return len(a.Clients()) == 1 && len(c.Clients()) == 1 && clients[0].Stats.active.Load() == 1 && clients[2].Stats.active.Load() == 1
+			})
 			for _, direction := range []bool{false, true} {
 				from, to := ca, cc
 				source, target := a.Clients()[0].VPNIP, c.Clients()[0].VPNIP
@@ -188,7 +194,9 @@ func TestMeshDynamicAddressAdvertisements(t *testing.T) {
 			receivePacket(t, devs[1], packet)
 			ca, _, _ := startClient(t, clients[0])
 			cb, _, _ := startClient(t, clients[1])
-			await(t, "dynamic clients assigned", func() bool { return len(a.Clients()) == 1 && len(b.Clients()) == 1 })
+			await(t, "dynamic clients authenticated", func() bool {
+				return len(a.Clients()) == 1 && len(b.Clients()) == 1 && clients[0].Stats.active.Load() == 1 && clients[1].Stats.active.Load() == 1
+			})
 			aip, bip := a.Clients()[0].VPNIP, b.Clients()[0].VPNIP
 			if aip == a.cfg.gateway().String() || bip == b.cfg.gateway().String() || !a.cfg.Mesh.local().Pool.Contains(netip.MustParseAddr(aip)) {
 				t.Fatal("node IP allocated to a client")

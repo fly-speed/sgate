@@ -26,6 +26,7 @@ func (h meshHello) heartbeatInterval() time.Duration {
 }
 
 type meshHello struct {
+	TCPStream      bool                      `json:"tcp_stream,omitempty"`
 	Preference     bool                      `json:"preference,omitempty"`
 	SelectionNonce string                    `json:"selection_nonce,omitempty"`
 	ReplaceToken   string                    `json:"replace_token,omitempty"`
@@ -61,9 +62,16 @@ type meshNetwork struct {
 // MeshTrafficSnapshot counts IP payload on a direct neighbor link, excluding probes
 // and control traffic. A new generation starts when that link reconnects.
 type MeshTrafficSnapshot struct {
-	Generation uint64 `json:"generation"`
-	TX         uint64 `json:"tx_ip_bytes"`
-	RX         uint64 `json:"rx_ip_bytes"`
+	QUIC          *MeshQUICSnapshot `json:"quic,omitempty"`
+	ACKsCoalesced uint64            `json:"tcp_acks_coalesced,omitempty"`
+	TCPStream     bool              `json:"tcp_stream,omitempty"`
+	TCPQueueDrops uint64            `json:"tcp_queue_drops,omitempty"`
+	TCPQueuePeak  uint64            `json:"tcp_queue_peak,omitempty"`
+	TCPTX         uint64            `json:"tcp_tx_ip_bytes,omitempty"`
+	TCPRX         uint64            `json:"tcp_rx_ip_bytes,omitempty"`
+	Generation    uint64            `json:"generation"`
+	TX            uint64            `json:"tx_ip_bytes"`
+	RX            uint64            `json:"rx_ip_bytes"`
 }
 
 type MeshSnapshot struct {
@@ -173,7 +181,16 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 				} else if snapshot.Initiator != "" {
 					snapshot.Direction = "inbound"
 				}
-				snapshot.Traffic = &MeshTrafficSnapshot{Generation: route.link.trafficGeneration, TX: route.link.trafficTX.Load(), RX: route.link.trafficRX.Load()}
+				snapshot.Traffic = &MeshTrafficSnapshot{QUIC: route.link.meshQUIC.snapshot(), Generation: route.link.trafficGeneration, TX: route.link.trafficTX.Load(), RX: route.link.trafficRX.Load()}
+			}
+			if snapshot.Traffic != nil && route.link.meshTCP != nil {
+				p := route.link.meshTCP
+				snapshot.Traffic.TCPStream = true
+				snapshot.Traffic.ACKsCoalesced = p.acksCoalesced.Load()
+				snapshot.Traffic.TCPQueueDrops = p.drops.Load()
+				snapshot.Traffic.TCPQueuePeak = p.peak.Load()
+				snapshot.Traffic.TCPTX = p.tx.Load()
+				snapshot.Traffic.TCPRX = p.rx.Load()
 			}
 			snapshot.Transport = route.link.wire
 			snapshot.Endpoint = route.link.conn.RemoteAddr().String()
@@ -335,7 +352,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 		return false
 	}
 	st.SetDeadline(time.Now().Add(8 * time.Second))
-	h := meshHello{Preference: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
+	h := meshHello{TCPStream: c.wire == "quic", Preference: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
 	if h.SelectionNonce == "" {
 		return false
 	}
@@ -440,6 +457,16 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 	}
 	st.SetDeadline(time.Time{})
 	l := newOverlayTransportLink(c.connection, st, m.s.cfg.Stats)
+	l.meshQUIC = c.metrics
+	if h.TCPStream && remote.TCPStream {
+		stage = "tcp_stream_negotiation"
+		l.meshTCP, e = openMeshTCPStream(ctx, c.connection, dial)
+		if e != nil {
+			return false
+		}
+		// ACKs remain independent of reliable data-stream loss recovery.
+		l.queue = make(chan *overlayPacket, meshTCPDatagramQueueSize)
+	}
 	l.wire = c.wire
 	l.preference = h.Preference && remote.Preference
 	l.selectionID = selectionID

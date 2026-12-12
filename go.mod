@@ -73,3 +73,6 @@ replace github.com/pion/dtls/v3 => ./third_party/pion-dtls
 
 // Inspect complete buffered WSS binary frames without speculative reads.
 replace github.com/gorilla/websocket => ./third_party/gorilla-websocket
+
+// Pinned quic-go v0.54.0 extension: opt-in CUBIC and reordering tolerance for mesh; client defaults unchanged.
+replace github.com/quic-go/quic-go => ./third_party/quic-go

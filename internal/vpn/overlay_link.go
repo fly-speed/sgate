@@ -53,6 +53,8 @@ type overlayLink struct {
 	meshControl          bool
 	trafficGeneration    uint64
 	trafficTX, trafficRX atomic.Uint64
+	meshQUIC             *meshQUICMetrics
+	meshTCP              *meshTCPStream
 	tcpQueue             chan *overlayPacket
 	packetPipe           *peerDataPipe
 	ctx                  context.Context
@@ -114,6 +116,10 @@ func (l *overlayLink) send(p []byte) bool {
 		return false
 	default:
 	}
+	if l.meshTCP != nil && len(p) >= 20 && p[0]>>4 == 4 && p[9] == 6 && !tcpACKOnly(p) {
+		l.meshTCP.enqueue(l, p)
+		return true
+	}
 	packet := overlayPackets.Get().(*overlayPacket)
 	packet.n = copy(packet.data[:], p)
 	outgoing := l.queue
@@ -155,6 +161,17 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 	var receiveMu sync.Mutex
 	var wg sync.WaitGroup
 	wg.Add(3)
+	if l.meshTCP != nil {
+		defer l.meshTCP.drain()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer l.conn.CloseWithError(0, "mesh TCP sender stopped")
+			if err := l.meshTCP.send(l, mtu); err != nil {
+				l.noteEnd("tcp_stream_send", err)
+			}
+		}()
+	}
 	if l.tcpQueue != nil {
 		wg.Add(1)
 		go func() { defer wg.Done(); l.sendTCPPackets() }()
@@ -206,6 +223,12 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 		defer wg.Done()
 		defer l.conn.CloseWithError(0, "overlay sender stopped")
 		var id uint64
+		var ackTimer *time.Timer
+		if l.meshTCP != nil {
+			ackTimer = time.NewTimer(time.Hour)
+			ackTimer.Stop()
+			defer ackTimer.Stop()
+		}
 		workspace := make([]byte, headerSize+fragmentPayload)
 		reliable, _ := l.conn.(*recordConnection)
 		udp, _ := l.conn.(*udpConnection)
@@ -234,16 +257,14 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 				}
 			case first := <-l.queue:
 				owned[0] = first
-				n := 1
-			drain:
-				for n < limit {
-					select {
-					case owned[n] = <-l.queue:
-						n++
-					default:
-						break drain
+				var delay time.Duration
+				if l.meshTCP != nil && l.meshQUIC != nil {
+					if rtt := l.meshQUIC.rtt.Load(); rtt >= 20000 {
+						// Bound the extra ACK latency by 10% of WAN RTT and 4ms.
+						delay = min(4*time.Millisecond, time.Duration(rtt)*time.Microsecond/10)
 					}
 				}
+				n := collectMeshACKBatch(ctx, l.queue, owned[:limit], delay, ackTimer)
 				accepted := packets[:0]
 				for _, item := range owned[:n] {
 					p := item.data[:item.n]
@@ -255,6 +276,11 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 						clampTCPMSS(p, mtu)
 					}
 					accepted = append(accepted, p)
+				}
+				if l.meshTCP != nil {
+					before := len(accepted)
+					accepted = coalesceMeshACKs(accepted)
+					l.meshTCP.acksCoalesced.Add(uint64(before - len(accepted)))
 				}
 				var err error
 				if reliable != nil {
@@ -343,7 +369,7 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 				}
 				var p []byte
 				var err error
-				if (reliable != nil || l.packetPipe != nil) && len(b) >= 2 && b[0] == 2 && b[1] == 0 {
+				if (reliable != nil || l.packetPipe != nil || l.meshTCP != nil) && len(b) >= 2 && b[0] == 2 && b[1] == 0 {
 					p = b[2:]
 				} else {
 					p, err = r.pushBorrowed(b, mtu, now)
@@ -375,6 +401,16 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 				}
 			}
 			clear(packetStorage[:])
+		}
+		if l.meshTCP != nil {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer l.conn.CloseWithError(0, "mesh TCP receiver stopped")
+				if err := l.meshTCP.receive(consume); err != nil {
+					l.noteEnd("tcp_stream_receive", err)
+				}
+			}()
 		}
 		if l.packetPipe != nil {
 			wg.Add(1)

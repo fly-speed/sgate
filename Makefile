@@ -1,6 +1,6 @@
 # 默认编译两端代理和独立 VPN；首次构建由 Go 自动下载缺少的模块，无需 Python 或 vendor。
 .DEFAULT_GOAL := build
-.PHONY: all help check deps build client server _build-client _build-server install install-files test framework-test vendor-sync stress weaknet vet clean vpn _build-vpn install-vpn
+.PHONY: all help check deps build client server _build-client _build-server install install-files test framework-test quic-test vendor-sync stress weaknet vet clean vpn _build-vpn install-vpn
 
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 GO ?= go
@@ -40,6 +40,7 @@ help:
 	  'make deps            预下载 go.mod 锁定的模块' \
 	  'make test            框架及项目竞态测试（需要 C 编译器）' \
 	  'make framework-test  测试两份本地框架扩展' \
+	  'make quic-test       测试本地 QUIC 恢复与拥塞控制扩展' \
 	  'make vet             Go 静态检查' \
 	  'make vendor-sync     下载依赖并同步 vendor（需要 Python 3）' \
 	  'make stress          重连与资源压力测试' \
@@ -49,7 +50,7 @@ help:
 
 check:
 	@command -v "$(GO)" >/dev/null 2>&1 || { printf '%s\n' '错误：找不到 Go，请安装 Go 1.24 或以上版本，或设置 GO。' >&2; exit 1; }
-	@for module in gin-service go-service; do \
+	@for module in gin-service go-service quic-go; do \
 	  if [ ! -f "$(ROOT)/third_party/$$module/go.mod" ]; then \
 	    printf '%s\n' "错误：缺少 third_party/$${module}，请完整拉取包含本地框架扩展的项目；不能用上游版本替代。" >&2; \
 	    exit 1; \
@@ -97,7 +98,11 @@ framework-test: check
 vendor-sync: deps
 	cd "$(ROOT)" && GO="$(GO)" $(PYTHON) scripts/sync-go-vendor.py
 
-test: framework-test
+quic-test: check
+	$(GO) -C "$(ROOT)/third_party/quic-go" test -mod=mod -race $(TEST_FLAGS) ./internal/ackhandler ./internal/congestion
+	$(GO) -C "$(ROOT)/third_party/quic-go" test -mod=mod -race $(TEST_FLAGS) -run 'TestSGATE|TestPack.*|TestPopulateConfig|TestValidateConfig' .
+
+test: framework-test quic-test
 	$(GO_CMD) test -mod=$(MOD) -race $(TEST_FLAGS) ./...
 
 stress: check

@@ -1,0 +1,255 @@
+--- a/config.go
++++ b/config.go
+@@ -25,6 +25,9 @@
+ func validateConfig(config *Config) error {
+ 	if config == nil {
+ 		return nil
++	}
++	if v := config.PacketReorderingThreshold; v != 0 && (v < 3 || v > 64) {
++		return fmt.Errorf("invalid packet reordering threshold: %d", v)
+ 	}
+ 	const maxStreams = 1 << 60
+ 	if config.MaxIncomingStreams > maxStreams {
+@@ -105,7 +108,14 @@
+ 		initialPacketSize = protocol.InitialPacketSize
+ 	}
+ 
++	reorderingThreshold := config.PacketReorderingThreshold
++	if reorderingThreshold == 0 {
++		reorderingThreshold = 3
++	}
+ 	return &Config{
++		PacketReorderingThreshold:        reorderingThreshold,
++		CoalesceDatagrams:                config.CoalesceDatagrams,
++		UseCubicCongestionControl:        config.UseCubicCongestionControl,
+ 		GetConfigForClient:               config.GetConfigForClient,
+ 		Versions:                         versions,
+ 		HandshakeIdleTimeout:             handshakeIdleTimeout,
+--- a/config_test.go
++++ b/config_test.go
+@@ -116,7 +116,9 @@
+ 			f.Set(reflect.ValueOf(&StatelessResetKey{1, 2, 3, 4}))
+ 		case "KeepAlivePeriod":
+ 			f.Set(reflect.ValueOf(time.Second))
+-		case "EnableDatagrams":
++		case "PacketReorderingThreshold":
++			f.Set(reflect.ValueOf(uint64(20)))
++		case "EnableDatagrams", "UseCubicCongestionControl", "CoalesceDatagrams":
+ 			f.Set(reflect.ValueOf(true))
+ 		case "DisableVersionNegotiationPackets":
+ 			f.Set(reflect.ValueOf(true))
+--- a/connection.go
++++ b/connection.go
+@@ -291,6 +291,7 @@
+ 		s.perspective,
+ 		s.tracer,
+ 		s.logger,
++		ackhandler.RecoveryProfile{UseCubic: s.config.UseCubicCongestionControl, PacketReorderingThreshold: s.config.PacketReorderingThreshold},
+ 	)
+ 	s.currentMTUEstimate.Store(uint32(estimateMaxPayloadSize(protocol.ByteCount(s.config.InitialPacketSize))))
+ 	statelessResetToken := statelessResetter.GetStatelessResetToken(srcConnID)
+@@ -338,7 +339,7 @@
+ 		s.version,
+ 	)
+ 	s.cryptoStreamHandler = cs
+-	s.packer = newPacketPacker(srcConnID, s.connIDManager.Get, s.initialStream, s.handshakeStream, s.sentPacketHandler, s.retransmissionQueue, cs, s.framer, s.receivedPacketHandler, s.datagramQueue, s.perspective)
++	s.packer = newPacketPacker(srcConnID, s.connIDManager.Get, s.initialStream, s.handshakeStream, s.sentPacketHandler, s.retransmissionQueue, cs, s.framer, s.receivedPacketHandler, s.datagramQueue, s.perspective, s.config.CoalesceDatagrams)
+ 	s.unpacker = newPacketUnpacker(cs, s.srcConnIDLen)
+ 	s.cryptoStreamManager = newCryptoStreamManager(s.initialStream, s.handshakeStream, s.oneRTTStream)
+ 	return &wrappedConn{Conn: s}
+@@ -405,6 +406,7 @@
+ 		s.perspective,
+ 		s.tracer,
+ 		s.logger,
++		ackhandler.RecoveryProfile{UseCubic: s.config.UseCubicCongestionControl, PacketReorderingThreshold: s.config.PacketReorderingThreshold},
+ 	)
+ 	s.currentMTUEstimate.Store(uint32(estimateMaxPayloadSize(protocol.ByteCount(s.config.InitialPacketSize))))
+ 	oneRTTStream := newCryptoStream()
+@@ -449,7 +451,7 @@
+ 	s.cryptoStreamHandler = cs
+ 	s.cryptoStreamManager = newCryptoStreamManager(s.initialStream, s.handshakeStream, oneRTTStream)
+ 	s.unpacker = newPacketUnpacker(cs, s.srcConnIDLen)
+-	s.packer = newPacketPacker(srcConnID, s.connIDManager.Get, s.initialStream, s.handshakeStream, s.sentPacketHandler, s.retransmissionQueue, cs, s.framer, s.receivedPacketHandler, s.datagramQueue, s.perspective)
++	s.packer = newPacketPacker(srcConnID, s.connIDManager.Get, s.initialStream, s.handshakeStream, s.sentPacketHandler, s.retransmissionQueue, cs, s.framer, s.receivedPacketHandler, s.datagramQueue, s.perspective, s.config.CoalesceDatagrams)
+ 	if len(tlsConf.ServerName) > 0 {
+ 		s.tokenStoreKey = tlsConf.ServerName
+ 	} else {
+--- a/interface.go
++++ b/interface.go
+@@ -108,6 +108,20 @@
+ 
+ // Config contains all configuration data needed for a QUIC server or client.
+ type Config struct {
++	// UseCubicCongestionControl selects the existing CUBIC sender instead of
++	// Reno. The zero value preserves upstream behavior. This is a local-only
++	// congestion policy; it does not change QUIC transport parameters.
++	UseCubicCongestionControl bool
++
++	// CoalesceDatagrams packs already queued DATAGRAM frames into available
++	// packet space without waiting. The zero value keeps one frame per packet.
++	CoalesceDatagrams bool
++	// PacketReorderingThreshold is the application-data packet threshold used
++	// for loss detection. Zero preserves the upstream value (3). Values from
++	// 3 through 64 allow a caller to tolerate observed path reordering. Initial
++	// and Handshake spaces, time-based loss detection and PTO remain unchanged.
++	PacketReorderingThreshold uint64
++
+ 	// GetConfigForClient is called for incoming connections.
+ 	// If the error is not nil, the connection attempt is refused.
+ 	GetConfigForClient func(info *ClientInfo) (*Config, error)
+--- a/internal/ackhandler/ackhandler.go
++++ b/internal/ackhandler/ackhandler.go
+@@ -5,6 +5,12 @@
+ 	"github.com/quic-go/quic-go/internal/utils"
+ 	"github.com/quic-go/quic-go/logging"
+ )
++
++// RecoveryProfile is a local transport policy, not a wire parameter.
++type RecoveryProfile struct {
++	UseCubic                  bool
++	PacketReorderingThreshold uint64
++}
+ 
+ // NewAckHandler creates a new SentPacketHandler and a new ReceivedPacketHandler.
+ // clientAddressValidated indicates whether the address was validated beforehand by an address validation token.
+@@ -18,7 +24,15 @@
+ 	pers protocol.Perspective,
+ 	tracer *logging.ConnectionTracer,
+ 	logger utils.Logger,
++	profiles ...RecoveryProfile,
+ ) (SentPacketHandler, ReceivedPacketHandler) {
+-	sph := newSentPacketHandler(initialPacketNumber, initialMaxDatagramSize, rttStats, clientAddressValidated, enableECN, pers, tracer, logger)
++	var profile RecoveryProfile
++	if len(profiles) > 0 {
++		profile = profiles[0]
++	}
++	sph := newSentPacketHandler(initialPacketNumber, initialMaxDatagramSize, rttStats, clientAddressValidated, enableECN, pers, tracer, logger, profile.UseCubic)
++	if profile.PacketReorderingThreshold >= 3 && profile.PacketReorderingThreshold <= 64 {
++		sph.appDataReorderingThreshold = protocol.PacketNumber(profile.PacketReorderingThreshold)
++	}
+ 	return sph, newReceivedPacketHandler(sph, logger)
+ }
+--- a/internal/ackhandler/sent_packet_handler.go
++++ b/internal/ackhandler/sent_packet_handler.go
+@@ -63,9 +63,10 @@
+ }
+ 
+ type sentPacketHandler struct {
+-	initialPackets   *packetNumberSpace
+-	handshakePackets *packetNumberSpace
+-	appDataPackets   *packetNumberSpace
++	appDataReorderingThreshold protocol.PacketNumber
++	initialPackets             *packetNumberSpace
++	handshakePackets           *packetNumberSpace
++	appDataPackets             *packetNumberSpace
+ 
+ 	// Do we know that the peer completed address validation yet?
+ 	// Always true for the server.
+@@ -126,16 +127,18 @@
+ 	pers protocol.Perspective,
+ 	tracer *logging.ConnectionTracer,
+ 	logger utils.Logger,
++	useCubic ...bool,
+ ) *sentPacketHandler {
+ 	congestion := congestion.NewCubicSender(
+ 		congestion.DefaultClock{},
+ 		rttStats,
+ 		initialMaxDatagramSize,
+-		true, // use Reno
++		len(useCubic) == 0 || !useCubic[0], // default Reno; opt-in CUBIC
+ 		tracer,
+ 	)
+ 
+ 	h := &sentPacketHandler{
++		appDataReorderingThreshold:     packetThreshold,
+ 		peerCompletedAddressValidation: pers == protocol.PerspectiveServer,
+ 		peerAddressValidated:           pers == protocol.PerspectiveClient || clientAddressValidated,
+ 		initialPackets:                 newPacketNumberSpace(initialPN, false),
+@@ -676,6 +679,10 @@
+ 	// Packets sent before this time are deemed lost.
+ 	lostSendTime := now.Add(-lossDelay)
+ 
++	reorderingThreshold := protocol.PacketNumber(packetThreshold)
++	if encLevel == protocol.Encryption1RTT && h.appDataReorderingThreshold >= packetThreshold {
++		reorderingThreshold = h.appDataReorderingThreshold
++	}
+ 	priorInFlight := h.bytesInFlight
+ 	for p := range pnSpace.history.Packets() {
+ 		if p.PacketNumber > pnSpace.largestAcked {
+@@ -694,7 +701,7 @@
+ 					h.tracer.LostPacket(p.EncryptionLevel, p.PacketNumber, logging.PacketLossTimeThreshold)
+ 				}
+ 			}
+-		} else if pnSpace.largestAcked >= p.PacketNumber+packetThreshold {
++		} else if pnSpace.largestAcked >= p.PacketNumber+reorderingThreshold {
+ 			packetLost = true
+ 			if isRegularPacket {
+ 				if h.logger.Debug() {
+--- a/packet_packer.go
++++ b/packet_packer.go
+@@ -131,6 +131,7 @@
+ 	framer              frameSource
+ 	acks                ackFrameSource
+ 	datagramQueue       *datagramQueue
++	coalesceDatagrams   bool
+ 	retransmissionQueue *retransmissionQueue
+ 	rand                rand.Rand
+ 
+@@ -151,6 +152,7 @@
+ 	acks ackFrameSource,
+ 	datagramQueue *datagramQueue,
+ 	perspective protocol.Perspective,
++	coalesce ...bool,
+ ) *packetPacker {
+ 	var b [16]byte
+ 	_, _ = crand.Read(b[:])
+@@ -163,6 +165,7 @@
+ 		handshakeStream:     handshakeStream,
+ 		retransmissionQueue: retransmissionQueue,
+ 		datagramQueue:       datagramQueue,
++		coalesceDatagrams:   len(coalesce) > 0 && coalesce[0],
+ 		perspective:         perspective,
+ 		framer:              framer,
+ 		acks:                acks,
+@@ -654,19 +657,29 @@
+ 	}
+ 
+ 	if p.datagramQueue != nil {
+-		if f := p.datagramQueue.Peek(); f != nil {
++		added := false
++		for {
++			f := p.datagramQueue.Peek()
++			if f == nil {
++				break
++			}
+ 			size := f.Length(v)
+-			if size <= maxPayloadSize-pl.length { // DATAGRAM frame fits
+-				pl.frames = append(pl.frames, ackhandler.Frame{Frame: f})
+-				pl.length += size
+-				p.datagramQueue.Pop()
+-			} else if !hasAck {
+-				// The DATAGRAM frame doesn't fit, and the packet doesn't contain an ACK.
+-				// Discard this frame. There's no point in retrying this in the next packet,
+-				// as it's unlikely that the available packet size will increase.
+-				p.datagramQueue.Pop()
+-			}
+-			// If the DATAGRAM frame was too large and the packet contained an ACK, we'll try to send it out later.
++			if size > maxPayloadSize-pl.length {
++				// Preserve a frame that fits an empty packet. Only drop an
++				// oversized head when neither an ACK nor prior datagrams
++				// consumed the available space, matching the original policy.
++				if !hasAck && !added {
++					p.datagramQueue.Pop()
++				}
++				break
++			}
++			pl.frames = append(pl.frames, ackhandler.Frame{Frame: f})
++			pl.length += size
++			p.datagramQueue.Pop()
++			added = true
++			if !p.coalesceDatagrams {
++				break
++			}
+ 		}
+ 	}
+ 

@@ -16,6 +16,8 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"runtime"
+	"sort"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -126,23 +128,51 @@ func meshFixtureWithSetup(t *testing.T, count int, p2p bool, setup func([]*Serve
 			}
 		}
 	})
-	connected := func() bool {
+	connected := func() (bool, string) {
+		var graph []string
 		for _, s := range servers {
-			for _, n := range s.MeshNodes() {
-				if !n.Online {
-					return false
+			nodes := s.MeshNodes()
+			for _, member := range s.cfg.Mesh.Members {
+				found := false
+				for _, n := range nodes {
+					if n.ID == member.ID && n.Online {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return false, ""
 				}
 			}
+			for _, n := range nodes {
+				if !n.Online {
+					return false, ""
+				}
+				graph = append(graph, s.cfg.Mesh.ID+":"+n.ID)
+			}
 		}
-		return true
+		sort.Strings(graph)
+		return true, strings.Join(graph, ",")
 	}
-	// QUIC permits a ten-second handshake idle interval; a five-second test
-	// deadline incorrectly fails a valid startup when Initial packets are lost.
+	// Wait for a stable discovered graph as well as configured targets. Security
+	// fixtures can intentionally exclude other nodes; they need not discover all.
 	until := time.Now().Add(15 * time.Second)
-	for !connected() && time.Now().Before(until) {
+	lastGraph := ""
+	stableSince := time.Now()
+	ready := false
+	for time.Now().Before(until) {
+		ok, graph := connected()
+		if !ok || graph != lastGraph {
+			stableSince = time.Now()
+			lastGraph = graph
+		}
+		if ok && time.Since(stableSince) >= 100*time.Millisecond {
+			ready = true
+			break
+		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if !connected() {
+	if !ready {
 		var states [][]MeshSnapshot
 		for _, s := range servers {
 			states = append(states, s.MeshNodes())
@@ -167,7 +197,9 @@ func TestMeshServerAndCrossNodeClientTraffic(t *testing.T) {
 	}
 	a, _, _ := startClient(t, configs[0])
 	b, _, _ := startClient(t, configs[1])
-	await(t, "clients assigned", func() bool { return len(servers[0].Clients()) == 1 && len(servers[1].Clients()) == 1 })
+	await(t, "clients assigned", func() bool {
+		return len(servers[0].Clients()) == 1 && len(servers[1].Clients()) == 1 && configs[0].Stats.active.Load() == 1 && configs[1].Stats.active.Load() == 1
+	})
 	aIP := servers[0].Clients()[0].VPNIP
 	bIP := servers[1].Clients()[0].VPNIP
 	if !servers[0].cfg.Mesh.local().Pool.Contains(netip.MustParseAddr(aIP)) || !servers[1].cfg.Mesh.local().Pool.Contains(netip.MustParseAddr(bIP)) {
@@ -331,7 +363,7 @@ func TestMeshCrossNodeP2P(t *testing.T) {
 			a, _, _ := startClient(t, configs[0])
 			b, _, _ := startClient(t, configs[1])
 			await(t, "clients online", func() bool {
-				return len(servers[0].Clients()) == 1 && len(servers[1].Clients()) == 1 && configs[0].Stats.Snapshot().Active == 1 && configs[1].Stats.Snapshot().Active == 1
+				return len(servers[0].Clients()) == 1 && len(servers[1].Clients()) == 1 && configs[0].Stats.active.Load() == 1 && configs[1].Stats.active.Load() == 1 && configs[0].Stats.Snapshot().Active == 1 && configs[1].Stats.Snapshot().Active == 1
 			})
 			aIP := servers[0].Clients()[0].VPNIP
 			bIP := servers[1].Clients()[0].VPNIP
