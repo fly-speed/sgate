@@ -34,6 +34,7 @@ func (b *burstRecovery) ack(now time.Time, n, mtu protocol.ByteCount, base, srtt
 	if base < 20*time.Millisecond || srtt <= 0 {
 		return 0
 	}
+	var target protocol.ByteCount
 	if !b.lastLoss.IsZero() {
 		gap := now.Sub(b.lastLoss)
 		if gap < 3*srtt {
@@ -50,7 +51,18 @@ func (b *burstRecovery) ack(now time.Time, n, mtu protocol.ByteCount, base, srtt
 		if now.Sub(b.sample) > 2*time.Second || b.lastLoss.Sub(b.firstLoss) > 600*time.Millisecond || gap > time.Second {
 			*b = burstRecovery{}
 		} else if b.lost >= 3*mtu && srtt <= base+base/3 {
-			return b.bdp
+			// Keep collecting delivery samples during a healthy recovery.
+			// Otherwise each new burst can be judged against a stale
+			// sample for up to a second after the last loss.
+			target = b.bdp
+		} else if b.lost >= 3*mtu && gap <= 6*srtt {
+			// A delayed ACK train can leave smoothed RTT elevated at
+			// the first eligible ACK. Give it a few more rounds to
+			// drain, without relaxing the sample age or loss limits.
+			if gap >= 4*srtt && srtt <= base+base/2 && b.bdp >= 24*mtu {
+				return 3 * b.bdp / 4
+			}
+			return 0
 		} else {
 			*b = burstRecovery{}
 		}
@@ -59,16 +71,17 @@ func (b *burstRecovery) ack(now time.Time, n, mtu protocol.ByteCount, base, srtt
 	if b.start.IsZero() || elapsed > time.Second {
 		b.start = now
 		b.delivered = 0
-		return 0
+		return target
 	}
 	b.delivered += n
 	if elapsed >= max(250*time.Millisecond, 4*base) {
 		if srtt <= base+base/3 {
 			b.bdp = min(48*mtu, protocol.ByteCount(int64(b.delivered)*int64(base)/int64(elapsed)))
 			b.sample = now
+			b.firstLoss, b.lastLoss, b.lost = time.Time{}, time.Time{}, 0
 		}
 		b.start = now
 		b.delivered = 0
 	}
-	return 0
+	return target
 }

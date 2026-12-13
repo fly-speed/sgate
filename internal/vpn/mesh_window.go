@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Track only relayed, client-initiated downloads. All state belongs to
+// Track relayed downloads and direct peer requests to local services. All state belongs to
 // the downstream link and is protected by its queue lock. Forgetting a
 // flow restores the receiver's ordinary window.
 type meshWindow struct {
@@ -76,7 +76,7 @@ func (q *meshTCPQueue) confirmWindow(p []byte, k meshFlowKey) {
 	w.active = true
 }
 
-// Observe the reverse direction on the owned forwarding copy. Never
+// Observe the reverse direction before forwarding or delivery to TUN. Never
 // increase a window, move the advertised right edge backwards, or change
 // data, SACK, zero-window, signed or fragmented packets.
 func (q *meshTCPQueue) limitWindow(p []byte) {

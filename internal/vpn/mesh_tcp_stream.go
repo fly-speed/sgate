@@ -22,7 +22,7 @@ func meshQUICConfig() *quic.Config {
 	c.CoalesceDatagrams = true
 	c.PacketReorderingThreshold = 20
 	c.Tracer = meshQUICTracerProfile(c.UseCubicCongestionControl, c.PacketReorderingThreshold)
-	c.MaxIncomingStreams = 2
+	c.MaxIncomingStreams = 1 + meshLaneCount
 	c.InitialStreamReceiveWindow = 256 << 10
 	c.MaxStreamReceiveWindow = 8 << 20
 	c.InitialConnectionReceiveWindow = 512 << 10
@@ -35,6 +35,7 @@ const meshTCPDatagramQueueSize = 512
 const meshTCPPreface = "sgate-mesh-tcp-v1\n"
 
 type meshTCPStream struct {
+	lanes               *meshLanes
 	stream              controlChannel
 	largeBatch          bool // sender-owned, read in queue.take
 	queue               *meshTCPQueue
@@ -43,13 +44,30 @@ type meshTCPStream struct {
 	ceMarks             atomic.Uint64
 }
 
-func openMeshTCPStream(ctx context.Context, c connection, dial bool) (*meshTCPStream, error) {
+func openMeshTCPStream(ctx context.Context, c connection, dial, split bool) (*meshTCPStream, error) {
 	// Only authenticated QUIC mesh connections may negotiate this capability.
 	if _, ok := c.(quicConnection); !ok {
 		return nil, errors.New("TCP stream requires QUIC")
 	}
 	auth, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
+	if !split {
+		return openMeshLane(auth, c, dial)
+	}
+	m := &meshLanes{pins: make(map[meshFlowKey]meshPin)}
+	for i := range m.streams {
+		lane, err := openMeshLane(auth, c, dial)
+		if err != nil {
+			return nil, err
+		}
+		lane.lanes = m
+		lane.queue.shared = &m.queued
+		m.streams[i] = lane
+	}
+	return m.streams[0], nil
+}
+
+func openMeshLane(auth context.Context, c connection, dial bool) (*meshTCPStream, error) {
 	var stream controlChannel
 	var err error
 	if dial {
@@ -60,7 +78,8 @@ func openMeshTCPStream(ctx context.Context, c connection, dial bool) (*meshTCPSt
 	if err != nil {
 		return nil, err
 	}
-	stream.SetDeadline(time.Now().Add(8 * time.Second))
+	deadline, _ := auth.Deadline()
+	stream.SetDeadline(deadline)
 	exchange := func() error {
 		b := make([]byte, len(meshTCPPreface))
 		if dial {
@@ -91,7 +110,8 @@ func (p *meshTCPStream) enqueue(l *overlayLink, packet *overlayPacket) {
 
 	// Never block the shared TUN reader or a relay's receive loop. Queues have
 	// fixed memory bounds, and excess load is visible in per-neighbor counters.
-	if n := p.queue.push(packet); n > 0 {
+	lane := p.selectLane(packet.data[:packet.n], false)
+	if n := lane.queue.push(packet); n > 0 {
 		storeMax(&p.peak, uint64(n))
 	} else {
 		overlayPackets.Put(packet)
@@ -191,7 +211,11 @@ func (p *meshTCPStream) receive(consume func([][]byte)) error {
 			}
 			packets[n] = data
 			n++
-			p.rx.Add(uint64(size))
+			if p.lanes != nil {
+				p.lanes.streams[0].rx.Add(uint64(size))
+			} else {
+				p.rx.Add(uint64(size))
+			}
 			// Batch only complete buffered records; do not delay a lone ACK waiting
 			// for another packet. Borrowed buffers live through synchronous consume.
 			if reader.Buffered() < 2 {

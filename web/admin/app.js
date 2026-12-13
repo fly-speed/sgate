@@ -1737,7 +1737,7 @@ function acceptExampleOnTab(input, example, canAccept = () => true) {
     if (event.key !== "Tab" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey ||
         event.defaultPrevented || event.isComposing || input.value !== "" || input.disabled || input.readOnly ||
         ["password", "hidden", "file", "checkbox"].includes(input.type) || !canAccept()) return;
-    input.value = example;
+    input.value = typeof example === "function" ? example() : example;
     input.dispatchEvent(new Event("input", {bubbles:true}));
   });
 }
@@ -1953,7 +1953,103 @@ $("mesh-identity-form").addEventListener("submit", async event => {
     for (const id of ["mesh-identity-generate","mesh-identity-close","mesh-identity-mode","mesh-identity-preserve"]) $(id).disabled=false;
   }
 });
-let vpnManagedRowSequence = 0;
+function renderMeshEndpoints(model, row, data) {
+  const field = document.createElement("fieldset"), legend = document.createElement("legend");
+  const list = document.createElement("div"), actions = document.createElement("div");
+  const add = document.createElement("button"), probe = document.createElement("button"), results = document.createElement("div");
+  field.className = "mesh-endpoint-field";
+  actions.className = "mesh-endpoint-actions";
+  localText(legend, () => t("外层端点（每行一个，最多 8 个）"));
+  add.type = probe.type = "button";
+  add.className = probe.className = "secondary";
+  localText(add, () => "＋ " + t("添加端点"));
+  localText(probe, () => t("探测连通性"));
+  localAttr(probe, "aria-label", () => t("探测外层端点连通性"));
+  results.className = "mesh-endpoint-results";
+  results.hidden = true;
+  results.setAttribute("role", "status");
+  results.setAttribute("aria-live", "polite");
+  row.endpointField = field;
+  row.probeButton = probe;
+  row.probeResults = results;
+  const items = row.endpointItems = [];
+  row.endpoints = () => items.map(item => item.input.value.trim()).filter(Boolean);
+  row.invalidateProbe = () => {
+    row.probeGeneration = (row.probeGeneration || 0) + 1;
+    results.hidden = true;
+  };
+  function refresh() {
+    add.disabled = items.length >= 8;
+    items.forEach(({input, remove}, index) => {
+      input.required = row.inputs.connect.value !== "passive";
+      input.placeholder = ["quic://192.0.2.10:8447", "tcp://192.0.2.10:8447", "udp://192.0.2.10:8448", "wss://192.0.2.10:8447"][index] || "";
+      remove.disabled = items.length === 1;
+      localAttr(input, "aria-label", () => t("外层端点") + " " + (index + 1));
+      localAttr(remove, "aria-label", () => t("删除端点") + " " + (index + 1));
+    });
+  }
+  function insert(value, index = items.length) {
+    const line = document.createElement("div"), input = document.createElement("input"), remove = document.createElement("button");
+    line.className = "mesh-endpoint-controls";
+    input.type = "text";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.value = value;
+    input.pattern = "[^,，]+";
+    remove.type = "button";
+    remove.className = "secondary";
+    remove.textContent = "−";
+    localAttr(remove, "title", () => t("删除端点"));
+    line.append(input, remove);
+    list.insertBefore(line, items[index]?.line || null);
+    const item = {line, input, remove};
+    items.splice(index, 0, item);
+    remove.addEventListener("click", () => {
+      if (model.busy || items.length === 1) return;
+      const pos = items.indexOf(item);
+      items.splice(pos, 1);
+      line.remove();
+      refresh();
+      row.invalidateProbe();
+      items[Math.min(pos, items.length - 1)].input.focus();
+    });
+    acceptExampleOnTab(input, () => input.placeholder, () => !model.busy && !!input.placeholder);
+    input.addEventListener("input", row.invalidateProbe);
+    input.addEventListener("paste", event => {
+      const text = event.clipboardData?.getData("text/plain");
+      if (!text || !/[,，\n\r]/.test(text) || model.busy) return;
+      event.preventDefault();
+      const values = text.split(/[,，\n\r]/).map(v => v.trim()).filter(Boolean);
+      if (!values.length) return;
+      if (items.length + values.length - 1 > 8) {
+        localText($("vpn-managed-file-status"), () => t("每个节点最多 8 个端点，本次未粘贴。"));
+        return;
+      }
+      input.value = values[0];
+      const pos = items.indexOf(item);
+      values.slice(1).forEach((v, i) => insert(v, pos + i + 1));
+      refresh();
+      row.invalidateProbe();
+      items[pos + values.length - 1].input.focus();
+    });
+    return input;
+  }
+  const initial = data.endpoints?.length ? data.endpoints : [data.endpoint || ""];
+  initial.forEach(value => insert(value));
+  refresh();
+  add.addEventListener("click", () => {
+    if (model.busy || items.length >= 8) return;
+    const input = insert("");
+    refresh();
+    row.invalidateProbe();
+    input.focus();
+  });
+  probe.addEventListener("click", () => probeVPNMeshRow(model, row));
+  actions.append(add, probe);
+  field.append(legend, list, actions);
+  row.element.append(field);
+}
+
 function addVPNManagedRow(model, data = {}) {
   const row = {element:document.createElement("article"),inputs:{}};
   row.element.className="vpn-managed-row";
@@ -1969,7 +2065,7 @@ function addVPNManagedRow(model, data = {}) {
     row.updateConnectionMode=()=>{
       const passive=select.value==="passive";
       if(row.endpointField)row.endpointField.hidden=passive;
-      if(row.inputs.endpoints)row.inputs.endpoints.required=!passive;
+      for(const {input} of row.endpointItems)input.required=!passive;
       if(row.probeButton)row.probeButton.disabled=passive||!!model.busy||!!row.probing;
       if(row.probeResults)row.probeResults.hidden=true;
       row.probeGeneration=(row.probeGeneration||0)+1;
@@ -1981,34 +2077,21 @@ function addVPNManagedRow(model, data = {}) {
     };
     select.addEventListener("change",row.updateConnectionMode);
   }
-  const fields=model.access?[["id","节点 ID"],["ip","实际来源外网 IP"],["key","接入 KEY"]]:model.mesh?[["id","节点 ID"],["endpoints","外层端点（逗号分隔）"],["key","对端签发的身份校验 KEY"],["relay","允许作为中继"]]:[["username","用户名"],["password","密码"]];
+  const fields=model.access?[["id","节点 ID"],["ip","实际来源外网 IP"],["key","接入 KEY"]]:model.mesh?[["id","节点 ID"],["key","对端签发的身份校验 KEY"],["relay","允许作为中继"]]:[["username","用户名"],["password","密码"]];
   for(const [key,title] of fields){
     const label=document.createElement("label"),name=document.createElement("span"),input=document.createElement("input");
     localText(name,()=>t(title));input.type=key==="relay"?"checkbox":["password","key"].includes(key)?"password":"text";
     input.autocomplete=key==="password"?"new-password":"off";input.spellcheck=false;
     if(key==="relay")input.checked=!!data.relay;
-    else input.value=key==="endpoints"?(data.endpoints?.length?data.endpoints.join(", "):data.endpoint||""):data[key]||"";
+    else input.value=data[key]||"";
     if(key!=="relay")input.required=key==="key"?model.access&&!data.has_key:key!=="password"||!data.has_password;
     if(key==="password"){input.maxLength=1024;if(data.has_password)localAttr(input,"placeholder",()=>t("留空保留原密码"))}
     if(key==="key"){input.maxLength=64;if(data.has_key)localAttr(input,"placeholder",()=>t("留空保留原 KEY"))}
     if(key==="username"){input.maxLength=128;input.readOnly=!!data.has_password}
     if(key==="pool")input.placeholder="10.77.0.64/26";
-    if(key==="endpoints") {
-      input.placeholder="quic://192.0.2.10:8447, tcp://192.0.2.10:8447";
-      acceptExampleOnTab(input, input.placeholder, () => !model.busy);
-    }
     row.inputs[key]=input;
-    if (model.mesh && key === "endpoints") {
-      const field = document.createElement("div"), controls = document.createElement("div"), probe = document.createElement("button"), results = document.createElement("div");
-      field.className = "mesh-endpoint-field"; controls.className = "mesh-endpoint-controls";
-      input.id = "mesh-endpoints-" + (++vpnManagedRowSequence); label.htmlFor = input.id; label.append(name);
-      probe.type = "button"; probe.className = "secondary"; localText(probe, () => t("探测连通性"));
-      localAttr(probe, "aria-label", () => t("探测外层端点连通性"));
-      results.className = "mesh-endpoint-results"; results.hidden = true; results.setAttribute("role", "status"); results.setAttribute("aria-live", "polite");
-      row.endpointField = field; row.probeButton = probe; row.probeResults = results;
-      probe.addEventListener("click", () => probeVPNMeshRow(model, row));
-      controls.append(input, probe); field.append(label, controls); row.element.append(field);
-    } else if (key === "key") {
+    if (model.mesh && key === "id") label.className = "mesh-node-id";
+    if (key === "key") {
       const field = document.createElement("div"), actions = document.createElement("div"), show = document.createElement("button");
       actions.className = "mesh-key-actions"; label.append(name, input); field.append(label, actions);
       show.type = "button"; show.className = "secondary"; localText(show, () => t("显示 KEY"));
@@ -2036,10 +2119,10 @@ function addVPNManagedRow(model, data = {}) {
       row.element.append(field);
     } else { label.append(name,input); row.element.append(label); }
   }
-  if (model.mesh) for (const key of ["id", "endpoints", "key"]) row.inputs[key].addEventListener("input", () => {
-    row.probeGeneration = (row.probeGeneration || 0) + 1;
-    row.probeResults.hidden = true;
-  });
+  if (model.mesh) {
+    renderMeshEndpoints(model, row, data);
+    for (const key of ["id", "key"]) row.inputs[key].addEventListener("input", row.invalidateProbe);
+  }
   row.updateConnectionMode?.();
   row.legacyAddresses = data.ip && data.pool ? {ip:data.ip,pool:data.pool} : null;
   row.hasKey=!!data.has_key;
@@ -2073,12 +2156,11 @@ function appendMeshProbeFieldErrors(container, errors) {
 }
 async function probeVPNMeshRow(model, row) {
   if (model !== vpnManagedEditor || model.busy || row.probing || row.inputs.connect?.value === "passive" || !model.rows.includes(row)) return;
-  const id = row.inputs.id.value.trim(), raw = row.inputs.endpoints.value;
-  const endpoints = raw.split(/[,\n]/).map(value => value.trim()).filter(Boolean);
+  const id = row.inputs.id.value.trim(), endpoints = row.endpoints();
   const generation = row.probeGeneration || 0;
   const draftFields = JSON.stringify(meshProbeDraftFields(model));
   const current = () => model === vpnManagedEditor && model.rows.includes(row) && model.run === epoch &&
-    generation === (row.probeGeneration || 0) && id === row.inputs.id.value.trim() && raw === row.inputs.endpoints.value && draftFields === JSON.stringify(meshProbeDraftFields(model));
+    generation === (row.probeGeneration || 0) && id === row.inputs.id.value.trim() && JSON.stringify(endpoints) === JSON.stringify(row.endpoints()) && draftFields === JSON.stringify(meshProbeDraftFields(model));
   row.probeResults.replaceChildren(); row.probeResults.hidden = false;
   const message = render => { const text = document.createElement("p"); localText(text, render); row.probeResults.replaceChildren(); row.probeResults.append(text); };
   if (!id || !endpoints.length || endpoints.length > 8) {
@@ -2152,12 +2234,12 @@ $("vpn-managed-file-form").addEventListener("submit",async event=>{
   event.preventDefault();const model=vpnManagedEditor;if(!model||model.busy||event.submitter!==$("vpn-managed-file-save"))return;
   if(!model.rows.length&&!model.access&&!model.mesh){localText($("vpn-managed-file-status"),()=>t("至少保留一个条目。"));return}
   model.busy=configSaving=true;setConfigBusy(true);
-  for(const row of model.rows){for(const input of Object.values(row.inputs))input.disabled=true;row.removeButton.disabled=true;if(row.probeButton)row.probeButton.disabled=true}
+  for(const row of model.rows){for(const input of Object.values(row.inputs))input.disabled=true;row.removeButton.disabled=true;if(row.endpointField)row.endpointField.disabled=true;if(row.probeButton)row.probeButton.disabled=true}
   for(const id of ["vpn-managed-file-add","vpn-managed-file-save","vpn-managed-file-close"])$(id).disabled=true;
   try{
     const payload={field:model.entry.key,revision:model.file.revision||"",...(model.entry.managedFile?.path===model.file.path?{path:model.file.path}:{}),...(!model.file.revision?{create:true}:{})};
     if(model.access)payload.access=model.rows.map(({inputs:i,hasKey})=>({id:i.id.value.trim(),ip:i.ip.value.trim(),key:i.key.value.trim(),keep_key:hasKey&&!i.key.value.trim()}));
-    else if(model.mesh)payload.members=model.rows.map(({inputs:i,legacyAddresses,hasKey})=>({id:i.id.value.trim(),...(legacyAddresses||{}),...(i.connect.value!=="auto"?{connect:i.connect.value}:{}),endpoints:i.endpoints.value.split(/[,\n]/).map(v=>v.trim()).filter(Boolean),relay:i.relay.checked,key:i.key.value.trim(),keep_key:hasKey&&!i.key.value.trim()}));
+    else if(model.mesh)payload.members=model.rows.map(({inputs:i,legacyAddresses,hasKey,endpoints})=>({id:i.id.value.trim(),...(legacyAddresses||{}),...(i.connect.value!=="auto"?{connect:i.connect.value}:{}),endpoints:endpoints(),relay:i.relay.checked,key:i.key.value.trim(),keep_key:hasKey&&!i.key.value.trim()}));
     else payload.users=model.rows.map(({inputs:i,hasPassword})=>({username:i.username.value,password:i.password.value,keep_password:hasPassword&&!i.password.value}));
     const result=await api("vpn-server-files",{method:"PUT",body:JSON.stringify(payload)});
     if(model.run!==epoch||!configInputs.includes(model.entry))return;
@@ -2168,7 +2250,7 @@ $("vpn-managed-file-form").addEventListener("submit",async event=>{
     model.onSaved?.(result);
     notice(()=>t(result.live_applied?"接入授权已保存并在线生效，无需重启。":"文件已保存，请保存路径并应用配置。"));$("vpn-managed-file").close();
   }catch(error){if(model===vpnManagedEditor)localText($("vpn-managed-file-status"),()=>errorText(error))}
-  finally{model.busy=configSaving=false;setConfigBusy(serviceRestarting);for(const row of model.rows){for(const input of Object.values(row.inputs))input.disabled=false;row.removeButton.disabled=false;if(row.probeButton)row.probeButton.disabled=!!row.probing;row.updateConnectionMode?.()}for(const id of ["vpn-managed-file-add","vpn-managed-file-save","vpn-managed-file-close"])$(id).disabled=false}
+  finally{model.busy=configSaving=false;setConfigBusy(serviceRestarting);for(const row of model.rows){for(const input of Object.values(row.inputs))input.disabled=false;row.removeButton.disabled=false;if(row.endpointField)row.endpointField.disabled=false;if(row.probeButton)row.probeButton.disabled=!!row.probing;row.updateConnectionMode?.()}for(const id of ["vpn-managed-file-add","vpn-managed-file-save","vpn-managed-file-close"])$(id).disabled=false}
 });
 
 function renderVPNConfigFileControl(entry, editor) {

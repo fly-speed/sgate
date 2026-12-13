@@ -3,11 +3,12 @@ package vpn
 import (
 	"encoding/binary"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-// Each active IPv4 TCP four-tuple gets one turn per round. A single stream
-// still carries the records, preserving the wire format and per-flow order.
+// Each active IPv4 TCP four-tuple gets one turn per round. A stable lane
+// carries each flow, preserving the wire format and per-flow order.
 const meshTCPReserve = 64
 
 type meshFlowKey [12]byte
@@ -21,6 +22,7 @@ type meshFlow struct {
 
 type meshTCPQueue struct {
 	mu       sync.Mutex
+	shared   *atomic.Int32
 	windows  map[meshFlowKey]*meshWindow
 	limited  uint64
 	flows    map[meshFlowKey]*meshFlow
@@ -51,12 +53,19 @@ func (q *meshTCPQueue) push(p *overlayPacket) int {
 	k := meshTCPKey(p.data[:p.n])
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if p.transit {
+	if len(q.windows) != 0 {
 		q.confirmWindow(p.data[:p.n], k)
 	}
 	f := q.flows[k]
 	// Reserve limited admission for newly active flows even at bulk saturation.
-	if q.count >= meshTCPQueueSize && (f != nil || q.count >= meshTCPQueueSize+meshTCPReserve) {
+	depth := q.count + 1
+	if q.shared != nil {
+		depth = int(q.shared.Add(1))
+	}
+	if depth > meshTCPQueueSize && (f != nil || depth > meshTCPQueueSize+meshTCPReserve) {
+		if q.shared != nil {
+			q.shared.Add(-1)
+		}
 		return 0
 	}
 	if f == nil {
@@ -93,7 +102,7 @@ func (q *meshTCPQueue) push(p *overlayPacket) int {
 		default:
 		}
 	}
-	return q.count
+	return depth
 }
 
 func (q *meshTCPQueue) pop(out []*overlayPacket) int {
@@ -160,6 +169,9 @@ func (q *meshTCPQueue) take(out []*overlayPacket, stream *meshTCPStream) int {
 		}
 	}
 	q.count -= n
+	if q.shared != nil {
+		q.shared.Add(-int32(n))
+	}
 	return n
 }
 

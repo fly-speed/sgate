@@ -3589,7 +3589,9 @@ test("mesh editor reopens its saved draft and rejects manually changed paths", a
  let saved;context.api=async(path,options)=>{if(!options)return {path:""};saved=JSON.parse(options.body);return {path:"/config/members-1.json",revision:"v1"}};
  await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
  const row=vm.runInContext('vpnManagedEditor.rows[0]',context);
- for(const [key,value] of Object.entries({id:"server-a",endpoints:"quic://192.0.2.10:8447, tcp://192.0.2.10:8447"}))row.inputs[key].value=value;
+ row.inputs.id.value="server-a";
+ row.endpointItems[0].input.listeners.paste({preventDefault(){},clipboardData:{getData:()=>"quic://192.0.2.10:8447, tcp://192.0.2.10:8447"}});
+ assert.equal(row.endpointItems.length,2);
  row.inputs.relay.checked=true;
  await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){},submitter:elements.get("vpn-managed-file-save")});
  assert.equal(saved.create,true);assert.deepEqual(saved.members,[{id:"server-a",connect:"active",endpoints:["quic://192.0.2.10:8447","tcp://192.0.2.10:8447"],relay:true,key:"",keep_key:false}]);
@@ -3828,6 +3830,35 @@ async function meshProbeEditorPage() {
  return {...state,row:vm.runInContext('vpnManagedEditor.rows[0]',context)};
 }
 
+test("mesh endpoint rows add, remove and probe in order without saving",async()=>{
+ const {context,row}=await meshProbeEditorPage();
+ const items=row.endpointItems, add=row.endpointField.children[2].children[0];
+ assert.deepEqual(Array.from(items,x=>x.input.value),["quic://192.0.2.20:8447","tcp://192.0.2.20:8447"]);
+ const calls=[];
+ context.api=async(path,options)=>{calls.push([path,JSON.parse(options.body).endpoints]);return {results:[]}};
+ row.probeResults.hidden=false;
+ add.listeners.click();
+ assert.equal(items.length,3);
+ assert.equal(items[2].input.focused,true);
+ assert.equal(row.probeResults.hidden,true);
+ items[2].input.value="udp://192.0.2.20:8448";
+ let removed=false;
+ items[0].line.remove=()=>{removed=true};
+ items[0].remove.listeners.click();
+ assert.ok(removed);
+ assert.equal(items.length,2);
+ await row.probeButton.listeners.click();
+ assert.deepEqual(calls,[["vpn-mesh-probe",["tcp://192.0.2.20:8447","udp://192.0.2.20:8448"]]]);
+ for(let i=0;i<6;i++)add.listeners.click();
+ assert.equal(add.disabled,true);
+ items[0].input.listeners.paste({preventDefault(){},clipboardData:{getData:()=>"a,b"}});
+ assert.equal(items.length,8);
+ assert.equal(items[0].input.value,"tcp://192.0.2.20:8447");
+ row.inputs.connect.value="passive";
+ row.inputs.connect.listeners.change();
+ assert.ok(items.every(x=>!x.input.required));
+});
+
 test("mesh endpoint probe uses member drafts and certificates without saving and translates results",async()=>{
  const {context,row}=await meshProbeEditorPage();
  const edits=vm.runInContext('JSON.stringify(configEdits())',context),calls=[];
@@ -3924,11 +3955,11 @@ test("wizard Tab accepts concrete examples as drafts without blocking navigation
 
 test("mesh endpoint Tab accepts its example, invalidates probes and only saves on explicit submit",async()=>{
  const {context,row,elements}=await meshProbeEditorPage();
- const model=vm.runInContext('vpnManagedEditor',context),input=row.inputs.endpoints;
+ const model=vm.runInContext('vpnManagedEditor',context),input=row.endpointItems[0].input;
  let saved;context.api=async(path,options)=>{saved=[path,JSON.parse(options.body)];return {path:"members.json",revision:"r2"}};
  input.value="";row.probeResults.hidden=false;const generation=row.probeGeneration||0;
  let prevented=false;input.listeners.keydown({key:"Tab",preventDefault(){prevented=true}});
- assert.equal(input.value,"quic://192.0.2.10:8447, tcp://192.0.2.10:8447");
+ assert.equal(input.value,"quic://192.0.2.10:8447");
  assert.equal(prevented,false);assert.equal(row.probeResults.hidden,true);assert.equal(row.probeGeneration,generation+1);
  assert.equal(saved,undefined,"Tab does not probe or save");
  input.value="quic://198.51.100.10:9447";input.listeners.keydown({key:"Tab"});assert.equal(input.value,"quic://198.51.100.10:9447");
@@ -3937,7 +3968,7 @@ test("mesh endpoint Tab accepts its example, invalidates probes and only saves o
  assert.equal(row.inputs.key.listeners.keydown,undefined,"retained KEY hints must not become credentials");
  input.listeners.keydown({key:"Tab"});
  await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){},submitter:elements.get("vpn-managed-file-save")});
- assert.equal(saved[0],"vpn-server-files");assert.deepEqual(saved[1].members[0].endpoints,["quic://192.0.2.10:8447","tcp://192.0.2.10:8447"]);
+ assert.equal(saved[0],"vpn-server-files");assert.deepEqual(saved[1].members[0].endpoints,["quic://192.0.2.10:8447","tcp://192.0.2.20:8447"]);
 });
 
 for(const field of ["vpn-mesh-access-file","vpn-mesh-members-file"]) test(`${field} explicitly reveals saved KEY and clears it on close`,async()=>{
@@ -4205,9 +4236,9 @@ test("passive mesh peers need no endpoint and preserve mutual identity keys on r
  };
  await vm.runInContext('openVPNManagedFile(configInputs[0])',context);
  const row=vm.runInContext('vpnManagedEditor.rows[0]',context);
- assert.equal(row.inputs.connect.value,"passive");assert.equal(row.endpointField.hidden,true);assert.equal(row.inputs.endpoints.required,false);assert.equal(row.probeButton.disabled,true);
+ assert.equal(row.inputs.connect.value,"passive");assert.equal(row.endpointField.hidden,true);assert.equal(row.endpointItems[0].input.required,false);assert.equal(row.probeButton.disabled,true);
  await row.probeButton.listeners.click();assert.equal(probes,0);
- row.inputs.connect.value="active";row.inputs.connect.listeners.change();assert.equal(row.endpointField.hidden,false);assert.equal(row.inputs.endpoints.required,true);
+ row.inputs.connect.value="active";row.inputs.connect.listeners.change();assert.equal(row.endpointField.hidden,false);assert.equal(row.endpointItems[0].input.required,true);
  row.inputs.connect.value="passive";row.inputs.connect.listeners.change();
  await elements.get("vpn-managed-file-form").listeners.submit({preventDefault(){},submitter:elements.get("vpn-managed-file-save")});
  assert.deepEqual(saved.members,[{id:"server-a",connect:"passive",endpoints:[],relay:false,key:"",keep_key:true}]);

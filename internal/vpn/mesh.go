@@ -26,6 +26,7 @@ func (h meshHello) heartbeatInterval() time.Duration {
 }
 
 type meshHello struct {
+	SplitTCP       bool                      `json:"split_tcp_v1,omitempty"`
 	TCPStream      bool                      `json:"tcp_stream,omitempty"`
 	Preference     bool                      `json:"preference,omitempty"`
 	SelectionNonce string                    `json:"selection_nonce,omitempty"`
@@ -62,6 +63,8 @@ type meshNetwork struct {
 // MeshTrafficSnapshot counts IP payload on a direct neighbor link, excluding probes
 // and control traffic. A new generation starts when that link reconnects.
 type MeshTrafficSnapshot struct {
+	TCPLanes        int               `json:"tcp_lanes,omitempty"`
+	TCPLaneTX       []uint64          `json:"tcp_lane_tx,omitempty"`
 	QUIC            *MeshQUICSnapshot `json:"quic,omitempty"`
 	ACKsCoalesced   uint64            `json:"tcp_acks_coalesced,omitempty"`
 	TCPStream       bool              `json:"tcp_stream,omitempty"`
@@ -193,9 +196,18 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 				snapshot.Traffic.ACKsCoalesced = p.acksCoalesced.Load()
 				snapshot.Traffic.TCPQueueDrops = p.drops.Load()
 				snapshot.Traffic.TCPQueuePeak = p.peak.Load()
-				snapshot.Traffic.TCPQueueDepth, snapshot.Traffic.TCPNextWaitUS, snapshot.Traffic.TCPWindowLimits = p.queue.state()
-				snapshot.Traffic.TCPCE = p.ceMarks.Load()
-				snapshot.Traffic.TCPTX = p.tx.Load()
+				for _, lane := range p.streams() {
+					t := snapshot.Traffic
+					depth, wait, limited := lane.queue.state()
+					t.TCPQueueDepth += depth
+					t.TCPNextWaitUS = max(t.TCPNextWaitUS, wait)
+					t.TCPWindowLimits += limited
+					t.TCPCE += lane.ceMarks.Load()
+					tx := lane.tx.Load()
+					t.TCPTX += tx
+					t.TCPLanes++
+					t.TCPLaneTX = append(t.TCPLaneTX, tx)
+				}
 				snapshot.Traffic.TCPRX = p.rx.Load()
 			}
 			snapshot.Transport = route.link.wire
@@ -358,7 +370,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 		return false
 	}
 	st.SetDeadline(time.Now().Add(8 * time.Second))
-	h := meshHello{TCPStream: c.wire == "quic", Preference: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
+	h := meshHello{SplitTCP: c.wire == "quic", TCPStream: c.wire == "quic", Preference: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
 	if h.SelectionNonce == "" {
 		return false
 	}
@@ -466,7 +478,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 	l.meshQUIC = c.metrics
 	if h.TCPStream && remote.TCPStream {
 		stage = "tcp_stream_negotiation"
-		l.meshTCP, e = openMeshTCPStream(ctx, c.connection, dial)
+		l.meshTCP, e = openMeshTCPStream(ctx, c.connection, dial, h.SplitTCP && remote.SplitTCP)
 		if e != nil {
 			return false
 		}
@@ -693,10 +705,10 @@ func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte) {
 			s.cfg.Stats.drops.Add(1)
 			return
 		}
-		var downstream *meshTCPQueue
+		var downstream *meshTCPStream
 		if len(p) >= 40 && p[9] == 6 {
 			if rev, ok := s.mesh.route(origin.ID); ok && rev.next == n.ID && rev.link.meshTCP != nil && rev.link.meshQUIC != nil && rev.link.meshQUIC.rtt.Load() >= 20000 {
-				downstream = rev.link.meshTCP.queue
+				downstream = rev.link.meshTCP
 			}
 		}
 		if !route.link.forwardPacket(p, true, downstream) {
@@ -706,6 +718,14 @@ func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte) {
 	}
 
 	if dst == local.IP {
+		// A download served by this host has no forwarding hop to bound
+		// its backlog. Apply the same feedback before handing the reverse
+		// SYN/ACKs to TUN, only for direct peer hosts on WAN QUIC links.
+		if src == origin.IP && origin.ID == n.ID && s.mesh != nil && len(p) >= 40 && len(p) <= 80 && p[0] == 0x45 && p[9] == 6 && 20+int(p[32]>>4)*4 == len(p) {
+			if rev, ok := s.mesh.route(origin.ID); ok && rev.next == n.ID && rev.link.meshTCP != nil && rev.link.meshQUIC != nil && rev.link.meshQUIC.rtt.Load() >= 20000 {
+				rev.link.meshTCP.selectLane(p, true).queue.limitWindow(p)
+			}
+		}
 		if host != nil {
 			*host = append(*host, p)
 			return

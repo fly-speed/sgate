@@ -57,3 +57,33 @@ the extra slots. See sys_conn_oob_test.go.
 Above 40 MTUs in CUBIC congestion avoidance on WAN paths, a depleted
 pacer can wait for up to five additional MTUs of credit (at most 5 ms).
 This does not delay previously earned credit or apply in loss recovery.
+
+For CUBIC transfers with minimum RTT >= 20 ms, wan_pacing.go estimates
+the ACKed delivery rate over windows of at least 400 ms and three minimum
+RTTs. After two consecutive samples of at least 800 KiB/s,
+the pacer limits the normal CUBIC pacing
+rate to 102.5% of the filtered estimate. This is a ceiling only. Samples
+below that threshold, gaps over one second, retransmission timeouts with
+retransmission and migration clear the estimate. A depleted large-window
+bucket with this estimate can accumulate up to ten extra MTUs of credit
+(at most 9 ms) for batched sends in congestion avoidance. No wire format or CUBIC loss response changes are required.
+See internal/congestion/wan_pacing_test.go.
+
+For a recent short loss burst, if the smoothed RTT is still elevated at
+three quiet RTTs, retain the sample for up to six quiet RTTs (still subject
+to the existing one-second gap and two-second sample age limits). At four
+to six quiet RTTs with smoothed RTT at most 1.5 times the minimum and a
+prior delivered BDP of at least 24 MTUs, permit an ACK-clocked probe to
+75% of that BDP. The regular target still requires RTT within 4/3 of the
+minimum. See TestBurstRecoveryWaitsForDelayedACKs.
+
+When RTT has settled within 4/3 of the minimum, ACKs contributing to
+recovery also count towards the next delivery sample. A complete new
+sample retires the old loss episode. A new loss before that resets the
+sampling interval. See TestBurstRecoveryRefreshesAfterCleanDelivery.
+
+On WAN CUBIC paths, during slow start, cap pacing at 150% of ACKed
+delivery measured over two minimum RTTs when the sample is at least
+512 KiB/s. Limit nominal burst credit to 12 packets in large-window
+congestion avoidance and 4 during recovery. Timer granularity can impose
+a higher minimum. See TestWANStartupPaceAndBurst.

@@ -27,6 +27,7 @@ type cubicSender struct {
 	clock           Clock
 
 	reno     bool
+	wan      wanPacing
 	delivery deliveryPacing
 	burst    burstRecovery
 
@@ -111,6 +112,15 @@ func newCubicSender(
 	}
 	c.pacer = newPacer(func() Bandwidth {
 		bw := c.BandwidthEstimate()
+		if c.InSlowStart() && c.wan.ramp != 0 {
+			// Grow by at most 50% per two RTTs once there is a delivery
+			// estimate. Leave the congestion window and loss response intact.
+			bw = min(bw, c.wan.ramp*6/5)
+		}
+		if rate := c.wan.rate; rate != 0 {
+			// Pacer adds 25%; leave 2.5% headroom over recent delivery.
+			bw = min(bw, rate*82/100)
+		}
 		if limit := c.delivery.limit; limit != 0 {
 			// newPacer adds 25% headroom. Apply the delivery ceiling after that gain.
 			return min(bw, limit*4/5)
@@ -148,6 +158,10 @@ func (c *cubicSender) pacingTarget() protocol.ByteCount {
 		// On higher-BDP WAN transfers let a drained bucket earn
 		// a GSO batch. Never delay earned credit or loss recovery.
 		if !c.reno && c.congestionWindow > 40*mtu && c.rttStats.MinRTT() >= 20*time.Millisecond && !c.InSlowStart() && !c.InRecovery() {
+			if c.wan.rate != 0 {
+				// Amortize timer wakeups when a delivery ceiling is active.
+				return mtu + min(10*mtu, protocol.ByteCount(c.pacer.adjustedBandwidth()*9/1000))
+			}
 			return mtu + min(5*mtu, protocol.ByteCount(c.pacer.adjustedBandwidth()/200))
 		}
 		if c.batchWAN() {
@@ -187,8 +201,15 @@ func (c *cubicSender) OnPacketSent(
 		c.pacer.burstPackets = maxBurstSizePackets
 		if c.delivery.limit != 0 {
 			c.pacer.burstPackets = 4
+		} else if c.rttStats.MinRTT() >= 20*time.Millisecond && c.InRecovery() {
+			// Avoid dumping accumulated pacing credit immediately after loss.
+			c.pacer.burstPackets = 4
 		} else if c.batchWAN() {
 			c.pacer.burstPackets = 7
+		} else if c.rttStats.MinRTT() >= 20*time.Millisecond && !c.InSlowStart() {
+			// Keep the bucket large enough for the largest batching target
+			// (11 MTUs), without spending 18 MTUs on a single delayed ACK.
+			c.pacer.burstPackets = 12
 		} else if c.rttStats.SmoothedRTT() >= 20*time.Millisecond {
 			c.pacer.burstPackets = 18
 		}
@@ -235,6 +256,10 @@ func (c *cubicSender) OnPacketAcked(
 	var target protocol.ByteCount
 	if !c.reno {
 		target = c.burst.ack(eventTime, ackedBytes, c.maxDatagramSize, c.rttStats.MinRTT(), c.rttStats.SmoothedRTT())
+		c.wan.ack(eventTime, ackedBytes, c.rttStats.MinRTT())
+		if c.InSlowStart() {
+			c.wan.startup(eventTime, ackedBytes, c.rttStats.MinRTT())
+		}
 		c.delivery.ack(eventTime, ackedBytes, c.maxDatagramSize, c.rttStats.MinRTT())
 	}
 	c.largestAckedPacketNumber = max(ackedPacketNumber, c.largestAckedPacketNumber)
@@ -348,6 +373,7 @@ func (c *cubicSender) OnRetransmissionTimeout(packetsRetransmitted bool) {
 	if !packetsRetransmitted {
 		return
 	}
+	c.wan = wanPacing{}
 	c.burst = burstRecovery{}
 	c.hybridSlowStart.Restart()
 	c.cubic.Reset()
@@ -358,6 +384,7 @@ func (c *cubicSender) OnRetransmissionTimeout(packetsRetransmitted bool) {
 // OnConnectionMigration is called when the connection is migrated (?)
 func (c *cubicSender) OnConnectionMigration() {
 	c.delivery = deliveryPacing{}
+	c.wan = wanPacing{}
 	c.burst = burstRecovery{}
 	c.hybridSlowStart.Restart()
 	c.largestSentPacketNumber = protocol.InvalidPacketNumber

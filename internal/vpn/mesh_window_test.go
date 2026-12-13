@@ -7,6 +7,11 @@ import (
 )
 
 func TestMeshWindow(t *testing.T) {
+	t.Run("direct", func(t *testing.T) { testMeshWindow(t, false) })
+	t.Run("relay", func(t *testing.T) { testMeshWindow(t, true) })
+}
+
+func testMeshWindow(t *testing.T, transit bool) {
 	q := newMeshTCPQueue()
 	syn := append(meshTestACK(0), 3, 3, 7, 0)
 	syn[32], syn[33] = 0x60, 2
@@ -18,7 +23,7 @@ func TestMeshWindow(t *testing.T) {
 		t.Fatal("SYN not tracked")
 	}
 	b.n = 44
-	b.transit = true
+	b.transit = transit
 	b.data[32], b.data[33] = 0x60, 0x12
 	copy(b.data[40:], syn[40:])
 	binary.BigEndian.PutUint32(b.data[28:], 124)

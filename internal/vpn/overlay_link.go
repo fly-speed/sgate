@@ -120,7 +120,7 @@ func (l *overlayLink) send(p []byte) bool {
 func (l *overlayLink) sendPacket(p []byte, transit bool) bool {
 	return l.forwardPacket(p, transit, nil)
 }
-func (l *overlayLink) forwardPacket(p []byte, transit bool, downstream *meshTCPQueue) bool {
+func (l *overlayLink) forwardPacket(p []byte, transit bool, downstream *meshTCPStream) bool {
 	if len(p) > 1500 {
 		return false
 	}
@@ -141,7 +141,7 @@ func (l *overlayLink) forwardPacket(p []byte, transit bool, downstream *meshTCPQ
 		copy(packet.data[:], p)
 	}
 	if downstream != nil {
-		downstream.limitWindow(packet.data[:packet.n])
+		downstream.selectLane(packet.data[:packet.n], true).queue.limitWindow(packet.data[:packet.n])
 	}
 	if l.meshTCP != nil && len(p) >= 20 && p[0]>>4 == 4 && p[9] == 6 && !tcpACKOnly(p) {
 		// An outbound SYN may have a SYN-ACK arriving on the
@@ -194,13 +194,13 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 	var receiveMu sync.Mutex
 	var wg sync.WaitGroup
 	wg.Add(3)
-	if l.meshTCP != nil {
-		defer l.meshTCP.drain()
+	for _, lane := range l.meshTCP.streams() {
+		defer lane.drain()
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer l.conn.CloseWithError(0, "mesh TCP sender stopped")
-			if err := l.meshTCP.send(l, mtu); err != nil {
+			if err := lane.send(l, mtu); err != nil {
 				l.noteEnd("tcp_stream_send", err)
 			}
 		}()
@@ -448,12 +448,12 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 			}
 			clear(packetStorage[:])
 		}
-		if l.meshTCP != nil {
+		for _, lane := range l.meshTCP.streams() {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				defer l.conn.CloseWithError(0, "mesh TCP receiver stopped")
-				if err := l.meshTCP.receive(consume); err != nil {
+				if err := lane.receive(consume); err != nil {
 					l.noteEnd("tcp_stream_receive", err)
 				}
 			}()

@@ -94,3 +94,33 @@ func TestBurstEarlyBound(t *testing.T) {
 	require.EqualValues(t, 9000, b.ack(now.Add(175*time.Millisecond), 1200, 1200, r, r))
 	require.EqualValues(t, 18000, b.ack(now.Add(180*time.Millisecond), 1200, 1200, r, r))
 }
+
+func TestBurstRecoveryWaitsForDelayedACKs(t *testing.T) {
+	now := time.Now()
+	const base = 40 * time.Millisecond
+	const rtt = 60 * time.Millisecond
+	b := burstRecovery{sample: now, firstLoss: now, lastLoss: now, lost: 5000, bdp: 40000}
+	require.Zero(t, b.ack(now.Add(3*rtt), 1200, 1200, base, rtt))
+	require.EqualValues(t, 30000, b.ack(now.Add(4*rtt), 1200, 1200, base, rtt))
+	x := b
+	require.EqualValues(t, 40000, x.ack(now.Add(5*rtt), 1200, 1200, base, base))
+	x = b
+	x.bdp = 16000
+	require.Zero(t, x.ack(now.Add(5*rtt), 1200, 1200, base, rtt))
+	require.Zero(t, b.ack(now.Add(5*rtt), 1200, 1200, base, rtt+time.Millisecond))
+	require.Zero(t, b.ack(now.Add(7*rtt), 1200, 1200, base, rtt))
+	require.Zero(t, b.bdp)
+}
+
+func TestBurstRecoveryRefreshesAfterCleanDelivery(t *testing.T) {
+	now := time.Now()
+	const r = 40 * time.Millisecond
+	b := burstRecovery{sample: now, firstLoss: now, lastLoss: now, lost: 6000, bdp: 40000}
+	for i := 3; i <= 10; i++ {
+		require.EqualValues(t, 40000, b.ack(now.Add(time.Duration(i)*r), 30000, 1200, r, r))
+	}
+	require.True(t, b.lastLoss.IsZero())
+	require.EqualValues(t, 30000, b.bdp)
+	b.loss(now.Add(20*r), 5000)
+	require.EqualValues(t, 30000, b.ack(now.Add(23*r), 1200, 1200, r, r))
+}
