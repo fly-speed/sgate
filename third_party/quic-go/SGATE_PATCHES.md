@@ -116,3 +116,10 @@ errors for actual GSO writes. The connection loop arms its timer just
 before waiting. Receive notifications track empty-to-nonempty transitions,
 with a rearm after partial reads. Serialized stream writes reuse a
 deadline timer and only signal deadline changes to pending writers.
+
+When the sustained delivery reference from the last four seconds is
+more than 5% above the filtered rate, follow positive delivery samples
+halfway toward that reference, with at most 5% growth per interval.
+The sender still requires actual delivery above the filter, and remains
+subject to the window, pacing, and recovery checks. See
+TestWANRateCatchupRequiresDelivery and TestWANDeepCutbackReplay.

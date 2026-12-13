@@ -61,6 +61,11 @@ func (w *wanPacing) ack(now time.Time, n protocol.ByteCount, base time.Duration)
 		// ACK compression in the second interval should not dictate
 		// the entire initial rate. Leave room for startup growth.
 		w.rate = min(sample, w.first*5/4)
+	} else if sample > w.rate && w.peak > w.rate+w.rate/20 && now.Sub(w.peakAt) <= 4*time.Second {
+		// A deep cutback can leave the pacing ceiling far below a
+		// recently sustained rate. Follow actual increases faster up to
+		// that rate. A compressed ACK train can add at most 5% per sample.
+		w.rate += min(sample-w.rate, w.peak-w.rate, w.rate/10) / 2
 	} else if skipDip && sample < w.rate && sample >= w.rate*3/4 {
 		return
 	} else {

@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go/internal/protocol"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -161,4 +163,14 @@ func TestWANLimitedRecoveryPace(t *testing.T) {
 	require.EqualValues(t, 1050000, c.pacer.adjustedBandwidth())
 	c.wan.start = now.Add(5 * time.Second)
 	require.EqualValues(t, 1012500, c.pacer.adjustedBandwidth())
+}
+
+func TestWANRateCatchupRequiresDelivery(t *testing.T) {
+	now := time.Now()
+	const base = 45 * time.Millisecond
+	for _, tc := range []struct{ sample, want int64 }{{1000000, 1000000}, {1080000, 1040000}, {2000000, 1050000}, {900000, 975000}} {
+		w := wanPacing{start: now, peakAt: now, first: 1000000 * BytesPerSecond, rate: 1000000 * BytesPerSecond, peak: 1250000 * BytesPerSecond}
+		w.ack(now.Add(500*time.Millisecond), protocol.ByteCount(tc.sample/2), base)
+		require.EqualValues(t, tc.want, int64(w.rate/BytesPerSecond))
+	}
 }
