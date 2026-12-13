@@ -14,6 +14,7 @@ func meshTestACK(ack uint32) []byte {
 	binary.BigEndian.PutUint16(p[20:22], 35000)
 	binary.BigEndian.PutUint16(p[22:24], 8000)
 	p[33] = 0x10
+	binary.BigEndian.PutUint16(p[34:], 4096)
 	binary.BigEndian.PutUint32(p[28:32], ack)
 	p[10], p[11], p[36], p[37] = 0, 0, 0, 0
 	binary.BigEndian.PutUint16(p[10:12], testChecksum(p[:20]))
@@ -166,5 +167,34 @@ func TestMeshACKRecoverySignalsNeverCoalesced(t *testing.T) {
 		if n := len(coalesceMeshACKs([][]byte{a, b})); n != 2 {
 			t.Fatal("recovery signal discarded", n)
 		}
+	}
+}
+
+func TestMeshACKInterleaved(t *testing.T) {
+	for _, count := range []int{2, 3} {
+		var batch [][]byte
+		for i := 0; i < 15; i++ {
+			p := meshTestACK(uint32(i+1) * 1000)
+			p[20] = byte(i % count)
+			batch = append(batch, p)
+		}
+		want := append([][]byte(nil), batch[len(batch)-count:]...)
+		got := coalesceMeshACKs(batch)
+		if len(got) != count {
+			t.Fatal("flow count", len(got))
+		}
+		for i := range got {
+			if !bytes.Equal(got[i], want[i]) {
+				t.Fatal("flow reordered")
+			}
+		}
+	}
+	a, b, c := meshTestACK(100), meshTestACK(200), meshTestACK(300)
+	binary.BigEndian.PutUint16(b[34:], 0)
+	if meshACKBatchable(b) {
+		t.Fatal("zero window must be immediate")
+	}
+	if got := coalesceMeshACKs([][]byte{a, b, c}); len(got) != 2 || !bytes.Equal(got[0], b) {
+		t.Fatal("zero window lost")
 	}
 }

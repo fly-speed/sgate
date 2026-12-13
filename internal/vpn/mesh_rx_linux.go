@@ -19,14 +19,28 @@ type meshBatchSocket struct {
 	window  meshReadWindow
 }
 
+func (*meshBatchSocket) MeshReadBatchSize() int { return 32 }
+
 func (s *meshBatchSocket) ReadBatch(ms []ip4.Message, flags int) (int, error) {
-	if d := s.window.delay(s.metrics.Load()); d > 0 {
+	m := s.metrics.Load()
+	if d := s.window.delay(m); d > 0 {
 		time.Sleep(d)
 	}
 	n, err := s.reader.ReadBatch(ms, flags)
 	size := 0
 	if n > 0 && err == nil {
-		size = ms[0].N
+		if m != nil {
+			m.readBatches.Add(1)
+			m.readMessages.Add(uint64(n))
+		}
+		// A leading transport ACK need not break a burst of data.
+		// Require at least one bulk datagram; ACK-only reads stay immediate.
+		for _, msg := range ms[:n] {
+			size = max(size, msg.N)
+			if size >= 1000 {
+				break
+			}
+		}
 	}
 	s.window.observe(time.Now(), n, len(ms), size)
 	return n, err

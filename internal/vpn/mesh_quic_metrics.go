@@ -14,6 +14,8 @@ import (
 var meshPendingQUICMetrics sync.Map
 
 type meshQUICMetrics struct {
+	localSYN                                                            atomic.Bool
+	readBatches, readMessages, ackTimers, ackBatches                    atomic.Uint64
 	streamRX                                                            atomic.Pointer[atomic.Uint64]
 	datagramPackets, datagramFrames                                     atomic.Uint64
 	reorderThreshold, reorderLoss, timeLoss                             atomic.Uint64
@@ -25,6 +27,10 @@ type meshQUICMetrics struct {
 }
 
 type MeshQUICSnapshot struct {
+	ReadBatches         uint64 `json:"socket_read_batches,omitempty"`
+	ReadMessages        uint64 `json:"socket_read_messages,omitempty"`
+	ACKTimers           uint64 `json:"tcp_ack_timers,omitempty"`
+	ACKBatches          uint64 `json:"tcp_ack_batches,omitempty"`
 	DatagramPackets     uint64 `json:"datagram_packets_sent"`
 	DatagramFrames      uint64 `json:"datagram_frames_sent"`
 	ReorderingThreshold uint64 `json:"packet_reordering_threshold"`
@@ -57,7 +63,9 @@ func (m *meshQUICMetrics) snapshot() *MeshQUICSnapshot {
 	if m.cubic.Load() {
 		algorithm = "cubic"
 	}
-	return &MeshQUICSnapshot{DatagramPackets: m.datagramPackets.Load(), DatagramFrames: m.datagramFrames.Load(), CongestionControl: algorithm, ReorderingThreshold: m.reorderThreshold.Load(), ReorderingLoss: m.reorderLoss.Load(), TimeLoss: m.timeLoss.Load(), GSO: m.gso.Load(), ECNCE: m.ecnCE.Load(), ECNState: m.ecnState.Load(), CWND: m.cwnd.Load(), InFlight: m.inflight.Load(), PeakCWND: m.peakCWND.Load(), PeakInFlight: m.peakInFlight.Load(), RTTUS: m.rtt.Load(), MinRTTUS: m.minRTT.Load(), LatestRTTUS: m.latestRTT.Load(), MTU: m.mtu.Load(), Sent: m.sent.Load(), Acked: m.acked.Load(), Lost: m.lost.Load(), PTO: m.pto.Load(), FlowBlocked: m.flowBlocked.Load()}
+	return &MeshQUICSnapshot{
+		ReadBatches: m.readBatches.Load(), ReadMessages: m.readMessages.Load(), ACKTimers: m.ackTimers.Load(), ACKBatches: m.ackBatches.Load(),
+		DatagramPackets: m.datagramPackets.Load(), DatagramFrames: m.datagramFrames.Load(), CongestionControl: algorithm, ReorderingThreshold: m.reorderThreshold.Load(), ReorderingLoss: m.reorderLoss.Load(), TimeLoss: m.timeLoss.Load(), GSO: m.gso.Load(), ECNCE: m.ecnCE.Load(), ECNState: m.ecnState.Load(), CWND: m.cwnd.Load(), InFlight: m.inflight.Load(), PeakCWND: m.peakCWND.Load(), PeakInFlight: m.peakInFlight.Load(), RTTUS: m.rtt.Load(), MinRTTUS: m.minRTT.Load(), LatestRTTUS: m.latestRTT.Load(), MTU: m.mtu.Load(), Sent: m.sent.Load(), Acked: m.acked.Load(), Lost: m.lost.Load(), PTO: m.pto.Load(), FlowBlocked: m.flowBlocked.Load()}
 }
 
 func meshQUICTracer(ctx context.Context, _ logging.Perspective, _ quic.ConnectionID) *logging.ConnectionTracer {

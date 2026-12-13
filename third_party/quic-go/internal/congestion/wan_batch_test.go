@@ -1,0 +1,56 @@
+package congestion
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestWANBatchBudget(t *testing.T) {
+	for _, cubic := range []bool{true, false} {
+		s := newTestCubicSender(cubic)
+		c := s.sender
+		s.rttStats.UpdateRTT(60*time.Millisecond, 0)
+		mtu := c.maxDatagramSize
+		c.congestionWindow = 20 * mtu
+		c.pacer.lastSentTime = time.Now()
+		c.pacer.budgetAtLastSent = 0
+		require.Equal(t, mtu, c.pacingTarget())
+		c.slowStartThreshold = c.congestionWindow
+		require.Equal(t, cubic, c.batchWAN())
+		if !cubic {
+			continue
+		}
+		single := c.pacer.TimeUntilSend()
+		next := c.TimeUntilSend(0)
+		require.True(t, next.After(single))
+		require.LessOrEqual(t, next.Sub(single), 7*time.Millisecond)
+		require.True(t, c.HasPacingBudget(next))
+		c.OnPacketSent(next, 0, 1, mtu, true)
+		require.EqualValues(t, 7, c.pacer.burstPackets)
+		c.largestAckedPacketNumber, c.largestSentAtLastCutback = 1, 2
+		require.False(t, c.batchWAN())
+		c.congestionWindow = 5 * mtu
+		c.largestAckedPacketNumber = 3
+		require.False(t, c.batchWAN())
+	}
+}
+
+func TestWANLargeBatchBound(t *testing.T) {
+	s := newTestCubicSender(true)
+	c := s.sender
+	s.rttStats.UpdateRTT(50*time.Millisecond, 0)
+	mtu := c.maxDatagramSize
+	c.congestionWindow = 64 * mtu
+	c.slowStartThreshold = c.congestionWindow
+	c.pacer.lastSentTime = time.Now()
+	c.pacer.budgetAtLastSent = 0
+	require.Greater(t, c.pacingTarget(), mtu)
+	require.LessOrEqual(t, c.TimeUntilSend(0).Sub(c.pacer.TimeUntilSend()), 5*time.Millisecond)
+	c.pacer.budgetAtLastSent = mtu
+	require.Equal(t, mtu, c.pacingTarget())
+	c.pacer.budgetAtLastSent = 0
+	c.largestAckedPacketNumber, c.largestSentAtLastCutback = 2, 3
+	require.Equal(t, mtu, c.pacingTarget())
+}

@@ -11,8 +11,13 @@ import (
 // introduced. Duplicate ACK/SACK and window-only updates remain untouched.
 // Fewer tiny QUIC DATAGRAMs also leave room for transport ACKs and heartbeats.
 func coalesceMeshACKs(packets [][]byte) [][]byte {
-	if len(packets) > reliableBatchPackets {
+	if len(packets) < 2 || len(packets) > reliableBatchPackets {
 		return packets
+	}
+	if len(packets) >= 3 {
+		if n := advancingMeshACKs(packets); n != 0 {
+			return packets[:n]
+		}
 	}
 	var skip [reliableBatchPackets]bool
 	for i, p := range packets {
@@ -47,6 +52,43 @@ func coalesceMeshACKs(packets [][]byte) [][]byte {
 	return out
 }
 
+// Most receive bursts contain one or two interleaved downloads. Keep
+// only the final ACK of each strictly advancing flow, in arrival order.
+// Do not touch the input until the entire batch is known to qualify.
+func advancingMeshACKs(packets [][]byte) int {
+	var last [2]int
+	var first, prev [2]uint32
+	flows := 0
+	for i, p := range packets {
+		if !meshACKBatchable(p) {
+			return 0
+		}
+		h := int(p[0]&15) * 4
+		ack := binary.BigEndian.Uint32(p[h+8:])
+		j := 0
+		for j < flows && !sameMeshACKFlow(p, packets[last[j]]) {
+			j++
+		}
+		if j == flows {
+			if flows == len(last) {
+				return 0
+			}
+			first[j] = ack
+			flows++
+		} else if int32(ack-prev[j]) <= 0 || int32(ack-first[j]) <= 0 {
+			return 0
+		}
+		last[j], prev[j] = i, ack
+	}
+	if flows == 2 && last[0] > last[1] {
+		last[0], last[1] = last[1], last[0]
+	}
+	for i, idx := range last[:flows] {
+		packets[i] = packets[idx]
+	}
+	return flows
+}
+
 func sameMeshACKFlow(p, q []byte) bool {
 	if !tcpACKOnly(q) {
 		return false
@@ -64,7 +106,7 @@ func meshACKBatchable(p []byte) bool {
 		return false
 	}
 	h := int(p[0]&15) * 4
-	if p[h+13] != 0x10 {
+	if p[h+13] != 0x10 || binary.BigEndian.Uint16(p[h+14:]) == 0 {
 		return false
 	}
 	for i := h + 20; i < len(p); {

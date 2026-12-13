@@ -190,3 +190,13 @@ func TestMeshTCPReceiveBurstRespectsDeviceBatchLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMeshWriteBatch(t *testing.T) {
+	for _, tc := range []struct{ limit, n, ms, want int }{
+		{24, 24, 80, 12}, {12, 12, 35, 6}, {6, 6, 45, 6}, {6, 6, 17, 6}, {6, 6, 4, 12}, {12, 10, 1, 24}, {24, 24, 1, 24},
+	} {
+		if got := meshWriteBatch(tc.limit, tc.n, time.Duration(tc.ms)*time.Millisecond); got != tc.want {
+			t.Fatalf("%+v got %d", tc, got)
+		}
+	}
+}

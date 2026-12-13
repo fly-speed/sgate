@@ -71,7 +71,7 @@ type oobConn struct {
 	readPos uint8
 	// Packets received from the kernel, but not yet returned by ReadPacket().
 	messages []ipv4.Message
-	buffers  [batchSize]*packetBuffer
+	buffers  [max(batchSize, 32)]*packetBuffer
 
 	cap connCapabilities
 }
@@ -135,7 +135,12 @@ func newConn(c OOBCapablePacketConn, supportsDF bool) (*oobConn, error) {
 		bc = ipv4.NewPacketConn(c)
 	}
 
-	msgs := make([]ipv4.Message, batchSize)
+	// Only dedicated mesh sockets opt into larger Linux receive bursts.
+	capacity := batchSize
+	if c, ok := c.(interface{ MeshReadBatchSize() int }); ok {
+		capacity = min(32, max(batchSize, c.MeshReadBatchSize()))
+	}
+	msgs := make([]ipv4.Message, capacity)
 	for i := range msgs {
 		// preallocate the [][]byte
 		msgs[i].Buffers = make([][]byte, 1)
@@ -144,14 +149,14 @@ func newConn(c OOBCapablePacketConn, supportsDF bool) (*oobConn, error) {
 		OOBCapablePacketConn: c,
 		batchConn:            bc,
 		messages:             msgs,
-		readPos:              batchSize,
+		readPos:              uint8(capacity),
 		cap: connCapabilities{
 			DF:  supportsDF,
 			GSO: isGSOEnabled(rawConn),
 			ECN: isECNEnabled(),
 		},
 	}
-	for i := 0; i < batchSize; i++ {
+	for i := 0; i < capacity; i++ {
 		oobConn.messages[i].OOB = make([]byte, oobBufferSize)
 	}
 	return oobConn, nil
@@ -161,7 +166,7 @@ var invalidCmsgOnceV4, invalidCmsgOnceV6 sync.Once
 
 func (c *oobConn) ReadPacket() (receivedPacket, error) {
 	if len(c.messages) == int(c.readPos) { // all messages read. Read the next batch of messages.
-		c.messages = c.messages[:batchSize]
+		c.messages = c.messages[:cap(c.messages)]
 		// replace buffers data buffers up to the packet that has been consumed during the last ReadBatch call
 		for i := uint8(0); i < c.readPos; i++ {
 			buffer := getPacketBuffer()

@@ -134,7 +134,11 @@ func (d *linuxGSOTUN) WritePackets(packets [][]byte) (int, error) {
 			d.groBuffers[i] = arena[i*(65535+header) : (i+1)*(65535+header) : (i+1)*(65535+header)]
 		}
 	}
-	if groups, ok := prepareTCPGRO(packets, d.groBuffers); ok {
+	groups, ok := prepareTCPGRO(packets, d.groBuffers)
+	if !ok {
+		groups, ok = prepareInterleavedGRO(packets, d.groBuffers)
+	}
+	if ok {
 		for _, group := range d.groBuffers[:groups] {
 			n, err := d.native.File().Write(group)
 			if err == nil && n != len(group) {

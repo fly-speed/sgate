@@ -29,3 +29,25 @@ func ApplyCPUAffinity(value string) error {
 	}
 	return nil
 }
+
+// Timer slack is a Linux process tuning option, never enabled implicitly.
+func TimerSlackUS(value string) (int, error) {
+	if strings.TrimSpace(value) == "" {
+		return 0, nil
+	}
+	n, e := strconv.Atoi(strings.TrimSpace(value))
+	if e != nil || n < 0 || n > 2000 {
+		return 0, fmt.Errorf("app_timer_slack_us must be an integer in 0..2000")
+	}
+	return n, nil
+}
+func ApplyTimerSlack(value string) error {
+	n, e := TimerSlackUS(value)
+	if e != nil || n == 0 {
+		return e
+	}
+	if err := setTimerSlack(n); err != nil {
+		return fmt.Errorf("app_timer_slack_us: %w", err)
+	}
+	return nil
+}

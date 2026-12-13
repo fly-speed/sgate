@@ -1,0 +1,212 @@
+package vpn
+
+import (
+	"encoding/binary"
+	"time"
+)
+
+// Track only relayed, client-initiated downloads. All state belongs to
+// the downstream link and is protected by its queue lock. Forgetting a
+// flow restores the receiver's ordinary window.
+type meshWindow struct {
+	sample         time.Time
+	base           uint32
+	rate           int64
+	syn, ack, edge uint32
+	shift          uint8
+	active, seen   bool
+	expires        time.Time
+	budget         int64
+	nextProbe      time.Time
+}
+
+func meshWindowScale(p []byte) (uint8, bool) {
+	n := 20 + int(p[32]>>4)*4
+	if n != len(p) || n < 40 {
+		return 0, false
+	}
+	var scale uint8
+	found := false
+	for i := 40; i < n; {
+		kind := p[i]
+		if kind == 0 {
+			break
+		}
+		if kind == 1 {
+			i++
+			continue
+		}
+		if i+2 > n {
+			return 0, false
+		}
+		size := int(p[i+1])
+		if size < 2 || i+size > n {
+			return 0, false
+		}
+		switch kind {
+		case 3:
+			if found || size != 3 || p[i+2] > 14 {
+				return 0, false
+			}
+			scale, found = p[i+2], true
+		case 2, 4, 8:
+			if (kind == 2 && size != 4) || (kind == 4 && size != 2) || (kind == 8 && size != 10) {
+				return 0, false
+			}
+		default:
+			return 0, false
+		}
+		i += size
+	}
+	return scale, found
+}
+
+func (q *meshTCPQueue) confirmWindow(p []byte, k meshFlowKey) {
+	if len(q.windows) == 0 || len(p) < 40 || p[0] != 0x45 || p[33]&0x3f != 0x12 {
+		return
+	}
+	w := q.windows[k]
+	if w == nil || w.active {
+		return
+	}
+	if _, ok := meshWindowScale(p); !ok || binary.BigEndian.Uint32(p[28:]) != w.syn+1 {
+		delete(q.windows, k)
+		return
+	}
+	w.active = true
+}
+
+// Observe the reverse direction on the owned forwarding copy. Never
+// increase a window, move the advertised right edge backwards, or change
+// data, SACK, zero-window, signed or fragmented packets.
+func (q *meshTCPQueue) limitWindow(p []byte) {
+	if len(p) < 40 || p[0] != 0x45 || p[9] != 6 || binary.BigEndian.Uint16(p[6:])&0x3fff != 0 {
+		return
+	}
+	var k meshFlowKey
+	copy(k[:4], p[16:20])
+	copy(k[4:8], p[12:16])
+	copy(k[8:10], p[22:24])
+	copy(k[10:], p[20:22])
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	now := time.Now()
+	w := q.windows[k]
+	if p[33]&0x3f == 2 {
+		delete(q.windows, k)
+		shift, ok := meshWindowScale(p)
+		if !ok || shift < 3 {
+			return
+		}
+		if q.windows == nil {
+			q.windows = make(map[meshFlowKey]*meshWindow)
+		}
+		if len(q.windows) >= 1024 {
+			// Evict one entry in constant time. Old connections then
+			// pass through without throttling.
+			for key := range q.windows {
+				delete(q.windows, key)
+				break
+			}
+		}
+		q.windows[k] = &meshWindow{syn: binary.BigEndian.Uint32(p[24:]), shift: shift, expires: now.Add(30 * time.Second)}
+		return
+	}
+	if w == nil {
+		return
+	}
+	if p[33]&5 != 0 || now.After(w.expires) {
+		delete(q.windows, k)
+		return
+	}
+	if !w.active || p[33]&16 == 0 {
+		return
+	}
+	ack := binary.BigEndian.Uint32(p[28:])
+	if w.seen && int32(ack-w.ack) < 0 {
+		return
+	}
+	w.expires = now.Add(30 * time.Second)
+	unit := uint32(1) << w.shift
+	old := binary.BigEndian.Uint16(p[34:])
+	offered := uint32(old) * unit
+	next := offered
+	if meshACKBatchable(p) {
+		w.updateRate(now, ack)
+		if f := q.flows[k]; f != nil && f.depth >= 32 && now.Sub(f.head.queuedAt) >= 100*time.Millisecond {
+			// Queue depth divided by head age overestimates the drain
+			// rate while the backlog grows. Prefer cumulative delivery.
+			if w.rate > 0 {
+				w.budget = meshDrainBudget(w.rate, now.Sub(f.head.queuedAt), len(q.flows) > 1)
+			} else {
+				age := now.Sub(f.head.queuedAt)
+				w.budget = max(160<<10, int64(f.depth)*1500*int64(400*time.Millisecond)/int64(age))
+			}
+			w.nextProbe = now.Add(500 * time.Millisecond)
+		} else if w.budget != 0 && now.After(w.nextProbe) {
+			// Probe for headroom rather than exposing the entire receive
+			// buffer at once. An idle flow resumes without a stale cap.
+			if now.Sub(w.nextProbe) > time.Second || w.budget >= int64(offered) {
+				w.budget = 0
+			} else {
+				w.budget += w.budget / 4
+				w.nextProbe = now.Add(250 * time.Millisecond)
+			}
+		}
+		if w.budget > 0 {
+			target := w.budget
+			if w.seen {
+				target = max(target, int64(int32(w.edge-ack)))
+			}
+			if target < int64(offered) {
+				next = (uint32(target) + unit - 1) / unit * unit
+			}
+		}
+	}
+	w.seen, w.ack, w.edge = true, ack, ack+next
+	if next >= offered {
+		return
+	}
+	value := uint16(next / unit)
+	sum := uint32(^binary.BigEndian.Uint16(p[36:])) + uint32(^old) + uint32(value)
+	for sum>>16 != 0 {
+		sum = (sum & 65535) + (sum >> 16)
+	}
+	binary.BigEndian.PutUint16(p[34:], value)
+	binary.BigEndian.PutUint16(p[36:], ^uint16(sum))
+	q.limited++
+}
+
+// Use windows of at least half a second to smooth ACK compression.
+// Sequence numbers wrap modulo 2^32. Ignore large gaps after idle periods.
+func (w *meshWindow) updateRate(now time.Time, ack uint32) {
+	elapsed := now.Sub(w.sample)
+	if elapsed < 500*time.Millisecond {
+		return
+	}
+	delta := ack - w.base
+	if elapsed > 2*time.Second || delta > 1<<30 {
+		w.rate = 0
+	} else if delta > 0 {
+		rate := int64(delta) * int64(time.Second) / int64(elapsed)
+		if w.rate == 0 {
+			w.rate = rate
+		} else {
+			w.rate = (3*w.rate + rate) / 4
+		}
+	}
+	w.base, w.sample = ack, now
+}
+
+// Keep room for in-flight data while bounding each backlogged flow's
+// contribution. A slow flow sharing a queue needs less than a lone download.
+func meshDrainBudget(rate int64, age time.Duration, shared bool) int64 {
+	if age < 250*time.Millisecond {
+		return max(160<<10, rate/2)
+	}
+	floor := int64(128 << 10)
+	if shared {
+		floor = 96 << 10
+	}
+	return max(floor, rate*2/5)
+}

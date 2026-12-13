@@ -332,3 +332,36 @@ func TestSysConnSendGSO(t *testing.T) {
 	// Check that the first control message is the OOB control message.
 	require.Equal(t, expected, oobMsg[:len(expected)])
 }
+
+type meshBatchConnTest struct {
+	*net.UDPConn
+	t     *testing.T
+	reads int
+}
+
+func (*meshBatchConnTest) MeshReadBatchSize() int { return 32 }
+func (c *meshBatchConnTest) ReadBatch(ms []ipv4.Message, _ int) (int, error) {
+	require.Len(c.t, ms, 32)
+	n := []int{23, 1, 32}[c.reads]
+	c.reads++
+	for i := range ms[:n] {
+		require.NotEmpty(c.t, ms[i].Buffers[0])
+		ms[i].Buffers[0][0] = byte(i)
+		ms[i].N = 1
+	}
+	return n, nil
+}
+func TestMeshReadBatchCapacity(t *testing.T) {
+	c := &meshBatchConnTest{UDPConn: newUDPConnLocalhost(t), t: t}
+	o, err := newConn(c, true)
+	require.NoError(t, err)
+	for _, n := range []int{23, 1, 32} {
+		for i := 0; i < n; i++ {
+			p, err := o.ReadPacket()
+			require.NoError(t, err)
+			require.Equal(t, []byte{byte(i)}, p.data)
+			p.buffer.Release()
+		}
+	}
+	require.Equal(t, 3, c.reads)
+}

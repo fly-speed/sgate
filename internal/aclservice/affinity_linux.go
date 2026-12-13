@@ -71,3 +71,13 @@ func bindProcessCPU(cpu int) error {
 	}
 	return errors.New("runtime thread affinity did not stabilize during startup")
 }
+
+// PR_SET_TIMERSLACK affects only the calling thread. Set all runtime threads
+// before serving, so later threads inherit the same tolerance.
+func setTimerSlack(us int) error {
+	_, _, errno := syscall.AllThreadsSyscall6(unix.SYS_PRCTL, unix.PR_SET_TIMERSLACK, uintptr(us)*1000, 0, 0, 0, 0)
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}

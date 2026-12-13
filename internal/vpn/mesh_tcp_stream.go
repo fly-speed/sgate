@@ -36,9 +36,11 @@ const meshTCPPreface = "sgate-mesh-tcp-v1\n"
 
 type meshTCPStream struct {
 	stream              controlChannel
+	largeBatch          bool // sender-owned, read in queue.take
 	queue               *meshTCPQueue
 	drops, peak, tx, rx atomic.Uint64
 	acksCoalesced       atomic.Uint64
+	ceMarks             atomic.Uint64
 }
 
 func openMeshTCPStream(ctx context.Context, c connection, dial bool) (*meshTCPStream, error) {
@@ -85,9 +87,7 @@ func openMeshTCPStream(ctx context.Context, c connection, dial bool) (*meshTCPSt
 	return &meshTCPStream{stream: stream, queue: newMeshTCPQueue()}, nil
 }
 
-func (p *meshTCPStream) enqueue(l *overlayLink, data []byte) {
-	packet := overlayPackets.Get().(*overlayPacket)
-	packet.n = copy(packet.data[:], data)
+func (p *meshTCPStream) enqueue(l *overlayLink, packet *overlayPacket) {
 
 	// Never block the shared TUN reader or a relay's receive loop. Queues have
 	// fixed memory bounds, and excess load is visible in per-neighbor counters.
@@ -100,15 +100,33 @@ func (p *meshTCPStream) enqueue(l *overlayLink, data []byte) {
 	}
 }
 
+// Shorten the next scheduling round when a bulk write blocks. A short
+// request cannot overtake data already handed to the reliable QUIC stream.
+// Use hysteresis and return to full batches when the queue drains.
+func meshWriteBatch(limit, n int, elapsed time.Duration) int {
+	if n < limit {
+		return 24
+	}
+	if elapsed > 30*time.Millisecond {
+		return max(6, limit/2)
+	}
+	if elapsed < 6*time.Millisecond {
+		return min(24, limit*2)
+	}
+	return limit
+}
+
 func (p *meshTCPStream) send(l *overlayLink, mtu int) error {
 	// Bound the bytes already committed to a blocking QUIC write.
 	var owned [24]*overlayPacket
+	limit := len(owned)
 	var workspace [24 * (1500 + 2)]byte
 	for {
 		if err := l.ctx.Err(); err != nil {
 			return err
 		}
-		n := p.queue.pop(owned[:])
+		p.largeBatch = l.meshQUIC != nil && l.meshQUIC.gso.Load() && l.meshQUIC.cwnd.Load() >= 48<<10
+		n := p.queue.take(owned[:limit], p)
 		if n == 0 {
 			select {
 			case <-l.ctx.Done():
@@ -130,8 +148,10 @@ func (p *meshTCPStream) send(l *overlayLink, mtu int) error {
 			b = append(b, data...)
 			bytes += uint64(len(data))
 		}
-		p.stream.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		start := time.Now()
+		p.stream.SetWriteDeadline(start.Add(10 * time.Second))
 		err := writeAll(p.stream, b)
+		limit = meshWriteBatch(limit, n, time.Since(start))
 		for _, packet := range owned[:n] {
 			overlayPackets.Put(packet)
 		}
@@ -152,11 +172,11 @@ func (p *meshTCPStream) receive(consume func([][]byte)) error {
 	for {
 		n := 0
 		for n < len(storage) {
-			var header [2]byte
-			if _, err := io.ReadFull(reader, header[:]); err != nil {
+			header := storage[n][:2]
+			if _, err := io.ReadFull(reader, header); err != nil {
 				return err
 			}
-			size := int(binary.BigEndian.Uint16(header[:]))
+			size := int(binary.BigEndian.Uint16(header))
 			if size < 20 || size > 1500 {
 				return errors.New("invalid mesh TCP record length")
 			}

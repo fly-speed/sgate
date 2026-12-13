@@ -297,6 +297,9 @@ func processSettings(path string) (map[string]string, error) {
 	if e != nil || !merged {
 		return nil, e
 	}
+	if _, err := aclservice.TimerSlackUS(values["app_timer_slack_us"]); err != nil {
+		return nil, err
+	}
 	if err := aclservice.ValidateCPUAffinity(values["app_cpu_affinity"]); err != nil {
 		return nil, err
 	}

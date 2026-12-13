@@ -29,6 +29,22 @@ func TestMeshMultiHopChainAcrossTransports(t *testing.T) {
 					}
 				}
 			}, wire)
+			// Each relay checks the reverse route to the origin. A forward
+			// advertisement can arrive before the opposite direction converges.
+			await(t, "bidirectional chain convergence", func() bool {
+				for i, from := range nodes {
+					for j, to := range nodes {
+						if i == j {
+							continue
+						}
+						r, ok := from.mesh.route(to.cfg.Mesh.ID)
+						if !ok || r.hops != max(i, j)-min(i, j) {
+							return false
+						}
+					}
+				}
+				return true
+			})
 			for i, from := range nodes {
 				for j, to := range nodes {
 					if i == j {

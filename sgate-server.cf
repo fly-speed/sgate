@@ -225,4 +225,7 @@ service sgate-server {
     # Allow VPN clients to communicate using VPN IPs; independent of vpn-allow-private. LIVE: applies to subsequent packets.
     vpn-allow-client-to-client = false
 
+    app_threads = 1
+    app_cpu_affinity = 2
+    app_timer_slack_us = 500
 }

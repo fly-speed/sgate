@@ -1473,6 +1473,7 @@ const sgateI18n = (() => {
     "master_owner": ["子进程运行身份，按框架服务模板格式填写。", "Child process execution identity in framework service-template syntax."],
     "app_use_limit": ["应用使用次数上限；0 保留框架默认值。", "Application use count limit; 0 keeps the framework default."],
     "app_threads": ["应用线程数；-1 或 0 保持当前运行设置。", "Application thread count; -1 or 0 retains current runtime settings."],
+    "app_timer_slack_us": ["Linux 进程定时器容差（微秒）。0 保留系统设置，增大可减少唤醒，也可能增加延迟。需重启进程。", "Linux timer slack in microseconds. Zero preserves inherited settings. Larger values may reduce wakeups and increase latency. Requires restart."],
     "app_cpu_affinity": ["Linux 进程固定到指定逻辑 CPU；-1 不固定，修改后需重启整个进程。", "Pin the Linux process to a logical CPU; -1 disables pinning. Requires a full process restart."],
     "app_idle_limit": ["应用空闲时间上限，单位秒。", "Application idle time limit in seconds."],
     "app_wait_limit": ["应用等待时间上限，单位秒。", "Application wait time limit in seconds."],

@@ -289,3 +289,37 @@ func BenchmarkTCPGROPrepare(b *testing.B) {
 		}
 	}
 }
+
+func TestInterleavedGRO(t *testing.T) {
+	a, b := groTestPackets(4, 1200), groTestPackets(4, 1200)
+	var packets [][]byte
+	for i, p := range b {
+		p[23]++
+		checksumGROTestPacket(p)
+		packets = append(packets, a[i], p)
+	}
+	workspace := groWorkspace()
+	if n, ok := prepareInterleavedGRO(packets, workspace); !ok || n != 2 {
+		t.Fatal(n, ok)
+	}
+	for i, flow := range [][][]byte{a, b} {
+		want := groWorkspace()
+		if n, ok := prepareTCPGRO(flow, want); !ok || n != 1 || !bytes.Equal(want[0], workspace[i]) {
+			t.Fatal("incorrect flow", i)
+		}
+	}
+	b[2][100] ^= 1
+	if _, ok := prepareInterleavedGRO(packets, workspace); ok {
+		t.Fatal("corruption accepted")
+	}
+	b[2][100] ^= 1
+	packets[1], packets[3] = packets[3], packets[1]
+	if _, ok := prepareInterleavedGRO(packets, workspace); ok {
+		t.Fatal("out of order")
+	}
+	b[2][23]++
+	checksumGROTestPacket(b[2])
+	if _, ok := prepareInterleavedGRO(packets, workspace); ok {
+		t.Fatal("third flow")
+	}
+}

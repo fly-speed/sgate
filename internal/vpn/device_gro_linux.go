@@ -181,3 +181,41 @@ func groSumLittleEndian(p []byte, sum uint32) uint32 {
 	folded := uint64(uint32(acc)) + uint64(uint32(acc>>32))
 	return uint32(bits.ReverseBytes16(groFold(uint32(folded) + uint32(folded>>32))))
 }
+
+// Two concurrent downloads commonly arrive in alternating order after
+// fair relay scheduling. Group views, not payloads, and preserve sequence
+// within each flow. Both runs must pass the full GRO preflight before
+// either one can be written. No extra waiting or cross-batch state.
+func prepareInterleavedGRO(packets, workspace [][]byte) (int, bool) {
+	if len(packets) < 4 || len(packets) > reliableBatchPackets || len(workspace) < len(packets) {
+		return 0, false
+	}
+	var a, b [reliableBatchPackets][]byte
+	na, nb := 0, 0
+	for _, p := range packets {
+		if len(p) < 40 || p[0] != 0x45 || p[9] != 6 {
+			return 0, false
+		}
+		if na == 0 || bytes.Equal(p[12:24], a[0][12:24]) {
+			a[na] = p
+			na++
+		} else if nb == 0 || bytes.Equal(p[12:24], b[0][12:24]) {
+			b[nb] = p
+			nb++
+		} else {
+			return 0, false
+		}
+	}
+	if na < 2 || nb < 2 {
+		return 0, false
+	}
+	left, ok := prepareTCPGRO(a[:na], workspace)
+	if !ok {
+		return 0, false
+	}
+	right, ok := prepareTCPGRO(b[:nb], workspace[left:])
+	if !ok {
+		return 0, false
+	}
+	return left + right, true
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -80,9 +81,11 @@ type overlayLink struct {
 	onProbe              func([]byte)
 }
 type overlayPacket struct {
-	next *overlayPacket // owned by meshTCPQueue only, cleared before delivery
-	data [1500]byte
-	n    int
+	queuedAt time.Time
+	transit  bool
+	next     *overlayPacket // owned by meshTCPQueue only, cleared before delivery
+	data     [1500]byte
+	n        int
 }
 
 var overlayTrafficGeneration atomic.Uint64
@@ -109,6 +112,15 @@ func (l *overlayLink) control(v peerMessage) error {
 	}
 }
 func (l *overlayLink) send(p []byte) bool {
+	return l.sendPacket(p, false)
+}
+
+// Apply the hop update directly in the queued copy. The receive buffer
+// remains borrowed and can be reused as soon as this call returns.
+func (l *overlayLink) sendPacket(p []byte, transit bool) bool {
+	return l.forwardPacket(p, transit, nil)
+}
+func (l *overlayLink) forwardPacket(p []byte, transit bool, downstream *meshTCPQueue) bool {
 	if len(p) > 1500 {
 		return false
 	}
@@ -117,12 +129,32 @@ func (l *overlayLink) send(p []byte) bool {
 		return false
 	default:
 	}
+	packet := overlayPackets.Get().(*overlayPacket)
+	packet.transit = transit
+	packet.n = len(p)
+	if transit {
+		if !meshTransitPacket(packet.data[:packet.n], p) {
+			overlayPackets.Put(packet)
+			return false
+		}
+	} else {
+		copy(packet.data[:], p)
+	}
+	if downstream != nil {
+		downstream.limitWindow(packet.data[:packet.n])
+	}
 	if l.meshTCP != nil && len(p) >= 20 && p[0]>>4 == 4 && p[9] == 6 && !tcpACKOnly(p) {
-		l.meshTCP.enqueue(l, p)
+		// An outbound SYN may have a SYN-ACK arriving on the
+		// dedicated socket while unrelated downloads are being batched.
+		if !transit && l.meshQUIC != nil && len(p) <= 512 {
+			h := int(p[0]&15) * 4
+			if h >= 20 && len(p) >= h+20 && p[h+13]&0x12 == 0x02 {
+				l.meshQUIC.localSYN.Store(true)
+			}
+		}
+		l.meshTCP.enqueue(l, packet)
 		return true
 	}
-	packet := overlayPackets.Get().(*overlayPacket)
-	packet.n = copy(packet.data[:], p)
 	outgoing := l.queue
 	if l.tcpQueue != nil && len(p) > 9 && p[9] == 6 && !tcpACKOnly(p) {
 		outgoing = l.tcpQueue
@@ -224,6 +256,7 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 		defer wg.Done()
 		defer l.conn.CloseWithError(0, "overlay sender stopped")
 		var id uint64
+		singleP := runtime.GOMAXPROCS(0) == 1
 		var ackTimer *time.Timer
 		if l.meshTCP != nil {
 			ackTimer = time.NewTimer(time.Hour)
@@ -259,10 +292,22 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 			case first := <-l.queue:
 				owned[0] = first
 				var delay time.Duration
-				if l.meshTCP != nil && l.meshQUIC != nil {
-					if rtt := l.meshQUIC.rtt.Load(); rtt >= 20000 {
-						// Bound the extra ACK latency by 10% of WAN RTT and 4ms.
-						delay = min(4*time.Millisecond, time.Duration(rtt)*time.Microsecond/10)
+				// Transit ACKs were already batched at the source. Drain the
+				// available queue without adding another timer at every relay.
+				if !first.transit && l.meshTCP != nil && l.meshQUIC != nil {
+					if meshACKBatchable(first.data[:first.n]) {
+						l.meshQUIC.ackBatches.Add(1)
+						// Give a single-P reader one chance to supply more ACKs.
+						// Already queued packets can drain without a timer.
+						rtt := l.meshQUIC.rtt.Load()
+						if singleP && len(l.queue) == 0 && rtt >= 20000 {
+							runtime.Gosched()
+						}
+						if rtt >= 20000 && len(l.queue) == 0 {
+							l.meshQUIC.ackTimers.Add(1)
+							// Bound the extra ACK latency by 10% of WAN RTT and 4ms.
+							delay = min(4*time.Millisecond, time.Duration(rtt)*time.Microsecond/10)
+						}
 					}
 				}
 				n := collectMeshACKBatch(ctx, l.queue, owned[:limit], delay, ackTimer)

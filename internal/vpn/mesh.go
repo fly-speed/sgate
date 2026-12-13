@@ -62,16 +62,20 @@ type meshNetwork struct {
 // MeshTrafficSnapshot counts IP payload on a direct neighbor link, excluding probes
 // and control traffic. A new generation starts when that link reconnects.
 type MeshTrafficSnapshot struct {
-	QUIC          *MeshQUICSnapshot `json:"quic,omitempty"`
-	ACKsCoalesced uint64            `json:"tcp_acks_coalesced,omitempty"`
-	TCPStream     bool              `json:"tcp_stream,omitempty"`
-	TCPQueueDrops uint64            `json:"tcp_queue_drops,omitempty"`
-	TCPQueuePeak  uint64            `json:"tcp_queue_peak,omitempty"`
-	TCPTX         uint64            `json:"tcp_tx_ip_bytes,omitempty"`
-	TCPRX         uint64            `json:"tcp_rx_ip_bytes,omitempty"`
-	Generation    uint64            `json:"generation"`
-	TX            uint64            `json:"tx_ip_bytes"`
-	RX            uint64            `json:"rx_ip_bytes"`
+	QUIC            *MeshQUICSnapshot `json:"quic,omitempty"`
+	ACKsCoalesced   uint64            `json:"tcp_acks_coalesced,omitempty"`
+	TCPStream       bool              `json:"tcp_stream,omitempty"`
+	TCPQueueDrops   uint64            `json:"tcp_queue_drops,omitempty"`
+	TCPWindowLimits uint64            `json:"tcp_window_limits,omitempty"`
+	TCPQueueDepth   int               `json:"tcp_queue_depth"`
+	TCPNextWaitUS   int64             `json:"tcp_next_wait_us"`
+	TCPCE           uint64            `json:"tcp_ce_marks,omitempty"`
+	TCPQueuePeak    uint64            `json:"tcp_queue_peak,omitempty"`
+	TCPTX           uint64            `json:"tcp_tx_ip_bytes,omitempty"`
+	TCPRX           uint64            `json:"tcp_rx_ip_bytes,omitempty"`
+	Generation      uint64            `json:"generation"`
+	TX              uint64            `json:"tx_ip_bytes"`
+	RX              uint64            `json:"rx_ip_bytes"`
 }
 
 type MeshSnapshot struct {
@@ -189,6 +193,8 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 				snapshot.Traffic.ACKsCoalesced = p.acksCoalesced.Load()
 				snapshot.Traffic.TCPQueueDrops = p.drops.Load()
 				snapshot.Traffic.TCPQueuePeak = p.peak.Load()
+				snapshot.Traffic.TCPQueueDepth, snapshot.Traffic.TCPNextWaitUS, snapshot.Traffic.TCPWindowLimits = p.queue.state()
+				snapshot.Traffic.TCPCE = p.ceMarks.Load()
 				snapshot.Traffic.TCPTX = p.tx.Load()
 				snapshot.Traffic.TCPRX = p.rx.Load()
 			}
@@ -687,8 +693,13 @@ func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte) {
 			s.cfg.Stats.drops.Add(1)
 			return
 		}
-		var transit [1500]byte
-		if !meshTransitPacket(transit[:len(p)], p) || !route.link.send(transit[:len(p)]) {
+		var downstream *meshTCPQueue
+		if len(p) >= 40 && p[9] == 6 {
+			if rev, ok := s.mesh.route(origin.ID); ok && rev.next == n.ID && rev.link.meshTCP != nil && rev.link.meshQUIC != nil && rev.link.meshQUIC.rtt.Load() >= 20000 {
+				downstream = rev.link.meshTCP.queue
+			}
+		}
+		if !route.link.forwardPacket(p, true, downstream) {
 			s.cfg.Stats.drops.Add(1)
 		}
 		return

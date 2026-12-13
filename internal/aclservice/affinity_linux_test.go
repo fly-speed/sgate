@@ -3,6 +3,7 @@
 package aclservice
 
 import (
+	"errors"
 	"fmt"
 	"golang.org/x/sys/unix"
 	"os"
@@ -84,4 +85,45 @@ func TestCPUAffinityCoversExistingAndNewRuntimeThreads(t *testing.T) {
 	}
 	close(release)
 	wg.Wait()
+}
+
+func TestTimerSlackOnLinuxThreads(t *testing.T) {
+	if os.Getenv("SGATE_SLACK_CHILD") != "1" {
+		exe, e := os.Executable()
+		if e != nil {
+			t.Fatal(e)
+		}
+		c := exec.Command(exe, "-test.run=^TestTimerSlackOnLinuxThreads$")
+		c.Env = append(os.Environ(), "SGATE_SLACK_CHILD=1")
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		return
+	}
+	if err := ApplyTimerSlack("500"); err != nil {
+		if errors.Is(err, unix.ENOTSUP) {
+			t.Skip("requires all-thread syscalls")
+		}
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	defer close(done)
+	values := make(chan int, 4)
+	for range 4 {
+		go func() {
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			n, err := unix.PrctlRetInt(unix.PR_GET_TIMERSLACK, 0, 0, 0, 0)
+			if err != nil {
+				n = -1
+			}
+			values <- n
+			<-done
+		}()
+	}
+	for range 4 {
+		if n := <-values; n != 500000 {
+			t.Fatal(n)
+		}
+	}
 }

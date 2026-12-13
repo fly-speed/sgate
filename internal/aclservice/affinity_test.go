@@ -20,3 +20,19 @@ func TestCPUAffinityConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTimerSlackRange(t *testing.T) {
+	for _, v := range []string{"", "0", "500", "1000", "2000"} {
+		if _, err := TimerSlackUS(v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, v := range []string{"-1", "2001", "0.5", "1ms"} {
+		if _, err := TimerSlackUS(v); err == nil {
+			t.Fatal(v)
+		}
+	}
+	if err := ApplyTimerSlack(""); err != nil {
+		t.Fatal(err)
+	}
+}

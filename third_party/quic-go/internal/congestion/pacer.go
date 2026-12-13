@@ -66,10 +66,14 @@ func (p *pacer) maxBurstSize() protocol.ByteCount {
 // TimeUntilSend returns when the next packet should be sent.
 // It returns the zero value of time.Time if a packet can be sent immediately.
 func (p *pacer) TimeUntilSend() time.Time {
-	if p.budgetAtLastSent >= p.maxDatagramSize {
+	return p.timeForBudget(p.maxDatagramSize)
+}
+
+func (p *pacer) timeForBudget(target protocol.ByteCount) time.Time {
+	if p.budgetAtLastSent >= target {
 		return time.Time{}
 	}
-	diff := 1e9 * uint64(p.maxDatagramSize-p.budgetAtLastSent)
+	diff := 1e9 * uint64(target-p.budgetAtLastSent)
 	bw := p.adjustedBandwidth()
 	// We might need to round up this value.
 	// Otherwise, we might have a budget (slightly) smaller than the datagram size when the timer expires.

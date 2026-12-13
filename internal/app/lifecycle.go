@@ -96,6 +96,9 @@ func newRunController(
 	if controlErr != nil {
 		return nil, controlErr
 	}
+	if err := aclservice.ApplyTimerSlack(c.controls["app_timer_slack_us"]); err != nil {
+		return nil, err
+	}
 	if err := aclservice.ApplyCPUAffinity(c.controls["app_cpu_affinity"]); err != nil {
 		return nil, err
 	}
