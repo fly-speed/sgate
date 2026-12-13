@@ -165,6 +165,19 @@ func (c *cubicSender) pacingTarget() protocol.ByteCount {
 	return min(c.pacer.burstPackets*c.maxDatagramSize, c.desiredBatch())
 }
 
+// Ramp back to a moderate GSO batch only after a quiet, drained path.
+// Use the send clock so replenishment doesn't need a timer or wall clock read.
+func (c *cubicSender) wanBatchCap(now time.Time) protocol.ByteCount {
+	if c.burst.lastLoss.IsZero() {
+		return 12
+	}
+	base, rtt := c.rttStats.MinRTT(), c.rttStats.SmoothedRTT()
+	if rtt > 0 && rtt <= base+base/4 && now.Sub(c.burst.lastLoss) >= max(8*rtt, 500*time.Millisecond) {
+		return 8
+	}
+	return 6
+}
+
 func (c *cubicSender) desiredBatch() protocol.ByteCount {
 	mtu := c.maxDatagramSize
 	if c.pacer.budgetAtLastSent >= mtu {
@@ -180,7 +193,7 @@ func (c *cubicSender) desiredBatch() protocol.ByteCount {
 			if c.wan.rate != 0 {
 				bw := c.pacer.adjustedBandwidth()
 				if !c.burst.lastLoss.IsZero() {
-					return mtu + min(5*mtu, protocol.ByteCount(bw*6/1000))
+					return mtu + min((c.wanBatchCap(c.pacer.lastSentTime)-1)*mtu, protocol.ByteCount(bw*6/1000))
 				}
 				return mtu + min(10*mtu, protocol.ByteCount(bw*9/1000))
 			}
@@ -234,10 +247,7 @@ func (c *cubicSender) OnPacketSent(
 		} else if c.batchWAN() {
 			c.pacer.burstPackets = 7
 		} else if c.rttStats.MinRTT() >= 20*time.Millisecond && !c.InSlowStart() {
-			c.pacer.burstPackets = 12
-			if !c.burst.lastLoss.IsZero() {
-				c.pacer.burstPackets = 6
-			}
+			c.pacer.burstPackets = c.wanBatchCap(sentTime)
 		} else if c.rttStats.SmoothedRTT() >= 20*time.Millisecond {
 			c.pacer.burstPackets = 18
 			if c.rttStats.MinRTT() >= 20*time.Millisecond && c.wan.ramp != 0 {

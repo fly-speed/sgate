@@ -310,7 +310,7 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 						l.meshQUIC.ackBatches.Add(1)
 						rtt := l.meshQUIC.rtt.Load()
 						if rtt >= 20000 {
-							delay = ackWindow.delay(time.Now(), time.Duration(rtt)*time.Microsecond, l.meshTCP.rx.Load())
+							delay = ackWindow.flowDelay(time.Now(), time.Duration(rtt)*time.Microsecond, l.meshTCP.rx.Load(), first.data[:first.n])
 							if delay > 0 && len(l.queue) == 0 && singleP {
 								runtime.Gosched()
 							}

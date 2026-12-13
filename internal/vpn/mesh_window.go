@@ -80,6 +80,12 @@ func (q *meshTCPQueue) confirmWindow(p []byte, k meshFlowKey) {
 // increase a window, move the advertised right edge backwards, or change
 // data, SACK, zero-window, signed or fragmented packets.
 func (q *meshTCPQueue) limitWindow(p []byte) {
+	q.limitWindowRTT(p, 0)
+}
+
+// Only direct host downloads have an end-to-end outer RTT estimate.
+// Relays keep their larger allowance for the unobserved upstream hops.
+func (q *meshTCPQueue) limitWindowRTT(p []byte, rtt time.Duration) {
 	if len(p) < 40 || p[0] != 0x45 || p[9] != 6 || binary.BigEndian.Uint16(p[6:])&0x3fff != 0 {
 		return
 	}
@@ -133,10 +139,20 @@ func (q *meshTCPQueue) limitWindow(p []byte) {
 	next := offered
 	if meshACKBatchable(p) {
 		w.updateRate(now, ack)
-		if f := q.flows[k]; f != nil && f.depth >= 32 && now.Sub(f.head.queuedAt) >= 100*time.Millisecond {
+		threshold := 100 * time.Millisecond
+		if rtt > 0 {
+			threshold = min(threshold, max(40*time.Millisecond, rtt))
+		}
+		if f := q.flows[k]; f != nil && f.depth >= 32 && now.Sub(f.head.queuedAt) >= threshold {
 			// Queue depth divided by head age overestimates the drain
 			// rate while the backlog grows. Prefer cumulative delivery.
-			if w.rate > 0 {
+			if rtt > 0 {
+				rate := w.rate
+				if rate == 0 {
+					rate = int64(f.depth) * int64(f.head.n) * int64(time.Second) / int64(now.Sub(f.head.queuedAt))
+				}
+				w.budget = meshDirectBudget(rate, rtt, len(q.flows) > 1)
+			} else if w.rate > 0 {
 				w.budget = meshDrainBudget(w.rate, now.Sub(f.head.queuedAt), len(q.flows) > 1)
 			} else {
 				age := now.Sub(f.head.queuedAt)
@@ -209,4 +225,15 @@ func meshDrainBudget(rate int64, age time.Duration, shared bool) int64 {
 		floor = 96 << 10
 	}
 	return max(floor, rate*2/5)
+}
+
+// Keep several RTTs of transmission credit for loss recovery while avoiding
+// persistent local queues. Cap both the delay target and the cold-start rate.
+func meshDirectBudget(rate int64, rtt time.Duration, shared bool) int64 {
+	floor := int64(160 << 10)
+	if shared {
+		floor = 96 << 10
+	}
+	span := min(400*time.Millisecond, max(180*time.Millisecond, 4*rtt))
+	return max(floor, min(rate, 1<<30)*int64(span)/int64(time.Second))
 }

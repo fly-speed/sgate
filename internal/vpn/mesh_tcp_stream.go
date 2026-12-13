@@ -230,7 +230,9 @@ func (p *meshTCPStream) send(l *overlayLink, mtu int) error {
 				l.stats.drops.Add(1)
 				continue
 			}
-			clampTCPMSS(data, mtu)
+			// Mesh peers validate equal MTUs at handshake. A stream
+			// record can span QUIC packets, unlike a legacy DATAGRAM.
+			clampTCPMSSLimit(data, mtu, mtu)
 			b = binary.BigEndian.AppendUint16(b, uint16(len(data)))
 			b = append(b, data...)
 			bytes += uint64(len(data))

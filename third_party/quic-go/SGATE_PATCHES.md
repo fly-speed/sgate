@@ -87,3 +87,10 @@ delivery measured over two minimum RTTs when the sample is at least
 512 KiB/s. Limit nominal burst credit to 12 packets in large-window
 congestion avoidance and 4 during recovery. Timer granularity can impose
 a higher minimum. See TestWANStartupPaceAndBurst.
+
+After a loss on a large-window WAN CUBIC path, the nominal burst cap
+outside recovery starts at six packets. After at least eight quiet
+smoothed RTTs and 500 ms, with smoothed RTT within 25% of the minimum,
+the cap increases to eight. The pacing target still respects current
+bucket capacity and at most 6 ms of extra credit after a loss. A new
+loss or elevated RTT reduces batching again. See TestWANBatchQuietRecovery.

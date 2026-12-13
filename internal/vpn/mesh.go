@@ -727,7 +727,7 @@ func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte) {
 		// SYN/ACKs to TUN, only for direct peer hosts on WAN QUIC links.
 		if src == origin.IP && origin.ID == n.ID && s.mesh != nil && len(p) >= 40 && len(p) <= 80 && p[0] == 0x45 && p[9] == 6 && 20+int(p[32]>>4)*4 == len(p) {
 			if rev, ok := s.mesh.route(origin.ID); ok && rev.next == n.ID && rev.link.meshTCP != nil && rev.link.meshQUIC != nil && rev.link.meshQUIC.rtt.Load() >= 20000 {
-				rev.link.meshTCP.selectLane(p, true).queue.limitWindow(p)
+				rev.link.meshTCP.selectLane(p, true).queue.limitWindowRTT(p, time.Duration(rev.link.meshQUIC.rtt.Load())*time.Microsecond)
 			}
 		}
 		if host != nil {

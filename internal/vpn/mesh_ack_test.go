@@ -100,7 +100,7 @@ func BenchmarkMeshACKCoalescing(b *testing.B) {
 
 func TestMeshACKBatchDeadlineUrgencyAndCancellation(t *testing.T) {
 	makePacket := func(p []byte) *overlayPacket { v := new(overlayPacket); v.n = copy(v.data[:], p); return v }
-	for _, kind := range []string{"deadline", "urgent-udp", "urgent-sack", "advance", "cancel", "no-delay"} {
+	for _, kind := range []string{"deadline", "urgent-udp", "urgent-sack", "duplicate", "short-flow", "advance", "cancel", "no-delay"} {
 		t.Run(kind, func(t *testing.T) {
 			q := make(chan *overlayPacket, 16)
 			var owned [16]*overlayPacket
@@ -113,6 +113,15 @@ func TestMeshACKBatchDeadlineUrgencyAndCancellation(t *testing.T) {
 			delay := 2 * time.Millisecond
 			want := 1
 			switch kind {
+			case "duplicate", "short-flow":
+				p := meshTestACK(100)
+				if kind == "short-flow" {
+					p[21]++
+					binary.BigEndian.PutUint32(p[28:], 200)
+				}
+				q <- makePacket(p)
+				want = 2
+				delay = time.Hour
 			case "urgent-udp":
 				p := append([]byte(nil), owned[0].data[:owned[0].n]...)
 				p[9] = 17
@@ -228,5 +237,23 @@ func TestMeshACKWindowRTTAndReset(t *testing.T) {
 	}
 	if got := w.delay(t0.Add(200*time.Millisecond), 20*time.Millisecond, 0); got != 2*time.Millisecond {
 		t.Fatalf("counter reset retained bulk ACK wait: %v", got)
+	}
+}
+
+func TestMeshACKFlowDelay(t *testing.T) {
+	t0 := time.Now()
+	w := meshACKWindow{start: t0, bulk: true}
+	for i, tc := range []struct {
+		ack  uint32
+		port byte
+		wait time.Duration
+	}{
+		{100, 1, 0}, {20100, 1, 15}, {20100, 1, 0}, {20200, 1, 9}, {20200, 2, 0}, {50200, 1, 15},
+	} {
+		p := meshTestACK(tc.ack)
+		p[21] = tc.port
+		if d := w.flowDelay(t0.Add(time.Duration(i)*time.Millisecond), 50*time.Millisecond, 0, p); d != tc.wait*time.Millisecond {
+			t.Fatalf("%+v got %v", tc, d)
+		}
 	}
 }

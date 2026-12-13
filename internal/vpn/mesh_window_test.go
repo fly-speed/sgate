@@ -144,3 +144,41 @@ func TestMeshWindowRateWrapAndIdle(t *testing.T) {
 		t.Fatal("idle sample")
 	}
 }
+
+func TestMeshDirectBudget(t *testing.T) {
+	for _, tc := range []struct {
+		rate   int64
+		rtt    time.Duration
+		shared bool
+		want   int64
+	}{
+		{1200000, 50, false, 240000}, {1200000, 20, false, 216000}, {1200000, 200, false, 480000},
+		{300000, 50, false, 160 << 10}, {300000, 50, true, 96 << 10},
+	} {
+		if got := meshDirectBudget(tc.rate, tc.rtt*time.Millisecond, tc.shared); got != tc.want {
+			t.Fatalf("%+v: got %d", tc, got)
+		}
+	}
+}
+
+func TestMeshStreamMSS(t *testing.T) {
+	for _, flags := range []byte{2, 0x12} {
+		p := tcpSYN([]byte{2, 4, 5, 180}, false, flags, nil)
+		if !clampTCPMSSLimit(p, 1280, 1280) || binary.BigEndian.Uint16(p[42:]) != 1240 || testTCPChecksum(p) != 0 {
+			t.Fatal("stream MTU")
+		}
+		if !clampTCPMSS(p, 1280) || binary.BigEndian.Uint16(p[42:]) != 960 || testTCPChecksum(p) != 0 {
+			t.Fatal("datagram MTU")
+		}
+	}
+}
+
+func TestMeshACKPair(t *testing.T) {
+	for _, ack := range []uint32{99, 100, 101} {
+		a, b := meshTestACK(100), meshTestACK(ack)
+		got := coalesceMeshACKs([][]byte{a, b})
+		if (len(got) == 1) != (ack > 100) || &got[len(got)-1][0] != &b[0] {
+			t.Fatal(ack)
+		}
+	}
+}

@@ -109,3 +109,16 @@ func TestWANRecoveryExitCanSpendCurrentBucket(t *testing.T) {
 	require.Equal(t, 4*mtu, c.pacingTarget())
 	require.True(t, c.HasPacingBudget(c.TimeUntilSend(0)))
 }
+
+func TestWANBatchQuietRecovery(t *testing.T) {
+	s := newTestCubicSender(true)
+	c := s.sender
+	s.rttStats.UpdateRTT(45*time.Millisecond, 0)
+	now := time.Now()
+	require.EqualValues(t, 12, c.wanBatchCap(now))
+	c.burst.loss(now, c.maxDatagramSize)
+	require.EqualValues(t, 6, c.wanBatchCap(now.Add(450*time.Millisecond)))
+	require.EqualValues(t, 8, c.wanBatchCap(now.Add(time.Second)))
+	s.rttStats.UpdateRTT(300*time.Millisecond, 0)
+	require.EqualValues(t, 6, c.wanBatchCap(now.Add(3*time.Second)))
+}

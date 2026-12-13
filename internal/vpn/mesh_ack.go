@@ -14,10 +14,18 @@ func coalesceMeshACKs(packets [][]byte) [][]byte {
 	if len(packets) < 2 || len(packets) > reliableBatchPackets {
 		return packets
 	}
-	if len(packets) >= 3 {
-		if n := advancingMeshACKs(packets); n != 0 {
-			return packets[:n]
+	// Two ACKs are common after a single GSO burst. Avoid the
+	// quadratic fallback and preserve duplicate and recovery signals.
+	if len(packets) == 2 {
+		a, b := packets[0], packets[1]
+		if meshACKBatchable(a) && meshACKBatchable(b) && sameMeshACKFlow(a, b) &&
+			int32(meshACKNumber(b)-meshACKNumber(a)) > 0 {
+			return packets[1:]
 		}
+		return packets
+	}
+	if n := advancingMeshACKs(packets); n != 0 {
+		return packets[:n]
 	}
 	var skip [reliableBatchPackets]bool
 	for i, p := range packets {
@@ -148,7 +156,15 @@ func collectMeshACKBatch(ctx context.Context, queue <-chan *overlayPacket, owned
 		case owned[n] = <-queue:
 			p := owned[n]
 			n++
-			if !meshACKBatchable(p.data[:p.n]) {
+			data := p.data[:p.n]
+			if !meshACKBatchable(data) || p.transit {
+				return n
+			}
+			// A short flow or a duplicate ACK must not sit behind a
+			// bulk transfer's timer. Preserve both packets for recovery.
+			prev := owned[n-2]
+			last := prev.data[:prev.n]
+			if !sameMeshACKFlow(last, data) || int32(meshACKNumber(data)-meshACKNumber(last)) <= 0 {
 				return n
 			}
 		case <-timer.C:
@@ -164,9 +180,10 @@ func collectMeshACKBatch(ctx context.Context, queue <-chan *overlayPacket, owned
 // collection window during sustained inbound stream transfers. Keep the
 // original short deadline for sparse traffic, startup and after idle gaps.
 type meshACKWindow struct {
-	start time.Time
-	rx    uint64
-	bulk  bool
+	start  time.Time
+	rx     uint64
+	bulk   bool
+	recent [8]meshACKSample
 }
 
 func (w *meshACKWindow) delay(now time.Time, rtt time.Duration, rx uint64) time.Duration {
@@ -179,4 +196,41 @@ func (w *meshACKWindow) delay(now time.Time, rtt time.Duration, rx uint64) time.
 		return min(9*time.Millisecond, rtt/5)
 	}
 	return min(4*time.Millisecond, rtt/10)
+}
+
+// Called only for validated ACKs. Keep history bounded and local to the
+// writer. A cache collision just disables the extra collection time.
+type meshACKSample struct {
+	key meshFlowKey
+	ack uint32
+	at  time.Time
+}
+
+func meshACKNumber(p []byte) uint32 {
+	return binary.BigEndian.Uint32(p[int(p[0]&15)*4+8:])
+}
+
+func (w *meshACKWindow) flowDelay(now time.Time, rtt time.Duration, rx uint64, p []byte) time.Duration {
+	delay := w.delay(now, rtt, rx)
+	k := meshTCPKey(p)
+	slot := &w.recent[(k[9]^k[11])%byte(len(w.recent))]
+	old := *slot
+	ack := meshACKNumber(p)
+	*slot = meshACKSample{key: k, ack: ack, at: now}
+	if !w.bulk {
+		return delay
+	}
+	if old.key != k || now.Sub(old.at) > 100*time.Millisecond {
+		return 0
+	}
+	advance := int32(ack - old.ack)
+	if advance <= 0 {
+		return 0
+	}
+	// Keep ACK clocking during startup and stalls. Only amortize timer
+	// wakeups for a large, continuous transfer on a WAN.
+	if advance >= 12<<10 {
+		return min(15*time.Millisecond, rtt/3)
+	}
+	return delay
 }

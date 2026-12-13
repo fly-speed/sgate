@@ -5,6 +5,10 @@ import "encoding/binary"
 // Keep ordinary TCP data packets within one legacy VPN DATAGRAM payload.
 // MSS excludes the fixed IPv4/TCP headers (RFC 6691). Never raise an MSS.
 func clampTCPMSS(packet []byte, mtu int) bool {
+	return clampTCPMSSLimit(packet, mtu, min(mtu, fragmentPayload))
+}
+
+func clampTCPMSSLimit(packet []byte, mtu, pathMTU int) bool {
 	// Ordinary data packets dominate this path. Check only bounded header
 	// fields first; a SYN eligible for modification still receives every original
 	// IP, fragment, length, TCP-option and authentication validation below.
@@ -22,7 +26,7 @@ func clampTCPMSS(packet []byte, mtu int) bool {
 	if tcpLen < 20 || ipLen+tcpLen > len(packet) {
 		return false
 	}
-	limit := uint16(min(mtu, fragmentPayload) - 40)
+	limit := uint16(pathMTU - 40)
 	position := -1
 	// Validate the complete options before changing anything. Authentication
 	// options cover TCP headers; modifying their MSS would invalidate them.
