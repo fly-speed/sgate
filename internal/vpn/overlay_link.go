@@ -70,6 +70,7 @@ type overlayLink struct {
 	heartbeat            time.Duration
 	routing              bool
 	multiHop             bool
+	quality              meshQuality // guarded by meshNetwork.mu
 	routePaths           [][]string
 	routeDetails         [][]meshHopState
 	routesAt             time.Time

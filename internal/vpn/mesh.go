@@ -83,13 +83,16 @@ type MeshTrafficSnapshot struct {
 }
 
 type MeshSnapshot struct {
-	Path         []string          `json:"path,omitempty"`
-	PathLinks    []MeshHopSnapshot `json:"path_links,omitempty"`
-	Connect      string            `json:"connect,omitempty"`
-	Direction    string            `json:"direction,omitempty"`
-	Initiator    string            `json:"initiator,omitempty"`
-	Connections  int               `json:"connections"`
-	DialAttempts uint64            `json:"dial_attempts"`
+	RouteCost    int                  `json:"route_cost,omitempty"`
+	LinkCost     int                  `json:"link_cost,omitempty"`
+	Quality      *MeshQualitySnapshot `json:"link_quality,omitempty"`
+	Path         []string             `json:"path,omitempty"`
+	PathLinks    []MeshHopSnapshot    `json:"path_links,omitempty"`
+	Connect      string               `json:"connect,omitempty"`
+	Direction    string               `json:"direction,omitempty"`
+	Initiator    string               `json:"initiator,omitempty"`
+	Connections  int                  `json:"connections"`
+	DialAttempts uint64               `json:"dial_attempts"`
 
 	Traffic       *MeshTrafficSnapshot `json:"traffic,omitempty"`
 	Pool          string               `json:"pool,omitempty"`
@@ -164,6 +167,7 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 		}
 		if route, ok := m.route(n.ID); ok && (route.hops == 1 || (!route.link.topologyAt.IsZero() && now.Sub(route.link.topologyAt) <= meshTopologyTTL)) {
 			snapshot.Online = true
+			snapshot.RouteCost = route.cost
 			snapshot.NextHop = route.next
 			snapshot.Hops = route.hops
 			snapshot.Path = append([]string{s.cfg.Mesh.ID}, route.path...)
@@ -178,10 +182,15 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 					if i == 0 {
 						source = "local"
 					}
-					snapshot.PathLinks = append(snapshot.PathLinks, MeshHopSnapshot{From: snapshot.Path[i], To: snapshot.Path[i+1], Transport: info.Transport, State: info.State, Source: source, AgeMS: info.AgeMS})
+					snapshot.PathLinks = append(snapshot.PathLinks, MeshHopSnapshot{Cost: info.Cost, From: snapshot.Path[i], To: snapshot.Path[i+1], Transport: info.Transport, State: info.State, Source: source, AgeMS: info.AgeMS})
 				}
 			}
-			if route.hops == 1 {
+			if direct := m.links[n.ID]; direct != nil && direct.conn.Context().Err() == nil {
+				snapshot.LinkCost = meshEdgeCost(direct.quality.outgoing.Cost)
+				if direct.quality.outgoing.Seq > 0 {
+					v := direct.quality.local
+					snapshot.Quality = &v
+				}
 				snapshot.Connections = 1
 				snapshot.Initiator = m.initiators[n.ID]
 				if snapshot.Initiator == s.cfg.Mesh.ID {
@@ -189,29 +198,29 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 				} else if snapshot.Initiator != "" {
 					snapshot.Direction = "inbound"
 				}
-				snapshot.Traffic = &MeshTrafficSnapshot{QUIC: route.link.meshQUIC.snapshot(), Generation: route.link.trafficGeneration, TX: route.link.trafficTX.Load(), RX: route.link.trafficRX.Load()}
-			}
-			if snapshot.Traffic != nil && route.link.meshTCP != nil {
-				p := route.link.meshTCP
-				snapshot.Traffic.TCPStream = true
-				snapshot.Traffic.ACKsCoalesced = p.acksCoalesced.Load()
-				snapshot.Traffic.TCPQueueDrops = p.drops.Load()
-				snapshot.Traffic.TCPQueuePeak = p.peak.Load()
-				lanes := p.streams()
-				snapshot.Traffic.TCPLaneTX = make([]uint64, 0, len(lanes))
-				for _, lane := range lanes {
-					t := snapshot.Traffic
-					depth, wait, limited := lane.queue.state()
-					t.TCPQueueDepth += depth
-					t.TCPNextWaitUS = max(t.TCPNextWaitUS, wait)
-					t.TCPWindowLimits += limited
-					t.TCPCE += lane.ceMarks.Load()
-					tx := lane.tx.Load()
-					t.TCPTX += tx
-					t.TCPLanes++
-					t.TCPLaneTX = append(t.TCPLaneTX, tx)
+				snapshot.Traffic = &MeshTrafficSnapshot{QUIC: direct.meshQUIC.snapshot(), Generation: direct.trafficGeneration, TX: direct.trafficTX.Load(), RX: direct.trafficRX.Load()}
+				if direct.meshTCP != nil {
+					p := direct.meshTCP
+					snapshot.Traffic.TCPStream = true
+					snapshot.Traffic.ACKsCoalesced = p.acksCoalesced.Load()
+					snapshot.Traffic.TCPQueueDrops = p.drops.Load()
+					snapshot.Traffic.TCPQueuePeak = p.peak.Load()
+					lanes := p.streams()
+					snapshot.Traffic.TCPLaneTX = make([]uint64, 0, len(lanes))
+					for _, lane := range lanes {
+						t := snapshot.Traffic
+						depth, wait, limited := lane.queue.state()
+						t.TCPQueueDepth += depth
+						t.TCPNextWaitUS = max(t.TCPNextWaitUS, wait)
+						t.TCPWindowLimits += limited
+						t.TCPCE += lane.ceMarks.Load()
+						tx := lane.tx.Load()
+						t.TCPTX += tx
+						t.TCPLanes++
+						t.TCPLaneTX = append(t.TCPLaneTX, tx)
+					}
+					snapshot.Traffic.TCPRX = p.rx.Load()
 				}
-				snapshot.Traffic.TCPRX = p.rx.Load()
 			}
 			snapshot.Transport = route.link.wire
 			snapshot.Endpoint = route.link.conn.RemoteAddr().String()
@@ -561,6 +570,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 	}()
 	l.run(ctx, m.s.cfg.MTU, func(p []byte) { m.s.receiveMesh(n, p) }, func(msg peerMessage) error {
 		if msg.Kind == "mesh-keepalive" && remote.Heartbeat {
+			m.probeQuality(l, msg)
 			return nil
 		}
 		if msg.Kind == "mesh-address" {
@@ -570,7 +580,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 			return m.receiveTopology(l, msg.MeshNeighbors)
 		}
 		if msg.Kind == "mesh-routes-v3" {
-			return m.receivePathRouteDetails(l, msg.MeshPaths, msg.MeshPathDetails, msg.MeshNeighborIDs)
+			return m.receiveWeightedRoutes(l, msg.MeshPaths, msg.MeshPathDetails, msg.MeshMetric, msg.MeshNeighborIDs)
 		}
 		if msg.Kind == "mesh-topology-v2" {
 			return m.receiveNamedTopology(l, msg.MeshNeighborIDs)

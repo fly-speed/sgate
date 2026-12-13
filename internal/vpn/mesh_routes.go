@@ -1,6 +1,7 @@
 package vpn
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -20,13 +21,15 @@ import (
 const meshMaxHops = 8
 
 // Wire observations align with the edges of an advertised path. They are
-// display-only: reachability and authorization never depend on them.
+// Cost ranks already authorized paths. State and age are display only.
 type meshHopState struct {
+	Cost      int    `json:"cost,omitempty"`
 	Transport string `json:"transport,omitempty"`
 	State     string `json:"state"`
 	AgeMS     int64  `json:"age_ms,omitempty"`
 }
 type MeshHopSnapshot struct {
+	Cost      int    `json:"cost,omitempty"`
 	From      string `json:"from"`
 	To        string `json:"to"`
 	Transport string `json:"transport,omitempty"`
@@ -35,13 +38,14 @@ type MeshHopSnapshot struct {
 	AgeMS     int64  `json:"age_ms"`
 }
 type meshRoute struct {
-	link         *overlayLink
-	next         string
-	hops         int
-	path         []string
-	expires      time.Time
-	observations []meshHopState
-	observedAt   time.Time
+	cost, firstCost int
+	link            *overlayLink
+	next            string
+	hops            int
+	path            []string
+	expires         time.Time
+	observations    []meshHopState
+	observedAt      time.Time
 }
 type meshRouteTable struct{ routes map[string]meshRoute }
 
@@ -132,13 +136,44 @@ func (m *meshNetwork) hasNeighbor(l *overlayLink, id string) bool {
 	return false
 }
 
+// Equal-hop paths must agree in both directions for strict reverse-path
+// validation. Compare sorted undirected edges: reversing a path preserves
+// its key, and adding a common prefix or suffix preserves the first unequal
+// edge. Thus each hop also selects the same subpath. Paths are simple and
+// bounded by meshMaxHops, so different paths cannot have the same edge set.
+func meshPathLess(local string, a, b []string) bool {
+	if len(a) != len(b) {
+		return len(a) < len(b)
+	}
+	type edge struct{ low, high string }
+	compare := func(x, y edge) int {
+		if x.low != y.low {
+			return cmp.Compare(x.low, y.low)
+		}
+		return cmp.Compare(x.high, y.high)
+	}
+	key := func(path []string, buf *[meshMaxHops]edge) []edge {
+		prev := local
+		for i, id := range path {
+			buf[i] = edge{min(prev, id), max(prev, id)}
+			prev = id
+		}
+		edges := buf[:len(path)]
+		slices.SortFunc(edges, compare)
+		return edges
+	}
+	var left, right [meshMaxHops]edge
+	return slices.CompareFunc(key(a, &left), key(b, &right), compare) < 0
+}
+
 // Called with m.mu held; data forwarding reads the immutable table atomically.
 func (m *meshNetwork) rebuildRoutesLocked() {
 	nodes := m.s.cfg.Mesh.routingMembers()
 	table := &meshRouteTable{routes: make(map[string]meshRoute, len(nodes))}
 	for id, l := range m.links {
 		if l.conn.Context().Err() == nil {
-			table.routes[id] = meshRoute{link: l, next: id, hops: 1, path: []string{id}}
+			cost := meshEdgeCost(l.quality.outgoing.Cost)
+			table.routes[id] = meshRoute{cost: cost, firstCost: cost, link: l, next: id, hops: 1, path: []string{id}}
 		}
 	}
 	now := time.Now()
@@ -156,11 +191,20 @@ func (m *meshNetwork) rebuildRoutesLocked() {
 			if _, known := m.s.cfg.Mesh.member(dst); !known {
 				return
 			}
+			first := meshEdgeCost(l.quality.outgoing.Cost)
+			cost := first
+			for i := 1; i < len(path); i++ {
+				c := meshDefaultCost
+				if i-1 < len(observations) {
+					c = meshEdgeCost(observations[i-1].Cost)
+				}
+				cost += c
+			}
 			r, exists := table.routes[dst]
-			if exists && (r.hops < len(path) || r.hops == len(path) && strings.Join(r.path, "\x00") <= strings.Join(path, "\x00")) {
+			if exists && (r.cost < cost || r.cost == cost && !meshPathLess(m.s.cfg.Mesh.ID, path, r.path)) {
 				return
 			}
-			table.routes[dst] = meshRoute{link: l, next: via.ID, hops: len(path), path: append([]string(nil), path...), expires: expires, observations: observations, observedAt: observedAt}
+			table.routes[dst] = meshRoute{cost: cost, firstCost: first, link: l, next: via.ID, hops: len(path), path: append([]string(nil), path...), expires: expires, observations: observations, observedAt: observedAt}
 		}
 		if l.multiHop {
 			if now.Sub(l.routesAt) > meshTopologyTTL {
@@ -216,7 +260,10 @@ func (m *meshNetwork) publishTopology() {
 	for _, l := range links {
 		if l.multiHop {
 			paths, details := m.pathAdvertisements(l)
-			_ = l.control(peerMessage{Kind: "mesh-routes-v3", MeshPaths: paths, MeshPathDetails: details, MeshNeighborIDs: ids})
+			m.mu.Lock()
+			metric := l.quality.outgoing
+			m.mu.Unlock()
+			_ = l.control(peerMessage{Kind: "mesh-routes-v3", MeshMetric: &metric, MeshPaths: paths, MeshPathDetails: details, MeshNeighborIDs: ids})
 		} else if l.namedRouting {
 			_ = l.control(peerMessage{Kind: "mesh-topology-v2", MeshNeighborIDs: ids})
 		} else if l.routing {
@@ -232,7 +279,8 @@ func (m *meshNetwork) watchTopology(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case now := <-ticker.C:
+			m.refreshQuality(now)
 			m.publishTopology()
 		}
 	}
@@ -278,7 +326,7 @@ func (r meshRoute) hopStates(now time.Time) []meshHopState {
 	out := make([]meshHopState, r.hops)
 	for i := range out {
 		if i == 0 {
-			out[i] = meshHopState{Transport: r.link.wire, State: "connected"}
+			out[i] = meshHopState{Cost: r.firstCost, Transport: r.link.wire, State: "connected"}
 			if r.link.conn.Context().Err() != nil {
 				out[i].State = "disconnected"
 			}
@@ -349,7 +397,7 @@ func sameMeshRoutes(a, b *meshRouteTable) bool {
 	}
 	for id, r := range a.routes {
 		q, ok := b.routes[id]
-		if !ok || r.link != q.link || !slices.Equal(r.path, q.path) {
+		if !ok || r.link != q.link || r.cost != q.cost || !slices.Equal(r.path, q.path) {
 			return false
 		}
 	}
@@ -359,6 +407,9 @@ func (m *meshNetwork) receivePathRoutes(l *overlayLink, paths [][]string, neighb
 	return m.receivePathRouteDetails(l, paths, nil, neighbors...)
 }
 func (m *meshNetwork) receivePathRouteDetails(l *overlayLink, paths [][]string, details [][]meshHopState, neighbors ...[]string) error {
+	return m.receiveWeightedRoutes(l, paths, details, nil, neighbors...)
+}
+func (m *meshNetwork) receiveWeightedRoutes(l *overlayLink, paths [][]string, details [][]meshHopState, metric *meshMetric, neighbors ...[]string) error {
 	if !l.multiHop || len(paths) > 63 {
 		return errors.New("invalid multi-hop mesh routes")
 	}
@@ -428,6 +479,7 @@ func (m *meshNetwork) receivePathRouteDetails(l *overlayLink, paths [][]string, 
 		}
 	}
 	old := m.routes.Load()
+	l.quality.receive(metric, m.s.cfg.Mesh.ID < sender, time.Now())
 	l.routePaths, l.routesAt = accepted, time.Now()
 	l.routeDetails = acceptedDetails
 	l.topologyAt = l.routesAt
