@@ -80,6 +80,7 @@ type overlayLink struct {
 	onProbe              func([]byte)
 }
 type overlayPacket struct {
+	next *overlayPacket // owned by meshTCPQueue only, cleared before delivery
 	data [1500]byte
 	n    int
 }

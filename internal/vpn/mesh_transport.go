@@ -17,7 +17,6 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/pion/dtls/v3"
 	"github.com/pion/transport/v5/netctx"
-	"github.com/quic-go/quic-go"
 )
 
 // All four mesh transports authenticate the node certificate against the mesh
@@ -383,11 +382,11 @@ func dialMeshTransportMode(ctx context.Context, n MeshMember, endpoint string, b
 		return nil
 	}
 	if wire == "quic" {
-		c, err := quic.DialAddr(ctx, address, t, meshQUICConfig())
+		c, metrics, err := dialMeshQUIC(ctx, address, t)
 		if err != nil {
 			return nil, err
 		}
-		return &meshConnection{metrics: takeMeshQUICMetrics(c), probe: c.ConnectionState().TLS.NegotiatedProtocol == meshProbeProtocol, connection: quicConnection{c}, certs: c.ConnectionState().TLS.PeerCertificates, wire: wire}, nil
+		return &meshConnection{metrics: metrics, probe: c.ConnectionState().TLS.NegotiatedProtocol == meshProbeProtocol, connection: quicConnection{c}, certs: c.ConnectionState().TLS.PeerCertificates, wire: wire}, nil
 	}
 	if wire == "udp" {
 		a, err := net.ResolveUDPAddr("udp4", address)

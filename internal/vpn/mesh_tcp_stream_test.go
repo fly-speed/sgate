@@ -56,7 +56,7 @@ func TestMeshTCPStreamBidirectionalAndDatagramIsolation(t *testing.T) {
 func TestMeshTCPQueueIsBoundedAndDoesNotBlockRelay(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	p := &meshTCPStream{queue: make(chan *overlayPacket, meshTCPQueueSize)}
+	p := &meshTCPStream{queue: newMeshTCPQueue()}
 	l := &overlayLink{ctx: ctx, meshTCP: p, queue: make(chan *overlayPacket, meshTCPDatagramQueueSize), stats: &Stats{}}
 	packet := meshTCPPacket("10.77.1.1", "10.77.2.1", 1)
 	done := make(chan struct{})
@@ -71,7 +71,7 @@ func TestMeshTCPQueueIsBoundedAndDoesNotBlockRelay(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("mesh TCP queue blocked shared reader")
 	}
-	if len(p.queue) != meshTCPQueueSize || p.drops.Load() != 8 || l.stats.drops.Load() != 8 {
+	if p.queue.count != meshTCPQueueSize || p.drops.Load() != 8 || l.stats.drops.Load() != 8 {
 		t.Fatal("bounded queue/drop accounting failed")
 	}
 	// Pure TCP ACKs retain independent admission while the data queue is full.
@@ -84,7 +84,7 @@ func TestMeshTCPQueueIsBoundedAndDoesNotBlockRelay(t *testing.T) {
 	}
 	p.drain()
 	overlayPackets.Put(<-l.queue)
-	if len(p.queue) != 0 {
+	if p.queue.count != 0 {
 		t.Fatal("queue cleanup failed")
 	}
 	cancel()

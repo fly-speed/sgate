@@ -10,6 +10,7 @@ const maxBurstSizePackets = 10
 
 // The pacer implements a token bucket pacing algorithm.
 type pacer struct {
+	burstPackets      protocol.ByteCount
 	budgetAtLastSent  protocol.ByteCount
 	maxDatagramSize   protocol.ByteCount
 	lastSentTime      time.Time
@@ -18,6 +19,7 @@ type pacer struct {
 
 func newPacer(getBandwidth func() Bandwidth) *pacer {
 	p := &pacer{
+		burstPackets:    maxBurstSizePackets,
 		maxDatagramSize: initialMaxDatagramSize,
 		adjustedBandwidth: func() uint64 {
 			// Bandwidth is in bits/s. We need the value in bytes/s.
@@ -57,7 +59,7 @@ func (p *pacer) Budget(now time.Time) protocol.ByteCount {
 func (p *pacer) maxBurstSize() protocol.ByteCount {
 	return max(
 		protocol.ByteCount(uint64((protocol.MinPacingDelay+protocol.TimerGranularity).Nanoseconds())*p.adjustedBandwidth())/1e9,
-		maxBurstSizePackets*p.maxDatagramSize,
+		p.burstPackets*p.maxDatagramSize,
 	)
 }
 

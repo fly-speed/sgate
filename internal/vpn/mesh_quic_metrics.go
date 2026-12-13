@@ -14,6 +14,7 @@ import (
 var meshPendingQUICMetrics sync.Map
 
 type meshQUICMetrics struct {
+	streamRX                                                            atomic.Pointer[atomic.Uint64]
 	datagramPackets, datagramFrames                                     atomic.Uint64
 	reorderThreshold, reorderLoss, timeLoss                             atomic.Uint64
 	cubic                                                               atomic.Bool

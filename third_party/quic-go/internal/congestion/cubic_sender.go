@@ -139,6 +139,15 @@ func (c *cubicSender) OnPacketSent(
 	bytes protocol.ByteCount,
 	isRetransmittable bool,
 ) {
+	// WAN mesh receivers can drain a window of packets per wakeup. Keep
+	// enough earned credit for a GSO burst after the resulting ACK gap.
+	// The bandwidth estimate and congestion window still gate every send.
+	if !c.reno {
+		c.pacer.burstPackets = maxBurstSizePackets
+		if c.rttStats.SmoothedRTT() >= 20*time.Millisecond {
+			c.pacer.burstPackets = 18
+		}
+	}
 	c.pacer.SentPacket(sentTime, bytes)
 	if !isRetransmittable {
 		return

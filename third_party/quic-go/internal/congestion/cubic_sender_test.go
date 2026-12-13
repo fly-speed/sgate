@@ -588,3 +588,21 @@ func TestCubicSenderLimitCwndIncreaseInCongestionAvoidance(t *testing.T) {
 	testSender.AckNPackets(2)
 	require.Equal(t, savedCwnd+maxDatagramSize, sender.GetCongestionWindow())
 }
+
+func TestWANBurstCredit(t *testing.T) {
+	for _, tc := range []struct {
+		cubic   bool
+		rtt     time.Duration
+		packets protocol.ByteCount
+	}{
+		{false, 40 * time.Millisecond, 10}, {true, time.Millisecond, 10}, {true, 40 * time.Millisecond, 18},
+	} {
+		s := newTestCubicSender(tc.cubic)
+		s.rttStats.UpdateRTT(tc.rtt, 0)
+		cwnd := s.sender.GetCongestionWindow()
+		s.sender.OnPacketSent(time.Now(), 0, 1, 1000, true)
+		require.Equal(t, tc.packets, s.sender.pacer.burstPackets)
+		require.Equal(t, cwnd, s.sender.GetCongestionWindow())
+		require.False(t, s.sender.CanSend(cwnd))
+	}
+}

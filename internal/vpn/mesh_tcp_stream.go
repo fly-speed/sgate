@@ -36,7 +36,7 @@ const meshTCPPreface = "sgate-mesh-tcp-v1\n"
 
 type meshTCPStream struct {
 	stream              controlChannel
-	queue               chan *overlayPacket
+	queue               *meshTCPQueue
 	drops, peak, tx, rx atomic.Uint64
 	acksCoalesced       atomic.Uint64
 }
@@ -82,7 +82,7 @@ func openMeshTCPStream(ctx context.Context, c connection, dial bool) (*meshTCPSt
 		return nil, err
 	}
 	stream.SetDeadline(time.Time{})
-	return &meshTCPStream{stream: stream, queue: make(chan *overlayPacket, meshTCPQueueSize)}, nil
+	return &meshTCPStream{stream: stream, queue: newMeshTCPQueue()}, nil
 }
 
 func (p *meshTCPStream) enqueue(l *overlayLink, data []byte) {
@@ -91,10 +91,9 @@ func (p *meshTCPStream) enqueue(l *overlayLink, data []byte) {
 
 	// Never block the shared TUN reader or a relay's receive loop. Queues have
 	// fixed memory bounds, and excess load is visible in per-neighbor counters.
-	select {
-	case p.queue <- packet:
-		storeMax(&p.peak, uint64(len(p.queue)))
-	default:
+	if n := p.queue.push(packet); n > 0 {
+		storeMax(&p.peak, uint64(n))
+	} else {
 		overlayPackets.Put(packet)
 		p.drops.Add(1)
 		l.stats.drops.Add(1)
@@ -102,30 +101,21 @@ func (p *meshTCPStream) enqueue(l *overlayLink, data []byte) {
 }
 
 func (p *meshTCPStream) send(l *overlayLink, mtu int) error {
-	var owned [32]*overlayPacket
-	var workspace [32 * (1500 + 2)]byte
+	// Bound the bytes already committed to a blocking QUIC write.
+	var owned [24]*overlayPacket
+	var workspace [24 * (1500 + 2)]byte
 	for {
-		var first *overlayPacket
-		select {
-		case <-l.ctx.Done():
-			return l.ctx.Err()
-		default:
+		if err := l.ctx.Err(); err != nil {
+			return err
 		}
-		select {
-		case <-l.ctx.Done():
-			return l.ctx.Err()
-		case first = <-p.queue:
-		}
-		owned[0] = first
-		n := 1
-	drain:
-		for n < len(owned) {
+		n := p.queue.pop(owned[:])
+		if n == 0 {
 			select {
-			case owned[n] = <-p.queue:
-				n++
-			default:
-				break drain
+			case <-l.ctx.Done():
+				return l.ctx.Err()
+			case <-p.queue.ready:
 			}
+			continue
 		}
 		b := workspace[:0]
 		bytes := uint64(0)
@@ -198,12 +188,14 @@ func (p *meshTCPStream) receive(consume func([][]byte)) error {
 }
 
 func (p *meshTCPStream) drain() {
+	var packets [32]*overlayPacket
 	for {
-		select {
-		case b := <-p.queue:
-			overlayPackets.Put(b)
-		default:
+		n := p.queue.pop(packets[:])
+		if n == 0 {
 			return
+		}
+		for _, b := range packets[:n] {
+			overlayPackets.Put(b)
 		}
 	}
 }

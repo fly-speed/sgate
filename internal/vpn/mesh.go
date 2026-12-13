@@ -464,6 +464,9 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 		if e != nil {
 			return false
 		}
+		if l.meshQUIC != nil {
+			l.meshQUIC.streamRX.Store(&l.meshTCP.rx)
+		}
 		// ACKs remain independent of reliable data-stream loss recovery.
 		l.queue = make(chan *overlayPacket, meshTCPDatagramQueueSize)
 	}
