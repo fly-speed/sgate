@@ -45,9 +45,10 @@ type ReceiveStream struct {
 	readPos      protocol.ByteCount
 	reliableSize protocol.ByteCount
 
-	readChan chan struct{}
-	readOnce chan struct{} // cap: 1, to protect against concurrent use of Read
-	deadline time.Time
+	readWaiting bool // protected by mutex, at most one reader waits
+	readChan    chan struct{}
+	readOnce    chan struct{} // cap: 1, to protect against concurrent use of Read
+	deadline    time.Time
 
 	flowController flowcontrol.StreamFlowController
 }
@@ -175,6 +176,7 @@ func (s *ReceiveStream) readImpl(p []byte) (hasStreamWindowUpdate bool, hasConnW
 				break
 			}
 
+			s.readWaiting = true
 			s.mutex.Unlock()
 			if deadline.IsZero() {
 				<-s.readChan
@@ -186,6 +188,7 @@ func (s *ReceiveStream) readImpl(p []byte) (hasStreamWindowUpdate bool, hasConnW
 				}
 			}
 			s.mutex.Lock()
+			s.readWaiting = false
 			if s.currentFrame == nil {
 				s.dequeueNextFrame()
 			}
@@ -387,8 +390,8 @@ func (s *ReceiveStream) getControlFrame(now time.Time) (_ ackhandler.Frame, ok, 
 func (s *ReceiveStream) SetReadDeadline(t time.Time) error {
 	s.mutex.Lock()
 	s.deadline = t
-	s.mutex.Unlock()
 	s.signalRead()
+	s.mutex.Unlock()
 	return nil
 }
 
@@ -398,12 +401,16 @@ func (s *ReceiveStream) SetReadDeadline(t time.Time) error {
 func (s *ReceiveStream) closeForShutdown(err error) {
 	s.mutex.Lock()
 	s.closeForShutdownErr = err
-	s.mutex.Unlock()
 	s.signalRead()
+	s.mutex.Unlock()
 }
 
-// signalRead performs a non-blocking send on the readChan
+// Called under the mutex. One notification covers the whole receive burst.
 func (s *ReceiveStream) signalRead() {
+	if !s.readWaiting {
+		return
+	}
+	s.readWaiting = false
 	select {
 	case s.readChan <- struct{}{}:
 	default:

@@ -51,7 +51,13 @@ func dialMeshQUIC(ctx context.Context, address string, t *tls.Config) (*quic.Con
 	if err != nil {
 		return nil, nil, err
 	}
-	udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero})
+	// A dedicated socket has one resolved destination family. Avoid
+	// IPv4-mapped IPv6 send and receive processing on IPv4 paths.
+	network := "udp6"
+	if dest.IP.To4() != nil {
+		network = "udp4"
+	}
+	udp, err := net.ListenUDP(network, nil)
 	if err != nil {
 		return nil, nil, err
 	}

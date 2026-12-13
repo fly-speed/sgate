@@ -773,3 +773,20 @@ func TestReceiveStreamResetStreamAtAfterResetStream(t *testing.T) {
 	require.ErrorIs(t, err, &StreamError{StreamID: 42, ErrorCode: 1337, Remote: true})
 	require.Zero(t, n)
 }
+
+func TestReceiveStreamNoIdleWakeup(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	fc := mocks.NewMockStreamFlowController(ctrl)
+	s := newReceiveStream(42, nil, fc)
+	now := time.Now()
+	fc.EXPECT().UpdateHighestReceived(protocol.ByteCount(2), false, now)
+	require.NoError(t, s.SetReadDeadline(now.Add(time.Minute)))
+	require.NoError(t, s.handleStreamFrame(&wire.StreamFrame{Data: []byte("ok")}, now))
+	require.Empty(t, s.readChan)
+	fc.EXPECT().AddBytesRead(protocol.ByteCount(2))
+	b := make([]byte, 2)
+	n, err := s.Read(b)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	require.Equal(t, "ok", string(b))
+}

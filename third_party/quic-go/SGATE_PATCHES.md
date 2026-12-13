@@ -123,3 +123,10 @@ halfway toward that reference, with at most 5% growth per interval.
 The sender still requires actual delivery above the filter, and remains
 subject to the window, pacing, and recovery checks. See
 TestWANRateCatchupRequiresDelivery and TestWANDeepCutbackReplay.
+
+Receive streams arm notifications only while a serialized reader waits.
+The stream mutex covers arming and signaling for frames, cancellation,
+deadline changes and shutdown. A single notification covers a burst.
+Before a send pass, consume any outstanding send notification that an
+immediate receive or pacing turn bypassed. Producers can still signal
+after this point. See TestReceiveStreamNoIdleWakeup.

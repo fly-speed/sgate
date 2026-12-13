@@ -155,7 +155,7 @@ func TestMeshDirectBudget(t *testing.T) {
 		{1200000, 50, false, 150000}, {1200000, 20, false, 132000}, {1200000, 50, true, 240000}, {1200000, 200, false, 480000},
 		{300000, 50, false, 160 << 10}, {300000, 50, true, 96 << 10},
 	} {
-		if got := meshDirectBudget(tc.rate, tc.rtt*time.Millisecond, tc.shared); got != tc.want {
+		if got := meshDirectBudget(tc.rate, tc.rtt*time.Millisecond, tc.shared, false); got != tc.want {
 			t.Fatalf("%+v: got %d", tc, got)
 		}
 	}
@@ -193,7 +193,7 @@ func TestMeshWindowDirectStartup(t *testing.T) {
 		{"cold-fast", 0, 300000, 6000, 4096},
 		{"cold-small-receiver", 0, 300000, 512, 512},
 		{"cold-slow", 0, 20000, 6000, 1280},
-		{"established", 1200000, 300000, 6000, 1172},
+		{"established", 1200000, 300000, 6000, 1032},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			q := newMeshTCPQueue()
@@ -213,5 +213,21 @@ func TestMeshWindowDirectStartup(t *testing.T) {
 				t.Fatalf("got window %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestMeshMeasuredBudget(t *testing.T) {
+	for _, tc := range []struct {
+		rate   int64
+		ms     int
+		shared bool
+		want   int64
+	}{
+		{1200000, 50, false, 132000}, {1200000, 60, false, 156000}, {1200000, 50, true, 240000},
+		{1200000, 200, false, 480000}, {300000, 50, false, 160 << 10}, {850000, 50, false, 120 << 10},
+	} {
+		if got := meshDirectBudget(tc.rate, time.Duration(tc.ms)*time.Millisecond, tc.shared, true); got != tc.want {
+			t.Fatalf("%+v got %d", tc, got)
+		}
 	}
 }

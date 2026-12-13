@@ -439,3 +439,14 @@ func TestMeshTUNBatchActiveTail(t *testing.T) {
 		overlayPackets.Put(v)
 	}
 }
+
+func TestMeshBulkWriteRecoversAfterSlowWrite(t *testing.T) {
+	for _, tc := range []struct {
+		bulk     bool
+		ms, want int
+	}{{true, 8, 12}, {false, 8, 6}, {true, 13, 6}, {true, 31, 6}} {
+		if got := meshNextWriteBatch(6, 6, time.Duration(tc.ms)*time.Millisecond, tc.bulk); got != tc.want {
+			t.Fatalf("%+v got %d", tc, got)
+		}
+	}
+}

@@ -228,6 +228,16 @@ func meshWriteBatch(limit, n int, elapsed time.Duration) int {
 	return limit
 }
 
+// A six-record write takes about 7 ms at 1 MiB/s. The generic 6 ms
+// threshold can strand a recovered bulk lane at six records and split
+// every GSO burst. Only expand the next read of already queued data.
+func meshNextWriteBatch(limit, n int, elapsed time.Duration, bulk bool) int {
+	if bulk && limit == 6 && n == limit && elapsed <= 12*time.Millisecond {
+		return 12
+	}
+	return meshWriteBatch(limit, n, elapsed)
+}
+
 func (p *meshTCPStream) send(l *overlayLink, mtu int) error {
 	// Bound the bytes already committed to a blocking QUIC write.
 	var owned [24]*overlayPacket
@@ -265,7 +275,7 @@ func (p *meshTCPStream) send(l *overlayLink, mtu int) error {
 		start := time.Now()
 		p.stream.SetWriteDeadline(start.Add(10 * time.Second))
 		err := writeAll(p.stream, b)
-		limit = meshWriteBatch(limit, n, time.Since(start))
+		limit = meshNextWriteBatch(limit, n, time.Since(start), p.largeBatch && !owned[0].transit && owned[0].n >= 1000)
 		for _, packet := range owned[:n] {
 			overlayPackets.Put(packet)
 		}

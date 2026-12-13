@@ -139,14 +139,18 @@ func (q *meshTCPQueue) limitWindowRTT(p []byte, rtt time.Duration) {
 	next := offered
 	if meshACKBatchable(p) {
 		w.updateRate(now, ack)
+		minDepth := 32
 		threshold := 100 * time.Millisecond
 		if rtt > 0 {
 			threshold = min(threshold, max(40*time.Millisecond, rtt))
 			if w.rate >= 800<<10 && len(q.flows) == 1 {
 				threshold = min(threshold, max(20*time.Millisecond, rtt/2))
+				// At about 1 MiB/s, 24 full records already represent
+				// a half-RTT of local queueing on a 50 ms path.
+				minDepth = 24
 			}
 		}
-		if f := q.flows[k]; f != nil && f.depth >= 32 && now.Sub(f.head.queuedAt) >= threshold {
+		if f := q.flows[k]; f != nil && f.depth >= minDepth && now.Sub(f.head.queuedAt) >= threshold {
 			// Queue depth divided by head age overestimates the drain
 			// rate while the backlog grows. Prefer cumulative delivery.
 			if rtt > 0 {
@@ -155,7 +159,7 @@ func (q *meshTCPQueue) limitWindowRTT(p []byte, rtt time.Duration) {
 					rate = int64(f.depth) * int64(f.head.n) * int64(time.Second) / int64(now.Sub(f.head.queuedAt))
 				}
 				shared := len(q.flows) > 1
-				w.budget = meshDirectBudget(rate, rtt, shared)
+				w.budget = meshDirectBudget(rate, rtt, shared, w.rate > 0)
 				// Avoid freezing slow start at a small cwnd before the
 				// first ACK-rate sample. Never extend the peer's window.
 				if elapsed := now.Sub(w.sample); w.rate == 0 && !shared && elapsed >= 100*time.Millisecond && elapsed < 500*time.Millisecond &&
@@ -239,7 +243,7 @@ func meshDrainBudget(rate int64, age time.Duration, shared bool) int64 {
 
 // Keep several RTTs of transmission credit for loss recovery while avoiding
 // persistent local queues. Cap both the delay target and the cold-start rate.
-func meshDirectBudget(rate int64, rtt time.Duration, shared bool) int64 {
+func meshDirectBudget(rate int64, rtt time.Duration, shared, measured bool) int64 {
 	floor := int64(160 << 10)
 	if shared {
 		floor = 96 << 10
@@ -250,7 +254,13 @@ func meshDirectBudget(rate int64, rtt time.Duration, shared bool) int64 {
 	span := min(400*time.Millisecond, max(180*time.Millisecond, 4*rtt))
 	if !shared && rate >= 800<<10 {
 		floor = 120 << 10
-		span = min(400*time.Millisecond, max(110*time.Millisecond, 2*rtt+rtt/2))
+		margin := rtt / 2
+		// Once ACKs establish the delivery rate, bound the extra
+		// margin to one pacing interval instead of half an RTT.
+		if measured {
+			margin = min(margin, 10*time.Millisecond)
+		}
+		span = min(400*time.Millisecond, max(110*time.Millisecond, 2*rtt+margin))
 	}
 	return max(floor, min(rate, 1<<30)*int64(span)/int64(time.Second))
 }

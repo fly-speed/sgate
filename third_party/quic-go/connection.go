@@ -677,6 +677,13 @@ runLoop:
 			break runLoop
 		}
 
+		// Packets and pacing timers may have bypassed the select above.
+		// The upcoming send pass handles data already queued. A producer
+		// adding work after this point can still signal the next pass.
+		select {
+		case <-c.sendingScheduled:
+		default:
+		}
 		if err := c.triggerSending(now); err != nil {
 			c.setCloseError(&closeError{err: err})
 			break runLoop
