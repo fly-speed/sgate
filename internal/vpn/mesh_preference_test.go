@@ -48,11 +48,9 @@ func TestMeshProtocolPreferenceAuthenticatesAndDebounces(t *testing.T) {
 				if i == j {
 					continue
 				}
-				peer.Connect = "passive"
-				peer.Endpoint = ""
+
 				peer.Endpoints = nil
 				if i == 0 {
-					peer.Connect = "active"
 					peer.Endpoints = []string{"quic://" + nodes[j].mesh.listener.quic.Addr().String(), "tcp://" + nodes[j].mesh.listener.tcp.Addr().String()}
 				}
 			}

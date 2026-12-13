@@ -64,7 +64,7 @@ func (m *MeshConfig) WithAccess(data []byte) (*MeshConfig, error) {
 		policy.grants[grant.ID] = grant
 		if !seen[grant.ID] {
 			seen[grant.ID] = true
-			next.Members = append(next.Members, MeshMember{ID: grant.ID, Connect: "passive"})
+			next.Members = append(next.Members, MeshMember{ID: grant.ID, Relay: grant.Relay})
 			next.accessSynthetic[grant.ID] = true
 		}
 	}
@@ -103,6 +103,11 @@ func (s *Server) UpdateMeshAccess(next *MeshConfig) {
 	m := s.mesh
 	m.mu.Lock()
 	m.s.cfg.Mesh.accessRuntime.snapshot.Store(&meshAccessSnapshot{policy: next.access, members: next.Members})
+	if state := m.s.cfg.Mesh.addresses; state != nil {
+		state.mu.Lock()
+		m.s.cfg.Mesh.rebuildAddressTableLocked()
+		state.mu.Unlock()
+	}
 	var revoked []*overlayLink
 	for id, link := range m.links {
 		if link.meshGrant == nil {

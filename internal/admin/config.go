@@ -114,7 +114,16 @@ func (c Config) validate() error {
 	return nil
 }
 
+// RuntimeHealth contains only the public fields shared by health and traffic polling.
+type RuntimeHealth struct {
+	Healthy bool `json:"healthy"`
+	Running bool `json:"running"`
+	QUIC    any  `json:"quic,omitempty"`
+	VPN     any  `json:"vpn,omitempty"`
+}
+
 type View struct {
+	Health               func() RuntimeHealth
 	Role, AppConfigPath  string
 	Stats                *tunnel.Stats
 	Validate             func(path string) error

@@ -54,6 +54,7 @@ type overlayLink struct {
 	meshControl          bool
 	trafficGeneration    uint64
 	trafficTX, trafficRX atomic.Uint64
+	smallRepair          bool
 	meshQUIC             *meshQUICMetrics
 	meshTCP              *meshTCPStream
 	tcpQueue             chan *overlayPacket
@@ -256,8 +257,11 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 		defer wg.Done()
 		defer l.conn.CloseWithError(0, "overlay sender stopped")
 		var id uint64
+		var repair meshRepairSender
+		defer repair.stop()
 		singleP := runtime.GOMAXPROCS(0) == 1
 		var ackTimer *time.Timer
+		var ackWindow meshACKWindow
 		if l.meshTCP != nil {
 			ackTimer = time.NewTimer(time.Hour)
 			ackTimer.Stop()
@@ -281,6 +285,13 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 			select {
 			case <-l.conn.Context().Done():
 				return
+			case <-repair.tick:
+				repair.tick = nil
+				if len(l.queue) == 0 && time.Since(repair.last) < 60*time.Millisecond && repairRoom(l.meshQUIC) {
+					if l.conn.SendDatagram(repair.frame[:repair.n]) == nil {
+						l.meshQUIC.repairSent.Add(1)
+					}
+				}
 			case b := <-l.probes:
 				if l.packetPipe != nil {
 					if l.control(peerMessage{Kind: "path-probe", ProbeSequence: binary.BigEndian.Uint64(b[2:]), ProbeReply: b[1] == 1}) != nil {
@@ -297,16 +308,18 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 				if !first.transit && l.meshTCP != nil && l.meshQUIC != nil {
 					if meshACKBatchable(first.data[:first.n]) {
 						l.meshQUIC.ackBatches.Add(1)
-						// Give a single-P reader one chance to supply more ACKs.
-						// Already queued packets can drain without a timer.
 						rtt := l.meshQUIC.rtt.Load()
-						if singleP && len(l.queue) == 0 && rtt >= 20000 {
-							runtime.Gosched()
-						}
-						if rtt >= 20000 && len(l.queue) == 0 {
-							l.meshQUIC.ackTimers.Add(1)
-							// Bound the extra ACK latency by 10% of WAN RTT and 4ms.
-							delay = min(4*time.Millisecond, time.Duration(rtt)*time.Microsecond/10)
+						if rtt >= 20000 {
+							delay = ackWindow.delay(time.Now(), time.Duration(rtt)*time.Microsecond, l.meshTCP.rx.Load())
+							if delay > 0 && len(l.queue) == 0 && singleP {
+								runtime.Gosched()
+							}
+							if len(l.queue) > 0 && delay <= 4*time.Millisecond {
+								delay = 0
+							}
+							if delay > 0 {
+								l.meshQUIC.ackTimers.Add(1)
+							}
 						}
 					}
 				}
@@ -349,8 +362,15 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 
 					for _, p := range accepted {
 						id++
-						if err = fragmentsBuffer(p, id, send, workspace); err != nil {
+						wireID := id
+						if l.smallRepair && len(l.queue) == 0 && len(p) >= 20 && p[9] != 6 {
+							wireID = repair.protect(p, id, l.meshQUIC, time.Now())
+						}
+						if err = fragmentsBuffer(p, wireID, send, workspace); err != nil {
 							break
+						}
+						if wireID != id {
+							repair.remember(workspace[:headerSize+len(p)])
 						}
 					}
 					if err == nil && udp != nil {
@@ -396,6 +416,7 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 	go func() {
 		defer wg.Done()
 		defer l.conn.CloseWithError(0, "overlay receiver stopped")
+		var repairs meshRepairWindow
 		r := reassembler{stats: l.stats}
 		reliable, _ := l.conn.(*recordConnection)
 		batchReceiver, _ := l.conn.(interface {
@@ -425,6 +446,9 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 					continue
 				}
 				if p != nil {
+					if l.smallRepair && repairs.duplicate(b, l.meshQUIC) {
+						continue
+					}
 					if !l.direct && !isPathProbeIP(p) {
 						l.stats.overlayRX.Add(uint64(len(p)))
 						if l.meshControl {

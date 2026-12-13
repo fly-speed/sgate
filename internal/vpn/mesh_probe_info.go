@@ -28,7 +28,6 @@ type meshProbeInfo struct {
 	VPNIP        string `json:"vpn_ip"`
 	NodeNetwork  string `json:"node_network"`
 	VPNNetwork   string `json:"vpn_network"`
-	Legacy       bool   `json:"legacy"`
 }
 type meshProbeRequest struct {
 	Proof string `json:"proof,omitempty"`
@@ -37,7 +36,7 @@ type meshProbeRequest struct {
 
 func (l *meshListener) probeInfo() meshProbeInfo {
 	local := l.config.local()
-	return meshProbeInfo{Version: 1, ID: l.config.ID, VPNIP: local.IP.String(), NodeNetwork: local.Pool.String(), VPNNetwork: l.network.String(), Legacy: l.config.addresses == nil}
+	return meshProbeInfo{Version: 1, ID: l.config.ID, VPNIP: local.IP.String(), NodeNetwork: local.Pool.String(), VPNNetwork: l.network.String()}
 }
 func validMeshProbeClient(certs []*x509.Certificate) bool {
 	return len(certs) > 0 && len(certs[0].DNSNames) == 1 && len(certs[0].DNSNames[0]) <= 253 && meshProbeIdentity.MatchString(certs[0].DNSNames[0])
@@ -66,7 +65,7 @@ func (l *meshListener) serveProbeConnection(c *meshConnection) {
 	if readJSON(stream, &request) != nil || request.Kind != "mesh-info" {
 		return
 	}
-	if l.config.accessPolicy() != nil {
+	{
 		id := c.certs[0].DNSNames[0]
 		grant, err := l.config.accessGrant(id, c.RemoteAddr())
 		if err != nil {
@@ -106,7 +105,7 @@ func (l *meshListener) serveProbeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "mesh probe busy", 429)
 		return
 	}
-	if l.config.accessPolicy() != nil {
+	{
 		id := r.TLS.PeerCertificates[0].DNSNames[0]
 		address, err := net.ResolveTCPAddr("tcp", r.RemoteAddr)
 		if err != nil {
@@ -232,7 +231,7 @@ func readMeshProbeStream(ctx context.Context, c *meshConnection, id, from, key s
 }
 func applyMeshProbeInfo(result *MeshEndpointProbe, id string, info meshProbeInfo, err error) {
 	result.VPNIP, result.NodeNetwork, result.VPNNetwork, result.InfoError = "", "", "", ""
-	result.Legacy = false
+
 	if errors.Is(err, errMeshAccessDenied) {
 		result.OK = false
 		result.Stage = "access"
@@ -246,11 +245,11 @@ func applyMeshProbeInfo(result *MeshEndpointProbe, id string, info meshProbeInfo
 	network, e1 := netip.ParsePrefix(info.VPNNetwork)
 	subnet, e2 := netip.ParsePrefix(info.NodeNetwork)
 	ip, e3 := netip.ParseAddr(info.VPNIP)
-	if info.Version != 1 || info.ID != id || e1 != nil || e2 != nil || e3 != nil || !network.Addr().Is4() || network != network.Masked() || network.Bits() < 16 || network.Bits() > 30 || !subnet.Addr().Is4() || subnet != subnet.Masked() || subnet.Bits() < network.Bits() || subnet.Bits() > 30 || !network.Contains(subnet.Addr()) || !meshHost(network, ip) || (!info.Legacy && !meshHost(subnet, ip)) {
+	if info.Version != 1 || info.ID != id || e1 != nil || e2 != nil || e3 != nil || !network.Addr().Is4() || network != network.Masked() || network.Bits() < 16 || network.Bits() > 30 || !subnet.Addr().Is4() || subnet != subnet.Masked() || subnet.Bits() < network.Bits() || subnet.Bits() > 30 || !network.Contains(subnet.Addr()) || !meshHost(network, ip) || !meshHost(subnet, ip) {
 		result.InfoError = "对端地址信息未通过校验。"
 		return
 	}
-	result.Legacy = info.Legacy
+
 	result.VPNIP = ip.String()
 	result.NodeNetwork = subnet.String()
 	result.VPNNetwork = network.String()

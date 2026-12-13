@@ -700,6 +700,10 @@ func (s *Server) Serve(parent context.Context) error {
 				return
 			}
 			s.mu.Lock()
+			if s.mesh != nil && len(packets) > 1 && s.sendMeshTUNBatch(packets) {
+				s.mu.Unlock()
+				continue
+			}
 			for i, packet := range packets {
 				_, dst, valid := ipv4(packet, s.cfg.MTU)
 				if valid {

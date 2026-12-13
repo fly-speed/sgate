@@ -19,7 +19,6 @@ func TestMeshAccessLiveReloadAllTransports(t *testing.T) {
 				from, to := nodes[0].cfg.Mesh, nodes[1].cfg.Mesh
 				for i := range from.Members {
 					if from.Members[i].ID == to.ID {
-						from.Members[i].Connect = "active"
 						from.Members[i].Key = key
 					}
 				}

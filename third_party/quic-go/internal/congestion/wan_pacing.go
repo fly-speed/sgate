@@ -12,7 +12,10 @@ type wanPacing struct {
 	start     time.Time
 	acked     protocol.ByteCount
 	rate      Bandwidth
-	clean     int
+	first     Bandwidth
+	peak      Bandwidth
+	peakAt    time.Time
+	skipDip   bool
 	rampStart time.Time
 	rampBytes protocol.ByteCount
 	ramp      Bandwidth
@@ -34,18 +37,32 @@ func (w *wanPacing) ack(now time.Time, n protocol.ByteCount, base time.Duration)
 	}
 	sample := BandwidthFromDelta(w.acked, dt)
 	w.start, w.acked = now, 0
+	// Use only recent sustained delivery as a recovery reference.
+	// Never let one compressed sample set the reference.
+	if w.rate > 0 && (now.Sub(w.peakAt) > 4*time.Second || min(sample, w.rate) >= w.peak) {
+		w.peak, w.peakAt = min(sample, w.rate), now
+	}
+	// Do not feed a short loss-induced window cut straight back into
+	// the rate ceiling. CUBIC still bounds the actual send rate. Consume
+	// this allowance once, including when the interval stayed healthy.
+	skipDip := w.skipDip
+	w.skipDip = false
 	// Keep small-window relay paths on their existing pacing policy.
 	// Loss recovery and application stalls can briefly deliver far less
 	// than the path supports. Release the ceiling immediately and wait for
 	// two full-rate samples before rearming it. Keep the smaller relay links
 	// on normal CUBIC and do not suppress growth after a window collapse.
 	if sample < 800*1024*BytesPerSecond {
-		w.clean = 0
+		w.first = 0
 		w.rate = 0
-	} else if w.clean == 0 {
-		w.clean = 1
+	} else if w.first == 0 {
+		w.first = sample
 	} else if w.rate == 0 {
-		w.rate = sample
+		// ACK compression in the second interval should not dictate
+		// the entire initial rate. Leave room for startup growth.
+		w.rate = min(sample, w.first*5/4)
+	} else if skipDip && sample < w.rate && sample >= w.rate*3/4 {
+		return
 	} else {
 		// Bound the influence of a single compressed ACK train. A sustained
 		// improvement still raises the ceiling on each sampling interval.

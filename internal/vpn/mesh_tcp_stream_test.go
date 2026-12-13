@@ -177,12 +177,18 @@ func TestMeshTCPReceiveBurstRespectsDeviceBatchLimit(t *testing.T) {
 			t.Errorf("%d packets exceed device batch limit %d", len(batch), reliableBatchPackets)
 		}
 		for _, p := range batch {
+			if cap(p) != len(p) || p[0] != 2 || p[1] != 0 {
+				t.Fatal("record header or slice boundary incorrect")
+			}
 			if got := binary.BigEndian.Uint32(p[26:30]); got != uint32(delivered) {
 				t.Errorf("out-of-order sequence %d at %d", got, delivered)
 			}
 			delivered++
 		}
 	})
+	if stream.rx.Load() != count*1280 {
+		t.Fatalf("unexpected TCP payload byte count: %d", stream.rx.Load())
+	}
 	if err != io.EOF || delivered != count {
 		t.Fatalf("burst lost: %d/%d, %v", delivered, count, err)
 	}
@@ -314,5 +320,93 @@ func TestMeshTCPBlockedBulkWriter(t *testing.T) {
 	}
 	if !bytes.Equal(buf[2:], packet[:40]) {
 		t.Fatal("short packet corrupted")
+	}
+}
+
+func TestMeshTUNBatch(t *testing.T) {
+	a := meshTCPPacket("10.77.1.1", "10.77.2.1", 1)
+	b := bytes.Clone(a)
+	b[27]++
+	batch := [][]byte{a, b}
+	k, ok := meshTUNKey(batch, 1280)
+	if !ok || k != meshTCPKey(a) {
+		t.Fatal("expected common four-tuple")
+	}
+	for _, pos := range []int{0, 2, 6, 9, 12, 16, 21, 23, 33} {
+		b[pos] ^= 1
+		if _, ok := meshTUNKey(batch, 1280); ok {
+			t.Fatalf("accepted change at %d", pos)
+		}
+		b[pos] ^= 1
+	}
+	l := &overlayLink{stats: &Stats{}}
+	q := newMeshTCPQueue()
+	p := &meshTCPStream{queue: q}
+	p.enqueueBatch(l, batch, k)
+	var out [2]*overlayPacket
+	if q.pop(out[:]) != 2 || p.peak.Load() != 2 {
+		t.Fatal("incorrect admission")
+	}
+	for i, v := range out {
+		if v.transit || !bytes.Equal(v.data[:v.n], batch[i]) {
+			t.Fatal("packet or order changed")
+		}
+		overlayPackets.Put(v)
+	}
+}
+
+func TestMeshTUNBatchAdmission(t *testing.T) {
+	l := &overlayLink{stats: &Stats{}}
+	q := newMeshTCPQueue()
+	p := &meshTCPStream{queue: q}
+	lanes := new(meshLanes)
+	q.shared = &lanes.queued
+	q.shared.Store(meshTCPQueueSize - 1)
+	a := meshTCPPacket("10.77.1.1", "10.77.2.1", 1)
+	want := bytes.Clone(a)
+	batch := [][]byte{a, a, a}
+	p.enqueueBatch(l, batch, meshTCPKey(a))
+	clear(a)
+	var out [3]*overlayPacket
+	if q.pop(out[:]) != 1 || !bytes.Equal(out[0].data[:out[0].n], want) ||
+		p.drops.Load() != 2 || l.stats.drops.Load() != 2 || q.shared.Load() != meshTCPQueueSize-1 {
+		t.Fatal("shared admission, packet ownership or drop count changed")
+	}
+	overlayPackets.Put(out[0])
+}
+
+func BenchmarkMeshTUNEnqueue(b *testing.B) {
+	for _, mode := range []string{"single", "batch"} {
+		b.Run(mode, func(b *testing.B) {
+			s := &meshTCPStream{queue: newMeshTCPQueue()}
+			lanes := &meshLanes{pins: make(map[meshFlowKey]meshPin)}
+			s.lanes = lanes
+			lanes.streams[0] = s
+			l := &overlayLink{ctx: context.Background(), stats: &Stats{}, meshTCP: s}
+			a := meshTCPPacket("10.77.1.1", "10.77.2.1", 1)
+			packets := [][]byte{a, a, a, a, a, a, a, a}
+			var out [8]*overlayPacket
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if mode == "batch" {
+					key, ok := meshTUNKey(packets, 1280)
+					if !ok {
+						b.Fatal("invalid batch")
+					}
+					s.enqueueBatch(l, packets, key)
+				} else {
+					for _, v := range packets {
+						l.send(v)
+					}
+				}
+				if s.queue.pop(out[:]) != len(out) {
+					b.Fatal("packet count")
+				}
+				for _, v := range out {
+					overlayPackets.Put(v)
+				}
+			}
+		})
 	}
 }

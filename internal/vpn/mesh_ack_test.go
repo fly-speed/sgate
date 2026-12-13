@@ -198,3 +198,35 @@ func TestMeshACKInterleaved(t *testing.T) {
 		t.Fatal("zero window lost")
 	}
 }
+
+func TestMeshACKWindowBulkAndIdle(t *testing.T) {
+	var w meshACKWindow
+	t0 := time.Now()
+	for _, step := range []struct {
+		ms   int
+		rx   uint64
+		want time.Duration
+	}{
+		{0, 0, 4 * time.Millisecond},
+		{110, 120000, 9 * time.Millisecond},
+		{115, 121000, 9 * time.Millisecond},
+		{230, 125000, 4 * time.Millisecond},
+		{350, 250000, 9 * time.Millisecond},
+		{600, 500000, 4 * time.Millisecond},
+	} {
+		if got := w.delay(t0.Add(time.Duration(step.ms)*time.Millisecond), 50*time.Millisecond, step.rx); got != step.want {
+			t.Fatal(step, got)
+		}
+	}
+}
+
+func TestMeshACKWindowRTTAndReset(t *testing.T) {
+	t0 := time.Now()
+	w := meshACKWindow{start: t0}
+	if got := w.delay(t0.Add(100*time.Millisecond), 20*time.Millisecond, 125000); got != 4*time.Millisecond {
+		t.Fatalf("bulk ACK wait exceeded RTT budget: %v", got)
+	}
+	if got := w.delay(t0.Add(200*time.Millisecond), 20*time.Millisecond, 0); got != 2*time.Millisecond {
+		t.Fatalf("counter reset retained bulk ACK wait: %v", got)
+	}
+}

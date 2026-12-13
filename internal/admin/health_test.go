@@ -29,3 +29,25 @@ func TestAuthenticatedTransportHealthEndpoint(t *testing.T) {
 		t.Fatal("recovered transport stayed unhealthy")
 	}
 }
+
+func TestStatsDedicatedHealth(t *testing.T) {
+	h, cfg := adminFixture(t)
+	cookie, _ := setupAccount(t, h, cfg)
+	h.view.Runtime = func() any { t.Fatal("stats built full status"); return nil }
+	calls := 0
+	h.view.Health = func() RuntimeHealth {
+		calls++
+		return RuntimeHealth{Running: true, Healthy: calls > 1, VPN: map[string]int{"sample": calls}}
+	}
+	if got := request(h, "GET", "/api/stats", nil, nil, "", ""); got.Code != 401 || calls != 0 {
+		t.Fatal("unauthenticated polling")
+	}
+	if got := request(h, "GET", "/api/health", nil, cookie, "", ""); got.Code != 503 {
+		t.Fatal(got.Code)
+	}
+	got := request(h, "GET", "/api/stats", nil, cookie, "", "")
+	health := object(t, got)["health"].(map[string]any)
+	if calls != 2 || health["healthy"] != true || health["vpn"].(map[string]any)["sample"] != float64(2) {
+		t.Fatal(health)
+	}
+}

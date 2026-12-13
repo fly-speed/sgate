@@ -237,10 +237,10 @@ func TestLegacyServerVPNConfigCanEnableBothModesFromWeb(t *testing.T) {
 	}
 }
 
-func TestMeshConfigDefaultsAndLegacySwitchView(t *testing.T) {
+func TestMeshConfigDefaultsAndExplicitSwitchView(t *testing.T) {
 	for _, tc := range []struct{ text, enabled string }{
 		{"vpn-mode = only\n", "false"},
-		{"vpn-mesh-node-id = node-a\n", "true"},
+		{"vpn-mesh-node-id = node-a\n", "false"},
 		{"vpn-mesh-node-id = node-a\nvpn-mesh-enabled = false\n", "false"},
 	} {
 		fields, err := configFields(tc.text)

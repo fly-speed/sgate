@@ -34,19 +34,13 @@ func vpnConfigFields(fields []configField, role string) []configField {
 		return f.Key == "vpn-client-ip" || (role == "server" && vpn.IsLegacyServerFileOption(f.Key))
 	})
 	known := map[string]bool{}
-	legacyMesh := false
 	for _, f := range fields {
 		known[f.Key] = true
-		if f.Key == "vpn-mesh-node-id" && f.Value != "" {
-			legacyMesh = true
-		}
+
 	}
 	for _, s := range vpn.Settings(role) {
 		if !known[s.Key] {
 			value := s.Default
-			if s.Key == "vpn-mesh-enabled" && legacyMesh {
-				value = "true"
-			}
 			fields = append(fields, configField{Key: s.Key, Value: value, Description: s.Description, Group: "独立 VPN", Validation: ruleForConfig(s.Key)})
 		}
 		if strings.HasPrefix(s.Key, "vpn-mesh-") || strings.HasPrefix(s.Key, "vpn-turn-") || s.Key == "vpn-peer-listen" {
@@ -234,38 +228,5 @@ func validateVPNDraft(fields map[string]string, role string) error {
 			return &vpn.ValidationError{Fields: []string{key}, Message: key + "：" + err.Error()}
 		}
 	}
-	return nil
-}
-
-// Freeze the displayed legacy enable state when a mesh parameter is first saved,
-// so filling an ID while the visible switch is off cannot implicitly enable mesh.
-func pinMeshSwitch(current []byte, fields map[string]string, role string) error {
-	if role != "server" {
-		return nil
-	}
-	mesh := false
-	for key := range fields {
-		mesh = mesh || strings.HasPrefix(key, "vpn-mesh-")
-	}
-	if !mesh {
-		return nil
-	}
-	if _, explicit := fields["vpn-mesh-enabled"]; explicit {
-		return nil
-	}
-	existing, err := configFields(string(current))
-	if err != nil {
-		return err
-	}
-	legacy := false
-	for _, field := range existing {
-		if field.Key == "vpn-mesh-enabled" {
-			return nil
-		}
-		if field.Key == "vpn-mesh-node-id" && field.Value != "" {
-			legacy = true
-		}
-	}
-	fields["vpn-mesh-enabled"] = strconv.FormatBool(legacy)
 	return nil
 }

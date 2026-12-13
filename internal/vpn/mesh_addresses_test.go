@@ -25,7 +25,6 @@ func TestMeshStarDiscoversSignedPeersThroughTrustedRelay(t *testing.T) {
 						if n.ID == cfg.ID {
 							keep = append(keep, n)
 						} else if i != 1 && n.ID == nodes[1].cfg.Mesh.ID {
-							n.Connect = "active"
 							n.Relay = true
 							n.Key = fmt.Sprintf("%064x", i+1)
 							keep = append(keep, n)
@@ -64,7 +63,7 @@ func TestMeshStarDiscoversSignedPeersThroughTrustedRelay(t *testing.T) {
 					return ok && r.hops == 2 && r.next == b.cfg.Mesh.ID && reverseOK && reverse.hops == 2 && reverse.next == b.cfg.Mesh.ID
 				})
 				member, ok := from.cfg.Mesh.member(to.cfg.Mesh.ID)
-				if !ok || member.Relay || member.Key != "" || member.Connect != "passive" {
+				if !ok || member.Relay || member.Key != "" || len(member.Endpoints) != 0 {
 					t.Fatal("discovered peer gained unintended permissions", member.ID)
 				}
 				if _, ok := from.cfg.Mesh.authorizedMember(to.cfg.Mesh.ID); ok {
@@ -213,6 +212,7 @@ func TestMeshDynamicAddressAdvertisements(t *testing.T) {
 func TestMeshDynamicAddressTransit(t *testing.T) {
 	servers, _, devs := meshFixtureWithSetup(t, 3, false, func(nodes []*Server) {
 		dynamicMeshSetup(t, true)(nodes)
+		nodes[1].cfg.Mesh.Members[0].Endpoints = nil
 		nodes[0].mesh.dialTransport = func(ctx context.Context, n MeshMember, e string, c *tls.Config, s *Stats) (*meshConnection, error) {
 			if n.ID == nodes[1].cfg.Mesh.ID {
 				return nil, errors.New("direct edge unavailable")
@@ -293,7 +293,7 @@ func TestMeshDynamicAddressValidation(t *testing.T) {
 }
 
 func TestMeshLocalAddressConfigurationAndReservation(t *testing.T) {
-	m := &MeshConfig{ID: "node-a", Members: []MeshMember{{ID: "node-b", Endpoint: "192.0.2.2:8447"}}}
+	m := &MeshConfig{ID: "node-a", Members: []MeshMember{{ID: "node-b", Endpoints: []string{"192.0.2.2:8447"}}}}
 	network := netip.MustParsePrefix("10.77.0.0/16")
 	for _, tc := range []struct{ prefix, ip string }{{"", ""}, {"10.78.1.0/24", ""}, {"10.77.1.1/24", ""}, {"10.77.1.0/24", "10.77.2.1"}, {"10.77.1.0/24", "10.77.1.0"}, {"10.77.1.0/24", "10.77.1.255"}} {
 		c := *m
@@ -315,8 +315,8 @@ func TestMeshLocalAddressConfigurationAndReservation(t *testing.T) {
 		}
 		server.peers[ip] = &peer{id: fmt.Sprint(i)}
 	}
-	if _, err := DecodeMeshMembers([]byte(`[{"id":"node-b","endpoints":["tcp://192.0.2.2:8447"]}]`)); err != nil {
-		t.Fatal("identity-only member rejected", err)
+	if _, err := DecodeMeshMembers([]byte(`[{"id":"node-b","endpoints":["tcp://192.0.2.2:8447"]}]`)); err == nil {
+		t.Fatal("member without KEY accepted")
 	}
 }
 

@@ -1490,6 +1490,9 @@ func (c *Conn) handleFrames(
 			if skipHandling {
 				continue
 			}
+			if ackFrame.ECNCE != 0 && encLevel == protocol.Encryption1RTT && c.tracer != nil && c.tracer.ReceivedShortHeaderCE != nil {
+				c.tracer.ReceivedShortHeaderCE(ackFrame.ECNCE)
+			}
 			handleErr = c.handleAckFrame(ackFrame, encLevel, rcvTime)
 		} else if frameType.IsDatagramFrameType() {
 			datagramFrame, l, err := c.frameParser.ParseDatagramFrame(frameType, data, c.version)

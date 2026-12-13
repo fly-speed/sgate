@@ -28,6 +28,7 @@ type meshTCPQueue struct {
 	flows    map[meshFlowKey]*meshFlow
 	tail     *meshFlow // circular list, tail.next is the next flow to serve
 	count    int
+	spare    *meshFlow // one drained flow per lane, never shared between queues
 	waiting  bool
 	priority bool // one new flow per dequeue round
 	ready    chan struct{}
@@ -53,10 +54,19 @@ func (q *meshTCPQueue) push(p *overlayPacket) int {
 	k := meshTCPKey(p.data[:p.n])
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	return q.pushLocked(p, k, time.Now())
+}
+
+func (q *meshTCPQueue) pushLocked(p *overlayPacket, k meshFlowKey, now time.Time) int {
 	if len(q.windows) != 0 {
 		q.confirmWindow(p.data[:p.n], k)
 	}
-	f := q.flows[k]
+	// The common case is one active bulk flow. The tail already
+	// identifies it, so avoid a hash-table lookup for each segment.
+	f := q.tail
+	if f == nil || f.key != k {
+		f = q.flows[k]
+	}
 	// Reserve limited admission for newly active flows even at bulk saturation.
 	depth := q.count + 1
 	if q.shared != nil {
@@ -69,7 +79,11 @@ func (q *meshTCPQueue) push(p *overlayPacket) int {
 		return 0
 	}
 	if f == nil {
-		f = &meshFlow{key: k}
+		f, q.spare = q.spare, nil
+		if f == nil {
+			f = new(meshFlow)
+		}
+		f.key = k
 		q.flows[k] = f
 		if q.tail == nil {
 			f.next = f
@@ -93,7 +107,7 @@ func (q *meshTCPQueue) push(p *overlayPacket) int {
 	}
 	f.last = p
 	f.depth++
-	p.queuedAt = time.Now()
+	p.queuedAt = now
 	q.count++
 	if q.waiting {
 		q.waiting = false
@@ -166,6 +180,10 @@ func (q *meshTCPQueue) take(out []*overlayPacket, stream *meshTCPStream) int {
 			q.tail = nil
 		} else {
 			q.tail.next = f.next
+		}
+		if q.spare == nil {
+			*f = meshFlow{}
+			q.spare = f
 		}
 	}
 	q.count -= n

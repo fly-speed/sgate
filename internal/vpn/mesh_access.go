@@ -21,9 +21,10 @@ import (
 // Each receiving node owns its own inbound grants. Outbound member keys are
 // the independently issued grants of the destination node, never TLS keys.
 type MeshAccessGrant struct {
-	ID  string `json:"id"`
-	IP  string `json:"ip"`
-	Key string `json:"key"`
+	Relay bool   `json:"relay,omitempty"`
+	ID    string `json:"id"`
+	IP    string `json:"ip"`
+	Key   string `json:"key"`
 }
 type meshAccessPolicy struct {
 	grants   map[string]MeshAccessGrant
@@ -70,45 +71,11 @@ func (m *MeshConfig) LoadAccess(path string) error {
 		}
 	}
 	defer clear(data)
-	rows, err := DecodeMeshAccess(data)
+	next, err := m.WithAccess(data)
 	if err != nil {
-		return invalidFields("组网接入授权无效：节点 ID、来源 IPv4 和独立 64 位十六进制 KEY 必须合法。", "vpn-mesh-access-file")
+		return invalidFields("组网接入授权无效："+err.Error(), "vpn-mesh-access-file")
 	}
-	policy := &meshAccessPolicy{grants: map[string]MeshAccessGrant{}, revision: sha256.Sum256(data)}
-	for _, r := range rows {
-		if r.ID == m.ID {
-			return invalidFields("接入授权不能使用本节点 ID。", "vpn-mesh-access-file")
-		}
-		r.Key = strings.ToLower(r.Key)
-		policy.grants[r.ID] = r
-	}
-	for _, n := range m.Members {
-		if n.ID == m.ID {
-			continue
-		}
-		if n.connectionMode() == "passive" && n.Key == "" {
-			continue
-		}
-		key, e := hex.DecodeString(n.Key)
-		if e != nil || len(key) != 32 {
-			return invalidFields("请为每个远端成员填写由对端签发的接入 KEY。", "vpn-mesh-members-file")
-		}
-	}
-	// A receiving node needs only its own grant. Synthesize a passive peer
-	// in memory; never write membership files or grant relay privileges.
-	m.accessSynthetic = map[string]bool{}
-	for _, r := range rows {
-		found := false
-		for _, n := range m.Members {
-			found = found || n.ID == r.ID
-		}
-		if !found {
-			m.Members = append(m.Members, MeshMember{ID: r.ID, Connect: "passive"})
-			m.accessSynthetic[r.ID] = true
-		}
-	}
-	m.access = policy
-	m.accessRuntime = &meshAccessRuntime{}
+	*m = *next
 	m.AccessPath = path
 	return nil
 }
@@ -156,44 +123,10 @@ func verifyMeshAccessProof(key, domain, from, to, challenge, proof string) bool 
 	return len(want) == 64 && len(proof) == 64 && subtle.ConstantTimeCompare([]byte(want), []byte(proof)) == 1
 }
 func (m *MeshConfig) authenticateMesh(c *meshConnection, stream controlChannel, member MeshMember, local, remote meshHello, dial bool) error {
-	if m.accessPolicy() == nil && !remote.Access {
-		return nil
+	if m.accessPolicy() == nil || !remote.Access || !local.ReceiverAuth || !remote.ReceiverAuth || len(local.Nonce) != 64 || len(remote.Nonce) != 64 {
+		return errors.New("mesh receiver authentication required")
 	}
-	if m.accessPolicy() == nil || !remote.Access || len(local.Nonce) != 64 || len(remote.Nonce) != 64 {
-		return errors.New("mesh IP/key authentication required on both nodes")
-	}
-	if local.ReceiverAuth && remote.ReceiverAuth {
-		return m.authenticateReceiver(c, stream, member, local, remote, dial)
-	}
-	grant, err := m.accessGrant(member.ID, c.RemoteAddr())
-	if err != nil {
-		return err
-	}
-	// Write/read order is based on IDs, independent of transport direction.
-	own := struct {
-		Proof string `json:"proof"`
-	}{meshAccessProof(member.Key, "mesh-session", m.ID, member.ID, remote.Nonce+local.Nonce)}
-	var response struct {
-		Proof string `json:"proof"`
-	}
-	if m.ID < member.ID {
-		err = writeJSON(stream, own)
-		if err == nil {
-			err = readJSON(stream, &response)
-		}
-	} else {
-		err = readJSON(stream, &response)
-		if err == nil {
-			err = writeJSON(stream, own)
-		}
-	}
-	if err != nil {
-		return err
-	}
-	if !verifyMeshAccessProof(grant.Key, "mesh-session", member.ID, m.ID, local.Nonce+remote.Nonce, response.Proof) {
-		return errors.New("mesh access KEY authentication failed")
-	}
-	return nil
+	return m.authenticateReceiver(c, stream, member, local, remote, dial)
 }
 
 // Authenticate the connection initiator against the acceptor's grant only.

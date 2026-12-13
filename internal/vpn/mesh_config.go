@@ -19,18 +19,13 @@ import (
 	"strings"
 )
 
-// MeshMember authorizes a certificate identity, endpoints and relay role. IP
-// and Pool are legacy static ownership fields; new configurations learn them
-// from signed announcements. The local identity can be synthesized at startup.
+// MeshMember stores outbound settings. Address ownership is runtime-only.
 type MeshMember struct {
-	Connect string `json:"connect,omitempty"` // auto (legacy ID ordering), active, passive.
-
 	Key       string       `json:"key,omitempty"`
 	ID        string       `json:"id"`
 	Relay     bool         `json:"relay,omitempty"`
-	IP        netip.Addr   `json:"ip"`
-	Pool      netip.Prefix `json:"pool"`
-	Endpoint  string       `json:"endpoint"`
+	IP        netip.Addr   `json:"-"`
+	Pool      netip.Prefix `json:"-"`
 	Endpoints []string     `json:"endpoints,omitempty"`
 }
 
@@ -63,14 +58,19 @@ func LoadMesh(id, listen, members, ca, cert, key string, egress bool) (*MeshConf
 			return nil, invalidFields("读取组网成员表失败："+err.Error(), "vpn-mesh-members-file")
 		}
 		defer f.Close()
-		d := json.NewDecoder(io.LimitReader(f, 1<<20))
-		d.DisallowUnknownFields()
-		if err = d.Decode(&nodes); err != nil {
-			return nil, invalidFields("组网成员表格式无效："+err.Error(), "vpn-mesh-members-file")
+		data, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
+		if err != nil || len(data) > 1<<20 {
+			return nil, invalidFields("无法读取主动连接文件或文件超过 1 MiB。", "vpn-mesh-members-file")
 		}
-		var trailing any
-		if err = d.Decode(&trailing); err != io.EOF || nodes == nil {
-			return nil, invalidFields("组网成员表必须是一个 JSON 数组。", "vpn-mesh-members-file")
+		defer clear(data)
+		nodes, err = DecodeMeshMembers(data)
+		if err != nil {
+			return nil, invalidFields("主动连接文件无效："+err.Error(), "vpn-mesh-members-file")
+		}
+		for _, n := range nodes {
+			if n.ID == id {
+				return nil, invalidFields("主动连接不能使用本节点 ID。", "vpn-mesh-members-file", "vpn-mesh-node-id")
+			}
 		}
 	}
 	b, err := os.ReadFile(ca)
@@ -176,8 +176,8 @@ func (m *MeshConfig) validateMembers(network netip.Prefix) error {
 	}
 	ids := map[string]bool{}
 	for i, n := range m.Members {
-		if !regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`).MatchString(n.ID) || len(n.ID) > 253 || ids[n.ID] || ((n.IP.IsValid() || n.Pool.IsValid()) && ((!n.IP.Is4() || n.IP.IsUnspecified() || n.IP.IsMulticast() || (network.IsValid() && !meshHost(network, n.IP))) || !n.Pool.IsValid() || !n.Pool.Addr().Is4() || n.Pool != n.Pool.Masked() || (network.IsValid() && n.Pool.Bits() < network.Bits()) || n.Pool.Bits() > 30 || (network.IsValid() && !network.Contains(n.Pool.Addr())))) {
-			return errors.New("invalid or duplicate mesh member/address pool")
+		if !regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`).MatchString(n.ID) || len(n.ID) > 253 || ids[n.ID] {
+			return errors.New("invalid or duplicate mesh member")
 		}
 		if n.Key != "" {
 			key, e := hex.DecodeString(n.Key)
@@ -186,11 +186,8 @@ func (m *MeshConfig) validateMembers(network netip.Prefix) error {
 			}
 		}
 		ids[n.ID] = true
-		if n.Connect != "" && n.Connect != "auto" && n.Connect != "active" && n.Connect != "passive" {
-			return errors.New("mesh connect must be auto, active or passive")
-		}
 		endpoints := n.endpoints()
-		if (len(endpoints) == 0 && n.Connect != "passive" && !(m.addresses != nil && n.ID == m.ID)) || len(endpoints) > 8 {
+		if (len(endpoints) == 0 && n.ID != m.ID && !m.accessSynthetic[n.ID]) || len(endpoints) > 8 {
 			return errors.New("mesh member requires 1..8 endpoints")
 		}
 		seen := map[string]bool{}
@@ -202,14 +199,9 @@ func (m *MeshConfig) validateMembers(network netip.Prefix) error {
 			}
 			seen[wire+":"+address] = true
 		}
-		for _, other := range m.Members {
-			if n.Pool.Contains(other.IP) {
-				return errors.New("mesh node address overlaps a client pool")
-			}
-		}
 		for _, other := range m.Members[:i] {
-			if (n.IP.IsValid() && n.IP == other.IP) || n.Pool.Overlaps(other.Pool) || meshEndpointsOverlap(n, other) {
-				return errors.New("overlapping mesh addresses, endpoints or pools")
+			if meshEndpointsOverlap(n, other) {
+				return errors.New("overlapping mesh endpoints")
 			}
 		}
 	}
@@ -237,6 +229,11 @@ func DecodeMeshMembers(data []byte) ([]MeshMember, error) {
 	if len(members) == 0 {
 		return members, nil
 	}
+	for _, n := range members {
+		if n.Key == "" {
+			return nil, errors.New("主动连接需要对端签发的 KEY。")
+		}
+	}
 	m := &MeshConfig{Members: members}
 	if err := m.validateMembers(netip.Prefix{}); err != nil {
 		return nil, err
@@ -245,21 +242,13 @@ func DecodeMeshMembers(data []byte) ([]MeshMember, error) {
 }
 
 func (n MeshMember) connectionMode() string {
-	if n.Connect == "" {
-		return "auto"
+	if len(n.Endpoints) > 0 {
+		return "active"
 	}
-	return n.Connect
+	return "inbound"
 }
-func (n MeshMember) dialsFrom(local string) bool {
-	return n.ID != local && (n.Connect == "active" || n.connectionMode() == "auto" && local < n.ID)
-}
-
-func (n MeshMember) endpoints() []string {
-	if n.Endpoint == "" {
-		return n.Endpoints
-	}
-	return append([]string{n.Endpoint}, n.Endpoints...)
-}
+func (n MeshMember) dialsFrom(local string) bool { return n.ID != local && len(n.Endpoints) > 0 }
+func (n MeshMember) endpoints() []string         { return n.Endpoints }
 
 func meshEndpoint(raw string) (string, string, error) {
 	if !strings.Contains(raw, "://") {

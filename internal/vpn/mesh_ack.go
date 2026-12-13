@@ -159,3 +159,24 @@ func collectMeshACKBatch(ctx context.Context, queue <-chan *overlayPacket, owned
 	}
 	return n
 }
+
+// meshACKWindow is owned by the datagram writer. Only use the longer
+// collection window during sustained inbound stream transfers. Keep the
+// original short deadline for sparse traffic, startup and after idle gaps.
+type meshACKWindow struct {
+	start time.Time
+	rx    uint64
+	bulk  bool
+}
+
+func (w *meshACKWindow) delay(now time.Time, rtt time.Duration, rx uint64) time.Duration {
+	elapsed := now.Sub(w.start)
+	if elapsed >= 100*time.Millisecond {
+		w.bulk = elapsed <= 200*time.Millisecond && rx >= w.rx && rx-w.rx >= uint64(elapsed.Microseconds())*3/4
+		w.start, w.rx = now, rx
+	}
+	if w.bulk {
+		return min(9*time.Millisecond, rtt/5)
+	}
+	return min(4*time.Millisecond, rtt/10)
+}

@@ -2,6 +2,7 @@ package vpn
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/netip"
@@ -15,14 +16,34 @@ func TestMeshMultiHopChainAcrossTransports(t *testing.T) {
 			nodes, clients, devices := meshFixtureWithSetup(t, 4, false, func(nodes []*Server) {
 				for i, s := range nodes {
 					cfg := s.cfg.Mesh
-					var keep []MeshMember
-					for j, n := range cfg.Members {
-						if j == i || j == i-1 || j == i+1 {
-							n.Relay = j == 1 || j == 2
-							keep = append(keep, n)
+					// A -> B <- C <- D. B trusts C through its grant alone.
+					active := []MeshMember{}
+					grants := []MeshAccessGrant{}
+					for src, dst := range []int{1, -1, 1, 2} {
+						if dst < 0 {
+							continue
+						}
+						key := fmt.Sprintf("%064x", src+1)
+						if i == src {
+							peer := cfg.Members[dst]
+							peer.Relay = true
+							peer.Key = key
+							active = append(active, peer)
+						}
+						if i == dst {
+							grants = append(grants, MeshAccessGrant{ID: cfg.Members[src].ID, IP: "127.0.0.1", Key: key, Relay: src == 2})
 						}
 					}
-					cfg.Members = keep
+					cfg.Members = active
+					raw, err := json.Marshal(grants)
+					if err != nil {
+						t.Fatal(err)
+					}
+					next, err := cfg.WithAccess(raw)
+					if err != nil {
+						t.Fatal(err)
+					}
+					*cfg = *next
 					cfg.LocalRelay = i == 1 || i == 2
 					if err := cfg.ConfigureAddresses(s.cfg.Network, fmt.Sprintf("10.77.%d.0/24", 16+i), ""); err != nil {
 						t.Fatal(err)

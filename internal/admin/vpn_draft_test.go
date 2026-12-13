@@ -50,7 +50,7 @@ func TestVPNFieldsSaveIndependentlyDuringInitialization(t *testing.T) {
 				t.Fatal("draft invoked whole-config validation")
 			}
 			current, _ := os.ReadFile(h.view.AppConfigPath)
-			if role == "server" && !strings.Contains(string(current), `vpn-mesh-enabled = "false"`) {
+			if role == "server" && strings.Contains(string(current), `vpn-mesh-enabled = "true"`) {
 				t.Fatal("saving ID implicitly enabled mesh")
 			}
 			edit("vpn-mtu", "12", 400)

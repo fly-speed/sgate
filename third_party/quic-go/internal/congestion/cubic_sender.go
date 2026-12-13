@@ -118,8 +118,20 @@ func newCubicSender(
 			bw = min(bw, c.wan.ramp*6/5)
 		}
 		if rate := c.wan.rate; rate != 0 {
-			// Pacer adds 25%; leave 2.5% headroom over recent delivery.
-			bw = min(bw, rate*82/100)
+			// Keep headroom small near steady delivery. When the
+			// post-loss filter is tracking a cut-back window, cautiously
+			// probe toward the recent rate after queues have drained.
+			limit := rate * 81 / 100
+			base := c.rttStats.MinRTT()
+			if !c.InRecovery() && c.wan.peak > rate && c.wan.start.Sub(c.wan.peakAt) <= 4*time.Second &&
+				c.rttStats.SmoothedRTT() <= base+base/6 {
+				limit = max(limit, min(rate*88/100, c.wan.peak*4/5))
+			}
+			bw = min(bw, limit)
+		} else if c.wan.first >= 1024*1024*BytesPerSecond {
+			// Bridge the first two delivery samples on a fast WAN.
+			// Allow 12.5% growth including the pacer's gain.
+			bw = min(bw, c.wan.first*9/10)
 		}
 		if limit := c.delivery.limit; limit != 0 {
 			// newPacer adds 25% headroom. Apply the delivery ceiling after that gain.
@@ -147,6 +159,13 @@ func (c *cubicSender) HasPacingBudget(now time.Time) bool {
 // threshold for timer and ACK-driven sends, otherwise each inbound ACK
 // can break up the batch. Drain already earned credit without delay.
 func (c *cubicSender) pacingTarget() protocol.ByteCount {
+	// The bucket size changes on send, whereas ACKs can end recovery
+	// or move cwnd into a different class before the next send. Waiting
+	// for more tokens than the current bucket holds stalls the sender.
+	return min(c.pacer.burstPackets*c.maxDatagramSize, c.desiredBatch())
+}
+
+func (c *cubicSender) desiredBatch() protocol.ByteCount {
 	mtu := c.maxDatagramSize
 	if c.pacer.budgetAtLastSent >= mtu {
 		return mtu
@@ -159,12 +178,20 @@ func (c *cubicSender) pacingTarget() protocol.ByteCount {
 		// a GSO batch. Never delay earned credit or loss recovery.
 		if !c.reno && c.congestionWindow > 40*mtu && c.rttStats.MinRTT() >= 20*time.Millisecond && !c.InSlowStart() && !c.InRecovery() {
 			if c.wan.rate != 0 {
-				// Amortize timer wakeups when a delivery ceiling is active.
-				return mtu + min(10*mtu, protocol.ByteCount(c.pacer.adjustedBandwidth()*9/1000))
+				bw := c.pacer.adjustedBandwidth()
+				if !c.burst.lastLoss.IsZero() {
+					return mtu + min(5*mtu, protocol.ByteCount(bw*6/1000))
+				}
+				return mtu + min(10*mtu, protocol.ByteCount(bw*9/1000))
 			}
 			return mtu + min(5*mtu, protocol.ByteCount(c.pacer.adjustedBandwidth()/200))
 		}
 		if c.batchWAN() {
+			// A loss can move a paced bulk transfer below 40 MTUs.
+			// Retain modest batching without exceeding the seven-packet bucket.
+			if c.wan.rate != 0 && c.congestionWindow >= 24*mtu {
+				return mtu + min(4*mtu, protocol.ByteCount(c.pacer.adjustedBandwidth()/200))
+			}
 			return mtu + min(2*mtu, protocol.ByteCount(c.pacer.adjustedBandwidth()*7/1000))
 		}
 		return mtu
@@ -207,11 +234,17 @@ func (c *cubicSender) OnPacketSent(
 		} else if c.batchWAN() {
 			c.pacer.burstPackets = 7
 		} else if c.rttStats.MinRTT() >= 20*time.Millisecond && !c.InSlowStart() {
-			// Keep the bucket large enough for the largest batching target
-			// (11 MTUs), without spending 18 MTUs on a single delayed ACK.
 			c.pacer.burstPackets = 12
+			if !c.burst.lastLoss.IsZero() {
+				c.pacer.burstPackets = 6
+			}
 		} else if c.rttStats.SmoothedRTT() >= 20*time.Millisecond {
 			c.pacer.burstPackets = 18
+			if c.rttStats.MinRTT() >= 20*time.Millisecond && c.wan.ramp != 0 {
+				// A compressed ACK train should not release a full
+				// startup burst once a WAN delivery sample is known.
+				c.pacer.burstPackets = 8
+			}
 		}
 	}
 	c.pacer.SentPacket(sentTime, bytes)
@@ -284,7 +317,14 @@ func (c *cubicSender) OnPacketAcked(
 func (c *cubicSender) OnCongestionEvent(packetNumber protocol.PacketNumber, lostBytes, priorInFlight protocol.ByteCount) {
 	if !c.reno {
 		c.delivery.lost += lostBytes
-		c.burst.loss(c.clock.Now(), lostBytes)
+		now := c.clock.Now()
+		base := c.rttStats.MinRTT()
+		if lostBytes == 0 || c.rttStats.SmoothedRTT() > base+base/4 {
+			c.wan.skipDip = false
+		} else if c.wan.rate != 0 && (c.burst.lastLoss.IsZero() || now.Sub(c.burst.lastLoss) > time.Second) {
+			c.wan.skipDip = true
+		}
+		c.burst.loss(now, lostBytes)
 	}
 	// TCP NewReno (RFC6582) says that once a loss occurs, any losses in packets
 	// already sent should be treated as a single loss event, since it's expected.
@@ -328,6 +368,20 @@ func (c *cubicSender) maybeIncreaseCwnd(
 		return
 	}
 	if c.InSlowStart() {
+		// Once a WAN transfer has enough data for several GSO batches,
+		// slow the probe to at most 1/8 of delivered bytes. Otherwise an
+		// initial token bucket can inflate cwnd long before HyStart sees
+		// queueing, causing several consecutive loss epochs.
+		if !c.reno && c.congestionWindow >= 64*c.maxDatagramSize && c.rttStats.MinRTT() >= 20*time.Millisecond {
+			base := c.rttStats.MinRTT()
+			if c.rttStats.SmoothedRTT() > base+base/6 {
+				c.slowStartThreshold = c.congestionWindow
+				c.maybeTraceStateChange(logging.CongestionStateCongestionAvoidance)
+			} else {
+				c.congestionWindow = min(c.maxCongestionWindow(), c.congestionWindow+ackedBytes/8)
+			}
+			return
+		}
 		// TCP slow start, exponential growth, increase by one for each ACK.
 		c.congestionWindow += c.maxDatagramSize
 		c.maybeTraceStateChange(logging.CongestionStateSlowStart)

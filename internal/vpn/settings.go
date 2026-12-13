@@ -44,8 +44,8 @@ func Settings(role string) []Setting {
 	}
 	if role == "server" {
 		return append(s,
-			Setting{"vpn-mesh-enabled", "false", "开启服务节点组网；关闭后保留节点配置，应用或重启 VPN 后生效。旧配置未设置此项时，仍按节点 ID 是否填写判断。", "enable server mesh; when omitted, legacy configurations use the node ID to determine whether mesh is enabled"},
-			Setting{"vpn-mesh-relay", "false", "允许本节点作为组网中继；对端成员表也须授权本节点中继。", "allow the local node to relay mesh traffic; peers must also authorize it"},
+			Setting{"vpn-mesh-enabled", "false", "开启服务节点组网；关闭后保留节点配置，应用或重启 VPN 后生效。", "enable server mesh"},
+			Setting{"vpn-mesh-relay", "false", "允许本节点作为组网中继；对端也须允许本节点作为中继。", "allow the local node to relay mesh traffic; peers must also authorize it"},
 			Setting{"vpn-mesh-network", "", "本节点独立地址段（如 10.89.1.0/24），须位于 vpn-network 内；节点连接后自动通告，不能与其它节点重叠。", "local mesh address prefix within vpn-network; advertised automatically; must not overlap other nodes"},
 			Setting{"vpn-mesh-ip", "", "本节点 VPN IP，须属于本节点地址段；留空使用该地址段第一个可用地址。", "local node VPN IP within vpn-mesh-network; empty uses its first host address"},
 			Setting{"vpn-mesh-node-id", "", "本服务节点的唯一身份，必须匹配组网证书 DNS SAN；启用组网时必填。", "unique mesh node ID matching its certificate DNS SAN; required when mesh is enabled"},
@@ -98,20 +98,9 @@ func Settings(role string) []Setting {
 		Setting{"vpn-block-ipv6", "true", "首版不转发 IPv6；将公网 IPv6 导入 TUN 后丢弃，避免绕过 VPN。", "route public IPv6 traffic to the TUN device and drop it to prevent bypass; IPv6 forwarding is not supported"})
 }
 
-// MeshEnabled preserves legacy configurations that enabled mesh by setting an
-// ID. A saved or command-line switch always takes precedence over that fallback.
 func MeshEnabled(fs *flag.FlagSet) bool {
-	explicit := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "vpn-mesh-enabled" {
-			explicit = true
-		}
-	})
-	if explicit {
-		return fs.Lookup("vpn-mesh-enabled").Value.String() == "true"
-	}
-	id := fs.Lookup("vpn-mesh-node-id")
-	return id != nil && id.Value.String() != ""
+	enabled := fs.Lookup("vpn-mesh-enabled")
+	return enabled != nil && enabled.Value.String() == "true"
 }
 
 var legacyServerFileOptions = []string{

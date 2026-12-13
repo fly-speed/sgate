@@ -50,7 +50,7 @@ func TestWANDeliveryBudget(t *testing.T) {
 	c.wan.rate = 1200000 * BytesPerSecond
 	c.pacer.lastSentTime = time.Now()
 	c.pacer.budgetAtLastSent = 0
-	require.EqualValues(t, 1230000, c.pacer.adjustedBandwidth())
+	require.EqualValues(t, 1215000, c.pacer.adjustedBandwidth())
 	require.LessOrEqual(t, c.TimeUntilSend(0).Sub(c.pacer.TimeUntilSend()), 9*time.Millisecond)
 	require.True(t, c.HasPacingBudget(c.TimeUntilSend(0)))
 	c.OnRetransmissionTimeout(true)
@@ -76,4 +76,89 @@ func TestWANStartupPaceAndBurst(t *testing.T) {
 	require.EqualValues(t, 4, c.pacer.burstPackets)
 	c.OnConnectionMigration()
 	require.Zero(t, c.wan)
+}
+
+func TestWANSlowStartDrainsBurst(t *testing.T) {
+	for _, cubic := range []bool{false, true} {
+		s := newTestCubicSender(cubic)
+		c := s.sender
+		s.rttStats.UpdateRTT(42*time.Millisecond, 0)
+		cw := 64 * c.maxDatagramSize
+		c.congestionWindow = cw
+		c.OnPacketAcked(1, 1200, cw, time.Now())
+		if !cubic {
+			require.Equal(t, cw+c.maxDatagramSize, c.congestionWindow)
+			continue
+		}
+		require.Equal(t, cw+150, c.congestionWindow)
+		s.rttStats.UpdateRTT(150*time.Millisecond, 0)
+		c.OnPacketAcked(2, 1200, cw+150, time.Now())
+		require.False(t, c.InSlowStart())
+		require.Equal(t, cw+150, c.congestionWindow)
+	}
+}
+
+func TestWANIsolatedDip(t *testing.T) {
+	s := newTestCubicSender(true)
+	c := s.sender
+	const base = 42 * time.Millisecond
+	s.rttStats.UpdateRTT(base, 0)
+	s.clock.Advance(time.Hour)
+	now := s.clock.Now()
+	c.wan = wanPacing{rate: 1200000 * BytesPerSecond, start: now, first: 1200000 * BytesPerSecond}
+	c.OnCongestionEvent(1, 1200, 12000)
+	c.wan.ack(now.Add(500*time.Millisecond), 500000, base)
+	require.Equal(t, 1200000*BytesPerSecond, c.wan.rate)
+	s.clock.Advance(500 * time.Millisecond)
+	c.OnCongestionEvent(2, 1200, 12000)
+	c.wan.ack(now.Add(time.Second), 500000, base)
+	require.Equal(t, 1150000*BytesPerSecond, c.wan.rate)
+	c.wan.skipDip = true
+	c.OnCongestionEvent(3, 0, 12000)
+	require.False(t, c.wan.skipDip)
+}
+
+func TestWANCompressedSecondInterval(t *testing.T) {
+	s := newTestCubicSender(true)
+	c := s.sender
+	const base = 40 * time.Millisecond
+	s.rttStats.UpdateRTT(base, 0)
+	c.congestionWindow = 200 * c.maxDatagramSize
+	now := time.Now()
+	c.wan.ack(now, 1200, base)
+	c.wan.ack(now.Add(time.Second/2), 600000, base)
+	require.EqualValues(t, 1350000, c.pacer.adjustedBandwidth())
+	c.wan.ack(now.Add(time.Second), 1200000, base)
+	require.Equal(t, 1500000*BytesPerSecond, c.wan.rate)
+	c.wan.ack(now.Add(2*time.Second), 1000, base)
+	require.Zero(t, c.wan.first)
+	require.Zero(t, c.wan.rate)
+}
+
+func TestGSOBudgetSameInstant(t *testing.T) {
+	calls := 0
+	p := newPacer(func() Bandwidth { calls++; return 1000000 * BytesPerSecond })
+	now := time.Now()
+	p.SentPacket(now, initialMaxDatagramSize)
+	calls = 0
+	p.SentPacket(now, initialMaxDatagramSize)
+	require.Equal(t, 8*initialMaxDatagramSize, p.Budget(now))
+	require.Zero(t, calls)
+	p.burstPackets = 4
+	require.Equal(t, 4*initialMaxDatagramSize, p.Budget(now))
+}
+
+func TestWANLimitedRecoveryPace(t *testing.T) {
+	s := newTestCubicSender(true)
+	c := s.sender
+	s.rttStats.UpdateRTT(40*time.Millisecond, 0)
+	c.congestionWindow = 150 * c.maxDatagramSize
+	c.slowStartThreshold = c.congestionWindow
+	now := time.Now()
+	c.wan = wanPacing{start: now, peakAt: now, peak: 1400000 * BytesPerSecond, rate: 1000000 * BytesPerSecond}
+	require.EqualValues(t, 1100000, c.pacer.adjustedBandwidth())
+	c.wan.peak = 1050000 * BytesPerSecond
+	require.EqualValues(t, 1050000, c.pacer.adjustedBandwidth())
+	c.wan.start = now.Add(5 * time.Second)
+	require.EqualValues(t, 1012500, c.pacer.adjustedBandwidth())
 }

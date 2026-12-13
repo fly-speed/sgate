@@ -15,6 +15,20 @@ func NewMultiplexedConnectionTracer(tracers ...*ConnectionTracer) *ConnectionTra
 		return tracers[0]
 	}
 	return &ConnectionTracer{
+		SentShortHeaderCounts: func(datagrams uint64, blocked uint64) {
+			for _, t := range tracers {
+				if t.SentShortHeaderCounts != nil {
+					t.SentShortHeaderCounts(datagrams, blocked)
+				}
+			}
+		},
+		ReceivedShortHeaderCE: func(ce uint64) {
+			for _, t := range tracers {
+				if t.ReceivedShortHeaderCE != nil {
+					t.ReceivedShortHeaderCE(ce)
+				}
+			}
+		},
 		StartedConnection: func(local net.Addr, remote net.Addr, srcConnID ConnectionID, destConnID ConnectionID) {
 			for _, t := range tracers {
 				if t.StartedConnection != nil {

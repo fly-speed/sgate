@@ -54,3 +54,58 @@ func TestWANLargeBatchBound(t *testing.T) {
 	c.largestAckedPacketNumber, c.largestSentAtLastCutback = 2, 3
 	require.Equal(t, mtu, c.pacingTarget())
 }
+
+func TestWANPacedBatchAfterCutback(t *testing.T) {
+	s := newTestCubicSender(true)
+	c := s.sender
+	s.rttStats.UpdateRTT(42*time.Millisecond, 0)
+	mtu := c.maxDatagramSize
+	c.congestionWindow = 36 * mtu
+	c.slowStartThreshold = c.congestionWindow
+	c.pacer.lastSentTime = time.Now()
+	c.pacer.budgetAtLastSent = 0
+	c.wan.rate = 1200000 * BytesPerSecond
+	require.Greater(t, c.pacingTarget(), 3*mtu)
+	require.LessOrEqual(t, c.pacingTarget(), 5*mtu)
+	require.LessOrEqual(t, c.TimeUntilSend(0).Sub(c.pacer.TimeUntilSend()), 5*time.Millisecond)
+	c.largestAckedPacketNumber, c.largestSentAtLastCutback = 1, 2
+	require.Equal(t, mtu, c.pacingTarget())
+}
+
+func TestWANBatchDrainsAfterLoss(t *testing.T) {
+	s := newTestCubicSender(true)
+	c := s.sender
+	s.rttStats.UpdateRTT(45*time.Millisecond, 0)
+	mtu := c.maxDatagramSize
+	c.congestionWindow = 72 * mtu
+	c.slowStartThreshold = c.congestionWindow
+	c.wan.rate = 1300000 * BytesPerSecond
+	now := time.Now()
+	c.OnPacketSent(now, 0, 1, mtu, true)
+	c.pacer.budgetAtLastSent = 0
+	require.Greater(t, c.pacingTarget(), 8*mtu)
+	require.LessOrEqual(t, c.pacingTarget(), c.pacer.maxBurstSize())
+	require.True(t, c.HasPacingBudget(c.TimeUntilSend(0)))
+	c.burst.loss(now, mtu)
+	require.LessOrEqual(t, c.pacingTarget(), 6*mtu)
+	require.True(t, c.HasPacingBudget(c.TimeUntilSend(0)))
+}
+
+func TestWANRecoveryExitCanSpendCurrentBucket(t *testing.T) {
+	s := newTestCubicSender(true)
+	c := s.sender
+	s.rttStats.UpdateRTT(45*time.Millisecond, 0)
+	mtu := c.maxDatagramSize
+	c.congestionWindow = 72 * mtu
+	c.slowStartThreshold = c.congestionWindow
+	c.wan.rate = 1300000 * BytesPerSecond
+	c.largestAckedPacketNumber, c.largestSentAtLastCutback = 1, 3
+	now := time.Now()
+	c.OnPacketSent(now, 0, 4, mtu, true)
+	require.EqualValues(t, 4, c.pacer.burstPackets)
+	c.pacer.budgetAtLastSent = 0
+	c.largestAckedPacketNumber = 4
+	require.Greater(t, c.desiredBatch(), 4*mtu)
+	require.Equal(t, 4*mtu, c.pacingTarget())
+	require.True(t, c.HasPacingBudget(c.TimeUntilSend(0)))
+}

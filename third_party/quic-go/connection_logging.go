@@ -111,6 +111,18 @@ func (c *Conn) logShortHeaderPacket(
 		}
 	}
 
+	if c.tracer != nil && c.tracer.SentShortHeaderCounts != nil {
+		var datagrams, blocked uint64
+		for _, f := range frames {
+			switch f.Frame.(type) {
+			case *wire.DatagramFrame:
+				datagrams++
+			case *wire.DataBlockedFrame, *wire.StreamDataBlockedFrame:
+				blocked++
+			}
+		}
+		c.tracer.SentShortHeaderCounts(datagrams, blocked)
+	}
 	// tracing
 	if c.tracer != nil && c.tracer.SentShortHeaderPacket != nil {
 		fs := make([]logging.Frame, 0, len(frames)+len(streamFrames))

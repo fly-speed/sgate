@@ -175,10 +175,12 @@ service vpn-server {
 # The original section of this example proxies OpenVPN; select only and stop OpenVPN to use the independent VPN.
     # VPN mode: disabled turns VPN off; both runs proxy and VPN; only runs VPN while retaining framework and management listeners. Applying VPN changes interrupts VPN and restores/rebuilds its network configuration. Other VPN options are ignored while disabled and validated when enabled.
     vpn-mode = disabled
-    # Enable server mesh after configuring node identity, membership and mesh certificates.
+    # Enable server mesh after configuring node identity, local subnet and mesh certificates.
     vpn-mesh-enabled = false
-    # Required for mesh: inbound node identities, actual source IPv4 and unique 256-bit keys.
+    # Optional inbound grants with node identities, actual source IPv4 and unique 256-bit keys.
     vpn-mesh-access-file =
+    # Optional outbound connections with id, endpoints, key and optional relay.
+    vpn-mesh-members-file =
     # Local node subnet within vpn-network; advertised to authenticated mesh peers.
     vpn-mesh-network =
     # Local node VPN IP; empty uses the first host of vpn-mesh-network.

@@ -43,7 +43,7 @@ func TestMeshInitialSetupWithoutPeerFiles(t *testing.T) {
 		t.Fatal("receiver requires only a grant, not a separate member file", err)
 	}
 	peer, ok := granted.member("server-a")
-	if !ok || peer.Connect != "passive" || peer.Key != "" || peer.Relay || fs.Lookup("vpn-mesh-members-file").Value.String() != "" {
+	if !ok || len(peer.Endpoints) != 0 || peer.Key != "" || peer.Relay || fs.Lookup("vpn-mesh-members-file").Value.String() != "" {
 		t.Fatal("implicit peer gained dialing/relay/key privileges or changed saved fields")
 	}
 	fs.Set("vpn-mesh-access-file", "")
@@ -176,7 +176,7 @@ func TestNamedMeshTopologyRejectsInvalidAndExpiresRoutes(t *testing.T) {
 }
 
 func TestMeshSnapshotLocalTopologyAndExpiry(t *testing.T) {
-	members := []MeshMember{{ID: "b", Endpoint: "quic://b:443"}, {ID: "c", Relay: true, Endpoint: "quic://c:443"}, {ID: "a", Endpoint: "quic://a:443"}}
+	members := []MeshMember{{ID: "b", Endpoints: []string{"quic://b:443"}}, {ID: "c", Relay: true, Endpoints: []string{"quic://c:443"}}, {ID: "a", Endpoints: []string{"quic://a:443"}}}
 	s := &Server{cfg: Config{Mesh: &MeshConfig{ID: "a", Members: members}}}
 	m := &meshNetwork{s: s, links: map[string]*overlayLink{}}
 	s.mesh = m
@@ -225,7 +225,7 @@ func TestMeshSnapshotLocalTopologyAndExpiry(t *testing.T) {
 func TestBundledMeshCertificatesUseDistinctIdentities(t *testing.T) {
 	dir := t.TempDir()
 	members := filepath.Join(dir, "members.json")
-	content := `[{"id":"server-a","ip":"10.77.0.1","pool":"10.77.16.0/24","endpoint":"192.0.2.10:8447"},{"id":"server-b","ip":"10.77.0.2","pool":"10.77.17.0/24","endpoint":"198.51.100.10:8447"},{"id":"server-c","ip":"10.77.0.3","pool":"10.77.18.0/24","endpoint":"203.0.113.10:8447"}]`
+	content := "[]"
 	if err := os.WriteFile(members, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -233,6 +233,9 @@ func TestBundledMeshCertificatesUseDistinctIdentities(t *testing.T) {
 	for _, id := range []string{"server-a", "server-b", "server-c"} {
 		m, err := LoadMesh(id, "127.0.0.1:8447", members, filepath.Join(base, "mesh-ca.pem"), filepath.Join(base, id+".pem"), filepath.Join(base, id+".key"), false)
 		if err != nil {
+			t.Fatal(err)
+		}
+		if err = m.ConfigureAddresses(netip.MustParsePrefix("10.77.0.0/16"), "10.77.1.0/24", ""); err != nil {
 			t.Fatal(err)
 		}
 		if err = m.validate(netip.MustParsePrefix("10.77.0.0/16")); err != nil {

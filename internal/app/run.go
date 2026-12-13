@@ -79,14 +79,17 @@ func RunACL(
 	)
 }
 
-func (c *controller) status() any {
+func (c *controller) health() admin.RuntimeHealth {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	running, _, quic, vpnStatus := c.healthLocked()
+	return admin.RuntimeHealth{Running: running, Healthy: running && quic.Healthy && vpnStatus.Healthy, QUIC: quic, VPN: vpnStatus}
+}
+
+func (c *controller) healthLocked() (bool, string, quicHealth, vpnHealth) {
 	running := c.worker != nil
-	address := ""
 	last := c.lastError
 	if c.worker != nil {
-		address = c.worker.listener.Addr().String()
 		select {
 		case <-c.worker.done:
 			running = false
@@ -95,6 +98,21 @@ func (c *controller) status() any {
 			}
 		default:
 		}
+	}
+	quic := quicHealth{State: "disabled", Healthy: true}
+	if c.worker != nil {
+		quic = c.worker.quic.snapshot()
+	}
+	return running, last, quic, c.workerVPNStatus()
+}
+
+func (c *controller) status() any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	running, last, quic, vpnStatus := c.healthLocked()
+	address := ""
+	if c.worker != nil {
+		address = c.worker.listener.Addr().String()
 	}
 	owner := "sgate"
 	tcpConnections := 0
@@ -134,11 +152,6 @@ func (c *controller) status() any {
 			websocketListeners = append(websocketListeners, c.worker.listener.Addr().String())
 		}
 	}
-	quic := quicHealth{State: "disabled", Healthy: true}
-	if c.worker != nil {
-		quic = c.worker.quic.snapshot()
-	}
-	vpnStatus := c.workerVPNStatus()
 	healthy := running && quic.Healthy && vpnStatus.Healthy
 	if !quic.Healthy && quic.Enabled {
 		last = quic.LastError

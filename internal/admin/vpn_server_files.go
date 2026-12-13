@@ -115,7 +115,7 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 					var grants []vpn.MeshAccessGrant
 					grants, e = vpn.DecodeMeshAccess(raw)
 					for _, g := range grants {
-						row := meshAccessEdit{ID: g.ID, IP: g.IP, HasKey: true}
+						row := meshAccessEdit{ID: g.ID, IP: g.IP, Relay: g.Relay, HasKey: true}
 						if g.ID == reveal {
 							row.Key = g.Key
 						}
@@ -206,7 +206,7 @@ func (h *Handler) vpnServerFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	defer clear(data)
 	var before []byte
-	if input.Field == "vpn-mesh-members-file" && current != "" {
+	if (input.Field == "vpn-mesh-members-file" || input.Field == "vpn-mesh-access-file") && current != "" {
 		before, _ = regularRead(path, maxVPNServerFile)
 		defer clear(before)
 	}
@@ -255,6 +255,19 @@ func logVPNServerFileSave(field, actor, peer string, created bool, previous, nex
 	}
 	connectionChanges := []connectionChange{}
 	changes := []relayChange{}
+	oldRelays, newRelays := map[string]bool{}, map[string]bool{}
+	if field == "vpn-mesh-access-file" {
+		old, oldErr := vpn.DecodeMeshAccess(before)
+		current, err := vpn.DecodeMeshAccess(after)
+		if err == nil && (created || oldErr == nil) {
+			for _, g := range old {
+				oldRelays[g.ID] = g.Relay
+			}
+			for _, g := range current {
+				newRelays[g.ID] = g.Relay
+			}
+		}
+	}
 	if field == "vpn-mesh-members-file" {
 		old, oldErr := vpn.DecodeMeshMembers(before)
 		current, err := vpn.DecodeMeshMembers(after)
@@ -262,11 +275,7 @@ func logVPNServerFileSave(field, actor, peer string, created bool, previous, nex
 			modes := func(nodes []vpn.MeshMember) map[string]string {
 				out := map[string]string{}
 				for _, n := range nodes {
-					value := n.Connect
-					if value == "" {
-						value = "auto"
-					}
-					out[n.ID] = value
+					out[n.ID] = "active"
 				}
 				return out
 			}
@@ -286,26 +295,26 @@ func logVPNServerFileSave(field, actor, peer string, created bool, previous, nex
 				}
 			}
 			sort.Slice(connectionChanges, func(i, j int) bool { return connectionChanges[i].ID < connectionChanges[j].ID })
-			oldRelays, newRelays := map[string]bool{}, map[string]bool{}
+
 			for _, m := range old {
 				oldRelays[m.ID] = m.Relay
 			}
 			for _, m := range current {
 				newRelays[m.ID] = m.Relay
 			}
-			for id, value := range newRelays {
-				if oldRelays[id] != value {
-					changes = append(changes, relayChange{id, oldRelays[id], value})
-				}
-			}
-			for id, value := range oldRelays {
-				if _, exists := newRelays[id]; !exists && value {
-					changes = append(changes, relayChange{id, true, false})
-				}
-			}
-			sort.Slice(changes, func(i, j int) bool { return changes[i].ID < changes[j].ID })
 		}
 	}
+	for id, value := range newRelays {
+		if oldRelays[id] != value {
+			changes = append(changes, relayChange{id, oldRelays[id], value})
+		}
+	}
+	for id, value := range oldRelays {
+		if _, exists := newRelays[id]; !exists && value {
+			changes = append(changes, relayChange{id, true, false})
+		}
+	}
+	sort.Slice(changes, func(i, j int) bool { return changes[i].ID < changes[j].ID })
 	record, _ := json.Marshal(struct {
 		Event             string             `json:"event"`
 		Field             string             `json:"field"`
@@ -424,7 +433,7 @@ func validateVPNServerFile(field, content string) ([]byte, string) {
 		}
 	case "vpn-mesh-members-file":
 		if _, err := vpn.DecodeMeshMembers([]byte(content)); err != nil {
-			return nil, "成员表无效：请检查唯一节点身份、外层端点和旧版地址字段"
+			return nil, "主动连接配置无效，请检查节点 ID、endpoints 和 64 位十六进制 KEY，仅允许额外设置 relay。"
 		}
 	case "vpn-turn-accounts-file":
 		if _, err := vpn.DecodeTURNAccounts([]byte(content)); err != nil {

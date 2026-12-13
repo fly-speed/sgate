@@ -155,6 +155,7 @@ func (c *controller) managementView() admin.View {
 		ApplyLive:            c.applyLive,
 		LiveFields:           c.liveFields(),
 		Runtime:              c.status,
+		Health:               c.health,
 		RestartService:       c.restartService,
 	}
 }

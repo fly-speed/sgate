@@ -1791,13 +1791,10 @@ main:has(> #overview:not([hidden])) > footer {
 #vpn-wizard .mesh-address-manual-field > label { gap: 3px; }
 #vpn-wizard .mesh-address-planner .mesh-address-overall > button { min-height: 28px; }
 
-.mesh-connect-mode, .mesh-connect-help { grid-column: 1 / -1; }
-.mesh-connect-mode select { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--ink); font: inherit; }
-.mesh-connect-help { margin: 0; }
 .mesh-connection-guide { border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-top: 16px; }
 .mesh-connection-guide h4 { margin: 0; }
 .mesh-connection-guide > p, .mesh-connection-cards p { color: var(--muted); line-height: 1.7; }
-.mesh-connection-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px; }
+.mesh-connection-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 16px; }
 .mesh-connection-cards > div { padding: 14px; background: #f4f8f7; border-radius: 8px; min-width: 0; }
 
 .vpn-wizard-file-status { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: #f5f9f8; }
@@ -1832,3 +1829,8 @@ main:has(> #overview:not([hidden])) > footer {
 .mesh-node-details > h4 { margin-top: 14px; }
 .mesh-hop-table { width: 100%; margin-top: 8px; font-size: 12px; }
 .mesh-hop-table td { padding: 8px; overflow-wrap: anywhere; }
+
+.mesh-connection-cards .config-row { grid-template-columns: minmax(0,1fr); gap: 10px; }
+.mesh-connection-cards .config-row .vpn-config-server-file { grid-template-columns: repeat(auto-fit,minmax(min(100%,140px),1fr)); }
+.mesh-connection-cards .vpn-config-server-file > input { grid-column: 1/-1; }
+.mesh-connection-cards .config-row > :last-child { justify-content: flex-end; }

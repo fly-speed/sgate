@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go/internal/protocol"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -123,4 +125,119 @@ func TestBurstRecoveryRefreshesAfterCleanDelivery(t *testing.T) {
 	require.EqualValues(t, 30000, b.bdp)
 	b.loss(now.Add(20*r), 5000)
 	require.EqualValues(t, 30000, b.ack(now.Add(23*r), 1200, 1200, r, r))
+}
+
+func TestBurstRecoveryFastWANProbe(t *testing.T) {
+	const base = 42 * time.Millisecond
+	now := time.Now()
+	b := burstRecovery{sample: now.Add(-300 * time.Millisecond), bdp: 48000}
+	b.loss(now, 6000)
+	probe := func(x burstRecovery, gap, rtt time.Duration) int64 {
+		return int64(x.ack(now.Add(gap), 1200, 1200, base, rtt))
+	}
+	require.Zero(t, probe(b, 2*base-time.Nanosecond, base))
+	require.EqualValues(t, 42000, probe(b, 2*base, base))
+	require.EqualValues(t, 48000, probe(b, 3*base, base))
+	require.Zero(t, probe(b, 2*base+20*time.Millisecond, base+10*time.Millisecond))
+	stale := b
+	stale.sample = now.Add(-time.Second)
+	require.Zero(t, probe(stale, 2*base, base))
+	repeated := b
+	repeated.loss(now.Add(5*base), 5000)
+	require.Zero(t, probe(repeated, 7*base, base))
+	b.loss(now, 0)
+	require.Zero(t, probe(b, 2*base, base))
+}
+
+// Replay eight lost packets from a single window followed by a steady ACK
+// train. The sender must still cut back, then regain 84% of the measured
+// BDP before the third quiet RTT. Normal CUBIC growth can exceed the probe floor.
+func TestWANBurstACKReplay(t *testing.T) {
+	s := newTestCubicSender(true)
+	c := s.sender
+	s.clock.Advance(time.Hour)
+	now := s.clock.Now()
+	const rtt = 42 * time.Millisecond
+	s.rttStats.UpdateRTT(rtt, 0)
+	c.burst = burstRecovery{sample: now.Add(-300 * time.Millisecond), bdp: 50000}
+	c.congestionWindow = 48000
+	c.slowStartThreshold = 48000
+	c.largestSentPacketNumber = 100
+	for pn := protocol.PacketNumber(90); pn < 98; pn++ {
+		c.OnCongestionEvent(pn, 1200, 48000)
+	}
+	require.EqualValues(t, 33600, c.congestionWindow)
+	for pn := protocol.PacketNumber(101); pn <= 183; pn++ {
+		s.clock.Advance(1500 * time.Microsecond)
+		before := c.congestionWindow
+		c.OnPacketAcked(pn, 1200, 48000, s.clock.Now())
+		require.GreaterOrEqual(t, c.congestionWindow, before)
+		if s.clock.Now().Sub(now) < 2*rtt {
+			require.Less(t, c.congestionWindow, protocol.ByteCount(42000))
+		}
+	}
+	require.GreaterOrEqual(t, c.congestionWindow, protocol.ByteCount(42000))
+}
+
+func TestClusterRecoveryAfterDeepCutback(t *testing.T) {
+	const base = 42 * time.Millisecond
+	t0 := time.Now()
+	var b burstRecovery
+	for i := 0; i <= 6; i++ {
+		b.ack(t0.Add(time.Duration(i)*base), 51000, 1200, base, base)
+	}
+	require.EqualValues(t, 51000, b.healthyBDP)
+	for i := 1; i <= 5; i++ {
+		now := t0.Add(time.Duration(i) * 500 * time.Millisecond)
+		b.loss(now, 18000)
+		require.Zero(t, b.ack(now.Add(base), 1200, 1200, base, base))
+	}
+	last := b.clusterEnd
+	require.Zero(t, b.ack(last.Add(5*base-time.Nanosecond), 1200, 1200, base, base))
+	require.Zero(t, b.ack(last.Add(300*time.Millisecond), 1200, 1200, base, 55*time.Millisecond))
+	require.EqualValues(t, 34000, b.ack(last.Add(310*time.Millisecond), 1200, 1200, base, base))
+	probe := b
+	require.EqualValues(t, 44625, probe.ack(last.Add(8*base), 1200, 1200, base, base))
+	require.EqualValues(t, 34000, probe.ack(last.Add(10*base), 1200, 1200, base, 51*time.Millisecond))
+	x := b
+	x.loss(last.Add(320*time.Millisecond), 1200)
+	require.Zero(t, x.ack(last.Add(400*time.Millisecond), 1200, 1200, base, base))
+	x.loss(last.Add(410*time.Millisecond), 0)
+	require.Zero(t, x.healthyBDP)
+	require.Zero(t, b.ack(last.Add(2*time.Second), 1200, 1200, base, base))
+}
+
+// Simulate nine loss epochs over two seconds, then deliver a window of
+// ACKs per round. The window must stay reduced until the path drains.
+func TestClusterACKReplay(t *testing.T) {
+	s := newTestCubicSender(true)
+	c := s.sender
+	s.clock.Advance(time.Hour)
+	const rtt = 42 * time.Millisecond
+	s.rttStats.UpdateRTT(rtt, 0)
+	for i := 0; i <= 6; i++ {
+		c.burst.ack(s.clock.Now(), 50000, 1200, rtt, rtt)
+		s.clock.Advance(rtt)
+	}
+	c.congestionWindow = 100000
+	c.slowStartThreshold = 100000
+	for i := 1; i <= 9; i++ {
+		s.clock.Advance(250 * time.Millisecond)
+		c.largestSentPacketNumber = protocol.PacketNumber(10 * i)
+		for j := 0; j < 8; j++ {
+			c.OnCongestionEvent(protocol.PacketNumber(10*i-j), 1200, c.congestionWindow)
+		}
+	}
+	require.Less(t, c.congestionWindow, protocol.ByteCount(5000))
+	for round := 1; round <= 15; round++ {
+		n := int(c.congestionWindow / 1200)
+		for j := 0; j < n; j++ {
+			s.clock.Advance(rtt / time.Duration(n))
+			c.OnPacketAcked(protocol.PacketNumber(100+100*round+j), 1200, c.congestionWindow, s.clock.Now())
+		}
+		if round < 5 {
+			require.Less(t, c.congestionWindow, protocol.ByteCount(12000))
+		}
+	}
+	require.GreaterOrEqual(t, c.congestionWindow, protocol.ByteCount(32000))
 }

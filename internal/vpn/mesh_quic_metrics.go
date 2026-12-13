@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/logging"
@@ -14,6 +15,8 @@ import (
 var meshPendingQUICMetrics sync.Map
 
 type meshQUICMetrics struct {
+	lastLoss                                                            atomic.Int64
+	repairSent, repairFirst, repairDuplicates, repairLateOriginal       atomic.Uint64
 	localSYN                                                            atomic.Bool
 	readBatches, readMessages, ackTimers, ackBatches                    atomic.Uint64
 	streamRX                                                            atomic.Pointer[atomic.Uint64]
@@ -27,6 +30,10 @@ type meshQUICMetrics struct {
 }
 
 type MeshQUICSnapshot struct {
+	RepairSent          uint64 `json:"repair_sent,omitempty"`
+	RepairFirst         uint64 `json:"repair_first,omitempty"`
+	RepairDuplicates    uint64 `json:"repair_duplicates,omitempty"`
+	RepairLateOriginal  uint64 `json:"repair_late_original,omitempty"`
 	ReadBatches         uint64 `json:"socket_read_batches,omitempty"`
 	ReadMessages        uint64 `json:"socket_read_messages,omitempty"`
 	ACKTimers           uint64 `json:"tcp_ack_timers,omitempty"`
@@ -64,6 +71,7 @@ func (m *meshQUICMetrics) snapshot() *MeshQUICSnapshot {
 		algorithm = "cubic"
 	}
 	return &MeshQUICSnapshot{
+		RepairSent: m.repairSent.Load(), RepairFirst: m.repairFirst.Load(), RepairDuplicates: m.repairDuplicates.Load(), RepairLateOriginal: m.repairLateOriginal.Load(),
 		ReadBatches: m.readBatches.Load(), ReadMessages: m.readMessages.Load(), ACKTimers: m.ackTimers.Load(), ACKBatches: m.ackBatches.Load(),
 		DatagramPackets: m.datagramPackets.Load(), DatagramFrames: m.datagramFrames.Load(), CongestionControl: algorithm, ReorderingThreshold: m.reorderThreshold.Load(), ReorderingLoss: m.reorderLoss.Load(), TimeLoss: m.timeLoss.Load(), GSO: m.gso.Load(), ECNCE: m.ecnCE.Load(), ECNState: m.ecnState.Load(), CWND: m.cwnd.Load(), InFlight: m.inflight.Load(), PeakCWND: m.peakCWND.Load(), PeakInFlight: m.peakInFlight.Load(), RTTUS: m.rtt.Load(), MinRTTUS: m.minRTT.Load(), LatestRTTUS: m.latestRTT.Load(), MTU: m.mtu.Load(), Sent: m.sent.Load(), Acked: m.acked.Load(), Lost: m.lost.Load(), PTO: m.pto.Load(), FlowBlocked: m.flowBlocked.Load()}
 }
@@ -90,33 +98,22 @@ func meshQUICTracer(ctx context.Context, _ logging.Perspective, _ quic.Connectio
 			m.minRTT.Store(uint64(rtt.MinRTT().Microseconds()))
 			m.latestRTT.Store(uint64(rtt.LatestRTT().Microseconds()))
 		},
-		SentShortHeaderPacket: func(_ *logging.ShortHeader, _ logging.ByteCount, _ logging.ECN, _ *logging.AckFrame, frames []logging.Frame) {
+		SentShortHeaderCounts: func(datagrams, blocked uint64) {
 			m.sent.Add(1)
-			var datagrams uint64
-			for _, f := range frames {
-				switch f.(type) {
-				case *logging.DatagramFrame:
-					datagrams++
-				case *logging.DataBlockedFrame, *logging.StreamDataBlockedFrame:
-					m.flowBlocked.Add(1)
-				}
+			if blocked != 0 {
+				m.flowBlocked.Add(blocked)
 			}
-			if datagrams > 0 {
+			if datagrams != 0 {
 				m.datagramPackets.Add(1)
 				m.datagramFrames.Add(datagrams)
 			}
 		},
-		ReceivedShortHeaderPacket: func(_ *logging.ShortHeader, _ logging.ByteCount, _ logging.ECN, frames []logging.Frame) {
-			for _, f := range frames {
-				if ack, ok := f.(*logging.AckFrame); ok {
-					storeMax(&m.ecnCE, ack.ECNCE)
-				}
-			}
-		},
-		ECNStateUpdated:    func(state logging.ECNState, _ logging.ECNStateTrigger) { m.ecnState.Store(uint64(state)) },
-		AcknowledgedPacket: func(logging.EncryptionLevel, logging.PacketNumber) { m.acked.Add(1) },
+		ReceivedShortHeaderCE: func(ce uint64) { storeMax(&m.ecnCE, ce) },
+		ECNStateUpdated:       func(state logging.ECNState, _ logging.ECNStateTrigger) { m.ecnState.Store(uint64(state)) },
+		AcknowledgedPacket:    func(logging.EncryptionLevel, logging.PacketNumber) { m.acked.Add(1) },
 		LostPacket: func(_ logging.EncryptionLevel, _ logging.PacketNumber, reason logging.PacketLossReason) {
 			m.lost.Add(1)
+			m.lastLoss.Store(time.Now().UnixNano())
 			if reason == logging.PacketLossReorderingThreshold {
 				m.reorderLoss.Add(1)
 			} else if reason == logging.PacketLossTimeThreshold {

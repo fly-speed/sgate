@@ -311,7 +311,13 @@ func TestUDPSinglePGSOBurstHandsOffWithoutBlockingIngress(t *testing.T) {
 	packets := make([][]byte, count)
 	for i := range packets {
 		p := ipPacket("10.77.0.2", "10.77.0.1", 1000)
+		// ipPacket randomizes the fragment bits. A segmentation burst
+		// belongs to one flow, never a mix of fragment and UDP queues.
+		p[6], p[7], p[10], p[11] = 0, 0, 0, 0
+		binary.BigEndian.PutUint16(p[10:12], testChecksum(p[:20]))
 		copy(p[20:24], []byte{0, 80, 0x4e, 0x20})
+		binary.BigEndian.PutUint16(p[24:26], uint16(len(p)-20))
+		p[26], p[27] = 0, 0
 		binary.BigEndian.PutUint32(p[40:44], uint32(i))
 		packets[i] = p
 	}

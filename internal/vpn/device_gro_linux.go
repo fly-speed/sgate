@@ -67,11 +67,9 @@ func prepareTCPGRO(packets, workspace [][]byte) (int, bool) {
 		groups++
 		first = last
 	}
-	if groups == len(packets) {
-		return 0, false
-	}
-	// Offloaded delivery marks the merged checksum partial. Validate every
-	// original checksum first, including groups that will remain singletons.
+	// Timestamp and PSH boundaries may leave only singleton groups.
+	// Deliver them with zeroed virtio headers instead of attempting
+	// two more GRO passes. Validate all checksums before any output.
 	for _, p := range packets {
 		if groFold(groSum(p[:20], 0)) != 0xffff || groFold(groSum(p[20:], groPseudoSum(p, len(p)-20))) != 0xffff {
 			return 0, false

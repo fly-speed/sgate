@@ -18,7 +18,7 @@ func TestManagedMeshKeysAreRedactedRetainedAndRevoked(t *testing.T) {
 			paths := map[string]string{field: ""}
 			h.view.ServerVPNFilePaths = func() (map[string]string, error) { return paths, nil }
 			key := strings.Repeat("a1", 32)
-			row := map[string]any{"id": "node-b", "key": key}
+			row := map[string]any{"id": "node-b", "key": key, "relay": true}
 			list := "members"
 			if field == "vpn-mesh-access-file" {
 				list = "access"
@@ -29,6 +29,15 @@ func TestManagedMeshKeysAreRedactedRetainedAndRevoked(t *testing.T) {
 			draftPath := ""
 			save := func(rows []map[string]any, revision string, create bool) *httptest.ResponseRecorder {
 				return request(h, "PUT", "/api/vpn-server-files", map[string]any{"field": field, list: rows, "revision": revision, "create": create, "path": draftPath}, cookie, csrf, "")
+			}
+			if list == "members" {
+				for _, obsolete := range []string{"connect", "endpoint", "ip", "pool"} {
+					row[obsolete] = ""
+					if response := save([]map[string]any{row}, "", true); response.Code != 400 {
+						t.Fatalf("obsolete member field %s returned %d", obsolete, response.Code)
+					}
+					delete(row, obsolete)
+				}
 			}
 			w := save([]map[string]any{row}, "", true)
 			if w.Code != 200 || strings.Contains(w.Body.String(), key) {
@@ -61,7 +70,7 @@ func TestManagedMeshKeysAreRedactedRetainedAndRevoked(t *testing.T) {
 				t.Fatal("cross-field path accepted", bad.Code)
 			}
 			read := request(h, "GET", "/api/vpn-server-files?field="+field+"&path="+url.QueryEscape(draftPath), nil, cookie, "", "")
-			if read.Code != 200 || strings.Contains(read.Body.String(), key) || !strings.Contains(read.Body.String(), "node-b") {
+			if read.Code != 200 || !strings.Contains(read.Body.String(), `"relay":true`) || strings.Contains(read.Body.String(), key) || !strings.Contains(read.Body.String(), "node-b") {
 				t.Fatal("key disclosure or missing row", read.Code, read.Body.String())
 			}
 			row["key"] = ""

@@ -49,16 +49,26 @@ func (p *pacer) Budget(now time.Time) protocol.ByteCount {
 	if p.lastSentTime.IsZero() {
 		return p.maxBurstSize()
 	}
-	budget := p.budgetAtLastSent + (protocol.ByteCount(p.adjustedBandwidth())*protocol.ByteCount(now.Sub(p.lastSentTime).Nanoseconds()))/1e9
+	// All segments of a GSO send have the same timestamp. No credit
+	// accrues between them. Honor a shrinking burst cap during recovery.
+	if now == p.lastSentTime && p.budgetAtLastSent <= p.burstPackets*p.maxDatagramSize {
+		return p.budgetAtLastSent
+	}
+	bw := p.adjustedBandwidth()
+	budget := p.budgetAtLastSent + (protocol.ByteCount(bw)*protocol.ByteCount(now.Sub(p.lastSentTime).Nanoseconds()))/1e9
 	if budget < 0 { // protect against overflows
 		budget = protocol.MaxByteCount
 	}
-	return min(p.maxBurstSize(), budget)
+	return min(p.burstSize(bw), budget)
 }
 
 func (p *pacer) maxBurstSize() protocol.ByteCount {
+	return p.burstSize(p.adjustedBandwidth())
+}
+
+func (p *pacer) burstSize(bw uint64) protocol.ByteCount {
 	return max(
-		protocol.ByteCount(uint64((protocol.MinPacingDelay+protocol.TimerGranularity).Nanoseconds())*p.adjustedBandwidth())/1e9,
+		protocol.ByteCount(uint64((protocol.MinPacingDelay+protocol.TimerGranularity).Nanoseconds())*bw)/1e9,
 		p.burstPackets*p.maxDatagramSize,
 	)
 }

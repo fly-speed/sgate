@@ -281,12 +281,12 @@ func TestServerParameterPreflightChecksFilesBeforeAccountStep(t *testing.T) {
 	}
 }
 
-func TestMeshSwitchPreservesLegacyAndHonorsExplicitValues(t *testing.T) {
+func TestMeshSwitchRequiresExplicitEnable(t *testing.T) {
 	for _, tc := range []struct {
 		name, id, setting string
 		want              bool
 	}{
-		{"default", "", "", false}, {"legacy", "node-a", "", true},
+		{"default", "", "", false}, {"id only", "node-a", "", false},
 		{"disabled", "node-a", "false", false}, {"enabled", "node-a", "true", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -343,7 +343,7 @@ func TestMeshSwitchConfigFileAndCommandLinePrecedence(t *testing.T) {
 		file, argument string
 		want           bool
 	}{
-		{"", "", true}, {"vpn-mesh-enabled = false\n", "", false},
+		{"", "", false}, {"vpn-mesh-enabled = false\n", "", false},
 		{"vpn-mesh-enabled = true\n", "-vpn-mesh-enabled=false", false},
 		{"vpn-mesh-enabled = false\n", "-vpn-mesh-enabled=true", true},
 	} {

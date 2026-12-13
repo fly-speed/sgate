@@ -130,12 +130,12 @@ func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/api/stats" && r.Method == "GET":
 		reply(w, 200, struct {
 			tunnel.TrafficSnapshot
-			Health map[string]any `json:"health"`
+			Health RuntimeHealth `json:"health"`
 		}{h.view.Stats.Snapshot(), h.runtimeHealth()})
 	case r.URL.Path == "/api/health" && r.Method == "GET":
 		health := h.runtimeHealth()
 		status := http.StatusOK
-		if health["healthy"] != true {
+		if !health.Healthy {
 			status = http.StatusServiceUnavailable
 		}
 		reply(w, status, health)
@@ -167,20 +167,19 @@ func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // Return only health fields; configuration and credentials are never exposed.
-func (h *Handler) runtimeHealth() map[string]any {
-	result := map[string]any{"healthy": false, "running": false}
-	if h.view.Runtime == nil {
-		return result
+func (h *Handler) runtimeHealth() RuntimeHealth {
+	if h.view.Health != nil {
+		return h.view.Health()
 	}
-	if value, ok := h.view.Runtime().(map[string]any); ok {
-		result["running"] = value["running"]
-		if healthy, ok := value["healthy"].(bool); ok {
-			result["healthy"] = healthy
-		} else {
-			result["healthy"] = value["running"] == true
+	var result RuntimeHealth
+	if h.view.Runtime != nil {
+		if v, ok := h.view.Runtime().(map[string]any); ok {
+			result.Running, _ = v["running"].(bool)
+			if result.Healthy, ok = v["healthy"].(bool); !ok {
+				result.Healthy = result.Running
+			}
+			result.QUIC, result.VPN = v["quic"], v["vpn"]
 		}
-		result["quic"] = value["quic"]
-		result["vpn"] = value["vpn"]
 	}
 	return result
 }
@@ -721,12 +720,6 @@ func (h *Handler) putConfig(w http.ResponseWriter, r *http.Request) {
 	if err := validateVPNDraft(input.Fields, h.view.Role); err != nil {
 		h.configValidationProblem(w, err, string(current))
 		return
-	}
-	if independentVPN {
-		if err := pinMeshSwitch(current, input.Fields, h.view.Role); err != nil {
-			problem(w, 400, err.Error())
-			return
-		}
 	}
 	var mappingSave *mappingFileSave
 	defer func() { mappingSave.cleanup() }()

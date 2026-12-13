@@ -8,17 +8,10 @@ import (
 )
 
 func TestMeshConnectionModeValidation(t *testing.T) {
-	for _, tc := range []struct {
-		mode, endpoint string
-		valid          bool
-	}{
-		{"passive", "", true}, {"auto", "", false}, {"active", "", false}, {"invalid", "tcp://192.0.2.1:8447", false},
-		{"auto", "tcp://192.0.2.1:8447", true}, {"active", "tcp://192.0.2.1:8447", true},
-	} {
-		raw := fmt.Sprintf(`[{"id":"peer","connect":%q,"endpoint":%q}]`, tc.mode, tc.endpoint)
-		_, err := DecodeMeshMembers([]byte(raw))
-		if (err == nil) != tc.valid {
-			t.Fatalf("%s: %v", raw, err)
+	for _, field := range []string{`"connect":"active"`, `"connect":"passive"`, `"connect":"auto"`, `"endpoint":"192.0.2.1:8447"`, `"ip":""`, `"pool":""`} {
+		raw := fmt.Sprintf(`[{"id":"peer","endpoints":["quic://192.0.2.1:8447"],"key":"%064x",%s}]`, 1, field)
+		if _, err := DecodeMeshMembers([]byte(raw)); err == nil {
+			t.Fatal(field)
 		}
 	}
 }
@@ -38,10 +31,8 @@ func TestMeshSingleConnectionBidirectionalAllTransports(t *testing.T) {
 							peer := &node.cfg.Mesh.Members[j]
 							node.cfg.Mesh.access.grants[peer.ID] = MeshAccessGrant{ID: peer.ID, IP: "127.0.0.1", Key: strings.Repeat(fmt.Sprint(i+1), 64)}
 							peer.Key = strings.Repeat(fmt.Sprint(j+1), 64)
-							peer.Connect = "active"
+
 							if initiator != 2 && i != initiator {
-								peer.Connect = "passive"
-								peer.Endpoint = ""
 								peer.Endpoints = nil
 							}
 						}

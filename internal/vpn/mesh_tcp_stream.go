@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"net/netip"
 	"sync/atomic"
 	"time"
 
@@ -106,6 +107,72 @@ func openMeshLane(auth context.Context, c connection, dial bool) (*meshTCPStream
 	return &meshTCPStream{stream: stream, queue: newMeshTCPQueue()}, nil
 }
 
+// Validate a TUN segmentation burst before admitting any packet. Mixed
+// flows, fragments, ACKs and handshake packets follow the ordinary path.
+func meshTUNKey(batch [][]byte, mtu int) (meshFlowKey, bool) {
+	var key meshFlowKey
+	for i, b := range batch {
+		if len(b) < 41 || len(b) > mtu || len(b) > 1500 || b[0] != 0x45 || b[9] != 6 ||
+			int(binary.BigEndian.Uint16(b[2:])) != len(b) || binary.BigEndian.Uint16(b[6:])&0x3fff != 0 ||
+			b[33]&^byte(8) != 0x10 || b[32]>>4 < 5 || 20+int(b[32]>>4)*4 >= len(b) {
+			return meshFlowKey{}, false
+		}
+		k := meshFlowKey(b[12:24])
+		if i != 0 && k != key {
+			return meshFlowKey{}, false
+		}
+		key = k
+	}
+	return key, len(batch) > 1
+}
+
+// Called with s.mu held. Select the route and pinned stream once. Each
+// packet still consumes a queue slot and passes l.allow at write time.
+func (s *Server) sendMeshTUNBatch(batch [][]byte) bool {
+	k, ok := meshTUNKey(batch, s.cfg.MTU)
+	if !ok {
+		return false
+	}
+	dst := netip.AddrFrom4([4]byte(k[4:8]))
+	if s.peers[dst] != nil {
+		return false
+	}
+	n, ok := s.cfg.Mesh.owner(dst)
+	if !ok || n.ID == s.cfg.Mesh.ID {
+		return false
+	}
+	r, ok := s.mesh.route(n.ID)
+	if !ok || r.link.meshTCP == nil || r.link.ctx.Err() != nil {
+		return false
+	}
+	r.link.meshTCP.enqueueBatch(r.link, batch, k)
+	return true
+}
+
+func (p *meshTCPStream) enqueueBatch(l *overlayLink, batch [][]byte, k meshFlowKey) {
+	q := p.selectLane(batch[0], false).queue
+	q.mu.Lock()
+	now := time.Now()
+	peak, dropped := 0, 0
+	for _, b := range batch {
+		packet := overlayPackets.Get().(*overlayPacket)
+		packet.transit = false
+		packet.n = copy(packet.data[:], b)
+		if depth := q.pushLocked(packet, k, now); depth > 0 {
+			peak = max(peak, depth)
+		} else {
+			overlayPackets.Put(packet)
+			dropped++
+		}
+	}
+	q.mu.Unlock()
+	storeMax(&p.peak, uint64(peak))
+	if dropped > 0 {
+		p.drops.Add(uint64(dropped))
+		l.stats.drops.Add(uint64(dropped))
+	}
+}
+
 func (p *meshTCPStream) enqueue(l *overlayLink, packet *overlayPacket) {
 
 	// Never block the shared TUN reader or a relay's receive loop. Queues have
@@ -187,47 +254,46 @@ func (p *meshTCPStream) send(l *overlayLink, mtu int) error {
 
 func (p *meshTCPStream) receive(consume func([][]byte)) error {
 	reader := bufio.NewReaderSize(p.stream, 64<<10)
-	var storage [reliableBatchPackets][1502]byte
 	var packets [reliableBatchPackets][]byte
+	counter := &p.rx
+	if p.lanes != nil {
+		counter = &p.lanes.streams[0].rx
+	}
 	for {
-		n := 0
-		for n < len(storage) {
-			header := storage[n][:2]
-			if _, err := io.ReadFull(reader, header); err != nil {
-				return err
+		header, err := reader.Peek(2)
+		if err != nil {
+			return err
+		}
+		first := int(binary.BigEndian.Uint16(header))
+		if first < 20 || first > 1500 {
+			return errors.New("invalid mesh TCP record length")
+		}
+		// Wait only for the first record. Borrow one contiguous region,
+		// including subsequent complete records, until consume returns.
+		if _, err := reader.Peek(first + 2); err != nil {
+			return err
+		}
+		buf, _ := reader.Peek(reader.Buffered())
+		n, used := 0, 0
+		for n < len(packets) && len(buf) >= 2 {
+			size := int(binary.BigEndian.Uint16(buf))
+			if size < 20 || size > 1500 || len(buf) < size+2 {
+				break
 			}
-			size := int(binary.BigEndian.Uint16(header))
-			if size < 20 || size > 1500 {
-				return errors.New("invalid mesh TCP record length")
-			}
-			data := storage[n][:size+2]
-			data[0] = 2
-			data[1] = 0
-			if _, err := io.ReadFull(reader, data[2:]); err != nil {
-				return err
-			}
+			data := buf[: size+2 : size+2]
 			if data[2]>>4 != 4 || data[11] != 6 {
 				return errors.New("invalid mesh TCP packet")
 			}
+			data[0], data[1] = 2, 0
 			packets[n] = data
 			n++
-			if p.lanes != nil {
-				p.lanes.streams[0].rx.Add(uint64(size))
-			} else {
-				p.rx.Add(uint64(size))
-			}
-			// Batch only complete buffered records; do not delay a lone ACK waiting
-			// for another packet. Borrowed buffers live through synchronous consume.
-			if reader.Buffered() < 2 {
-				break
-			}
-			next, _ := reader.Peek(2)
-			if reader.Buffered() < 2+int(binary.BigEndian.Uint16(next)) {
-				break
-			}
+			used += len(data)
+			buf = buf[len(data):]
 		}
+		counter.Add(uint64(used - 2*n))
 		consume(packets[:n])
 		clear(packets[:n])
+		_, _ = reader.Discard(used)
 	}
 }
 

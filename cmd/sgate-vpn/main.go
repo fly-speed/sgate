@@ -292,14 +292,7 @@ func run(args []string) error {
 		if err = config.Mesh.ConfigureAddresses(network, o.meshNetwork, o.meshIP); err != nil {
 			return err
 		}
-		if config.Mesh.LocalIP.IsValid() {
-			netOptions.NodeIP = config.Mesh.LocalIP
-		}
-		for _, n := range config.Mesh.Members {
-			if n.ID == o.meshID && n.IP.IsValid() {
-				netOptions.NodeIP = n.IP
-			}
-		}
+		netOptions.NodeIP = config.Mesh.LocalIP
 		netOptions.MeshOnly = !o.internetEgress
 	}
 	// All flags, credentials and certificates are validated before opening a device.

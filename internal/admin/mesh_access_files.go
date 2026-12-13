@@ -12,6 +12,7 @@ type meshMemberEdit struct {
 	KeepKey bool `json:"keep_key,omitempty"`
 }
 type meshAccessEdit struct {
+	Relay   bool   `json:"relay,omitempty"`
 	ID      string `json:"id"`
 	IP      string `json:"ip"`
 	Key     string `json:"key,omitempty"`
@@ -73,7 +74,7 @@ func encodeMeshFile(field string, members *[]meshMemberEdit, access *[]meshAcces
 			if e != nil {
 				return nil, e
 			}
-			rows = append(rows, vpn.MeshAccessGrant{ID: r.ID, IP: r.IP, Key: key})
+			rows = append(rows, vpn.MeshAccessGrant{ID: r.ID, IP: r.IP, Key: key, Relay: r.Relay})
 		}
 		return json.Marshal(rows)
 	}

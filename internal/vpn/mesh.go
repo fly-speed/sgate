@@ -26,6 +26,7 @@ func (h meshHello) heartbeatInterval() time.Duration {
 }
 
 type meshHello struct {
+	SmallRepair    bool                      `json:"small_repair_v1,omitempty"`
 	SplitTCP       bool                      `json:"split_tcp_v1,omitempty"`
 	TCPStream      bool                      `json:"tcp_stream,omitempty"`
 	Preference     bool                      `json:"preference,omitempty"`
@@ -129,8 +130,8 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 	m := s.mesh
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var out []MeshSnapshot
 	nodes := s.cfg.Mesh.routingMembers()
+	out := make([]MeshSnapshot, 0, len(nodes))
 	now := time.Now()
 	for _, n := range nodes {
 		resolved, _ := s.cfg.Mesh.member(n.ID)
@@ -196,7 +197,9 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 				snapshot.Traffic.ACKsCoalesced = p.acksCoalesced.Load()
 				snapshot.Traffic.TCPQueueDrops = p.drops.Load()
 				snapshot.Traffic.TCPQueuePeak = p.peak.Load()
-				for _, lane := range p.streams() {
+				lanes := p.streams()
+				snapshot.Traffic.TCPLaneTX = make([]uint64, 0, len(lanes))
+				for _, lane := range lanes {
 					t := snapshot.Traffic
 					depth, wait, limited := lane.queue.state()
 					t.TCPQueueDepth += depth
@@ -370,7 +373,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 		return false
 	}
 	st.SetDeadline(time.Now().Add(8 * time.Second))
-	h := meshHello{SplitTCP: c.wire == "quic", TCPStream: c.wire == "quic", Preference: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
+	h := meshHello{SmallRepair: c.wire == "quic", SplitTCP: c.wire == "quic", TCPStream: c.wire == "quic", Preference: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
 	if h.SelectionNonce == "" {
 		return false
 	}
@@ -414,7 +417,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 	authConfig.access = m.s.cfg.Mesh.accessPolicy()
 	authConfig.accessRuntime = nil
 	var usedGrant *MeshAccessGrant
-	if authConfig.access != nil && (!dial || !(h.ReceiverAuth && remote.ReceiverAuth)) {
+	if !dial {
 		grant, err := authConfig.accessGrant(n.ID, c.RemoteAddr())
 		if err != nil {
 			return false
@@ -476,6 +479,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 	st.SetDeadline(time.Time{})
 	l := newOverlayTransportLink(c.connection, st, m.s.cfg.Stats)
 	l.meshQUIC = c.metrics
+	l.smallRepair = h.SmallRepair && remote.SmallRepair && c.metrics != nil
 	if h.TCPStream && remote.TCPStream {
 		stage = "tcp_stream_negotiation"
 		l.meshTCP, e = openMeshTCPStream(ctx, c.connection, dial, h.SplitTCP && remote.SplitTCP)

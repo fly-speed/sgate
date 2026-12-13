@@ -15,10 +15,10 @@ import (
 // MeshEndpointProbe reports authenticated reachability and optional read-only
 // peer information. It never establishes a mesh session or installs routes.
 type MeshEndpointProbe struct {
-	VPNIP            string            `json:"vpn_ip,omitempty"`
-	NodeNetwork      string            `json:"node_network,omitempty"`
-	VPNNetwork       string            `json:"vpn_network,omitempty"`
-	Legacy           bool              `json:"legacy,omitempty"`
+	VPNIP       string `json:"vpn_ip,omitempty"`
+	NodeNetwork string `json:"node_network,omitempty"`
+	VPNNetwork  string `json:"vpn_network,omitempty"`
+
 	InfoError        string            `json:"info_error,omitempty"`
 	AddressCheck     string            `json:"address_check,omitempty"`
 	LocalVPNNetwork  string            `json:"local_vpn_network,omitempty"`

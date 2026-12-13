@@ -19,7 +19,12 @@ func TestMeshQUICMetricsPendingHandshakeCleanupAndIsolation(t *testing.T) {
 	m := value.(*meshQUICMetrics)
 	tracer.UpdatedMetrics(&logging.RTTStats{}, 32000, 1200, 1)
 	tracer.LostPacket(0, 1, logging.PacketLossReorderingThreshold)
-	tracer.SentShortHeaderPacket(nil, 120, 0, nil, []logging.Frame{&logging.DatagramFrame{}, &logging.DatagramFrame{}})
+	tracer.SentShortHeaderCounts(2, 1)
+	tracer.ReceivedShortHeaderCE(3)
+	tracer.ReceivedShortHeaderCE(2)
+	if m.snapshot().ECNCE != 3 || m.snapshot().FlowBlocked != 1 || tracer.SentShortHeaderPacket != nil || tracer.ReceivedShortHeaderPacket != nil {
+		t.Fatal("unexpected mesh trace counters")
+	}
 	first := m.snapshot()
 	tracer.LostPacket(0, 2, logging.PacketLossTimeThreshold)
 	if first.DatagramPackets != 1 || first.DatagramFrames != 2 || first.Lost != 1 || m.snapshot().Lost != 2 || first.CWND != 32000 || first.ReorderingLoss != 1 || first.TimeLoss != 0 || m.snapshot().TimeLoss != 1 {

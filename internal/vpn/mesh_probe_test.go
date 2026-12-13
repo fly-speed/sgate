@@ -11,13 +11,13 @@ import (
 func TestMeshEndpointProbesAllTransportsWithoutReplacingSessions(t *testing.T) {
 	for _, wire := range []string{"quic", "udp", "tcp", "wss"} {
 		t.Run(wire, func(t *testing.T) {
-			nodes, _, _ := meshFixture(t, 2, false, wire)
+			nodes, _, _ := meshFixtureWithSetup(t, 2, false, dynamicMeshSetup(t, false), wire)
 			for _, direction := range [][2]int{{0, 1}, {1, 0}} {
 				from, to := nodes[direction[0]], nodes[direction[1]]
 				target, _ := from.cfg.Mesh.member(to.cfg.Mesh.ID)
 				before, _ := from.mesh.route(target.ID)
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				got := ProbeMeshEndpoints(ctx, target.ID, target.endpoints(), from.cfg.Mesh.TLS)
+				got := ProbeMeshEndpoints(ctx, target.ID, target.endpoints(), from.cfg.Mesh.TLS, target.Key)
 				cancel()
 				if len(got) != 1 || !got[0].OK {
 					t.Fatalf("%s -> %s probe: %+v", from.cfg.Mesh.ID, target.ID, got)
@@ -36,13 +36,13 @@ func TestMeshEndpointProbesAllTransportsWithoutReplacingSessions(t *testing.T) {
 func TestMeshEndpointProbeRejectsWrongIdentityAndCancellation(t *testing.T) {
 	nodes, _, _ := meshFixture(t, 2, false, "tcp")
 	target, _ := nodes[0].cfg.Mesh.member(nodes[1].cfg.Mesh.ID)
-	got := ProbeMeshEndpoints(context.Background(), "wrong-node.test", target.endpoints(), nodes[0].cfg.Mesh.TLS)
+	got := ProbeMeshEndpoints(context.Background(), "wrong-node.test", target.endpoints(), nodes[0].cfg.Mesh.TLS, target.Key)
 	if got[0].OK || got[0].Stage != "tls" {
 		t.Fatal("wrong certificate identity accepted", got)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	got = ProbeMeshEndpoints(ctx, target.ID, target.endpoints(), nodes[0].cfg.Mesh.TLS)
+	got = ProbeMeshEndpoints(ctx, target.ID, target.endpoints(), nodes[0].cfg.Mesh.TLS, target.Key)
 	if got[0].OK {
 		t.Fatal("canceled probe succeeded")
 	}
@@ -75,8 +75,8 @@ func TestMeshEndpointProbeDynamicAddresses(t *testing.T) {
 			nodes, _, _ := meshFixtureWithSetup(t, 2, false, dynamicMeshSetup(t, false), wire)
 			to := nodes[1]
 			target, _ := nodes[0].cfg.Mesh.member(to.cfg.Mesh.ID)
-			got := ProbeMeshEndpoints(context.Background(), target.ID, target.endpoints(), nodes[0].cfg.Mesh.TLS)
-			if len(got) != 1 || !got[0].OK || got[0].InfoError != "" || got[0].VPNIP != to.cfg.gateway().String() || got[0].NodeNetwork != to.cfg.Mesh.LocalNetwork.String() || got[0].Legacy {
+			got := ProbeMeshEndpoints(context.Background(), target.ID, target.endpoints(), nodes[0].cfg.Mesh.TLS, target.Key)
+			if len(got) != 1 || !got[0].OK || got[0].InfoError != "" || got[0].VPNIP != to.cfg.gateway().String() || got[0].NodeNetwork != to.cfg.Mesh.LocalNetwork.String() {
 				t.Fatal(got)
 			}
 		})

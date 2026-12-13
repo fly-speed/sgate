@@ -125,7 +125,7 @@ func TestMeshProbeChecksDraftAddressesAndCommandLineOverrides(t *testing.T) {
 		}
 		fields := map[string]string{"vpn-mesh-ca": filepath.Join(base, "mesh-ca.pem"), "vpn-mesh-cert": filepath.Join(base, "server-a.pem"), "vpn-mesh-key": filepath.Join(base, "server-a.key")}
 		result, err := legacy.testMeshEndpoints(context.Background(), "server-b", []string{"tcp://" + peer.Listener.Addr().String()}, fields)
-		if err != nil || len(result) != 1 || !result[0].OK || result[0].LocalNodeNetwork != "10.77.0.64/26" {
+		if err == nil || len(result) != 0 {
 			t.Fatal(result, err)
 		}
 	})

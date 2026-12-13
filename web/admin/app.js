@@ -155,7 +155,7 @@ const parameterHelpTopics = [
   ["vpn-routes vpn-ip-whitelist vpn-dns vpn-dns-service vpn-block-ipv6 vpn-manage-network vpn-network", "路由决定哪些 IPv4 流量进入 VPN；直连白名单优先于 VPN 和 DNS 路由，不能与 VPN 子网重叠。DNS 地址还需要可达的转发路径。自动配置依赖网络管理开关；IPv6 当前不能通过 VPN 转发，阻断开关用于防止公网 IPv6 绕过。", "Routes select IPv4 traffic for VPN. The bypass whitelist takes priority over VPN and DNS routes and must not overlap the VPN subnet. DNS servers also need a reachable forwarding path. Automatic configuration depends on network management. IPv6 forwarding is unsupported; blocking prevents public IPv6 traffic from bypassing VPN."],
   ["vpn-host-services-enabled vpn-host-services-sources vpn-host-services-ports", "开启后仅对 VPN 网卡上、目标为本节点 VPN IP 的流量增加 INPUT 放行。来源可填 server-b（仅节点 VPN IP，不含其客户端网段）、VPN IP/CIDR，或 *；端口如 tcp:8000,udp:53。节点 ID 随认证地址通告更新，离线或未知时不放行。启用后不匹配来源或端口的 VPN TCP/UDP 入站会被拒绝，ICMP 等其它协议保持原策略，公网规则不会改变。修改需保存并应用；关闭、停止 VPN 或正常退出时清理专属规则。UFW 重载后会自动重建。仅支持 Linux，需 vpn-manage-network=true。", "Adds INPUT permissions only for the VPN interface and local VPN IP. Sources accept node IDs (host IP only), VPN IPv4/CIDRs or *. Ports use tcp:8000,udp:53. Node addresses follow authenticated advertisements; unknown/offline IDs are not allowed. Unmatched VPN TCP/UDP input is rejected. Other protocols retain existing policy. Save and apply changes. Disable or stop removes owned rules; UFW reload is repaired. Requires Linux and automatic network management."],
   ["vpn-allow-private vpn-allow-client-to-client vpn-internet-egress vpn-egress-interface vpn-max-clients vpn-manage-network", "私网访问、客户端互访和互联网出口分别控制不同的转发权限，按所需访问范围开启。服务端出口网卡留空按当前路由识别；组网服务器不修改自身默认出网路由。降低客户端数量上限只限制新连接，不会踢出现有客户端。", "Private-network access, client communication and internet egress control different forwarding permissions. Enable the access you need. An empty server egress interface follows the current route; mesh servers retain their host default route. Lowering the client limit restricts new connections without disconnecting existing clients."],
-  ["vpn-mesh-enabled vpn-mesh-node-id vpn-mesh-access-file vpn-mesh-network vpn-mesh-ip vpn-mesh-relay vpn-mesh-members-file vpn-mesh-ca vpn-mesh-cert vpn-mesh-key", "开启组网前，需要唯一节点 ID、成员表及匹配的双向认证证书。节点 ID 必须匹配证书 DNS SAN，证书与私钥必须配对，并由可信 CA 签发。本节点地址段由 vpn-mesh-network 设置，本节点 IP 由 vpn-mesh-ip 设置；连接后以签名通告自动学习远端地址。成员表仅需节点身份、端点和中继授权，不能出现地址段冲突。可先单独保存各项，开启组网或应用时统一校验并定位错误。关闭组网保留配置。", "Before enabling mesh, provide a unique node ID, membership file and matching mutual-authentication certificates. The ID must match a certificate DNS SAN; the certificate and private key must match and chain to a trusted CA. Set the local prefix with vpn-mesh-network and node IP with vpn-mesh-ip. Signed announcements learn remote ownership automatically. Membership only needs identities, endpoints and relay authorization; address ranges must not overlap. Save fields independently, then validate dependencies when enabling or applying. Disabling mesh retains settings."],
+  ["vpn-mesh-enabled vpn-mesh-node-id vpn-mesh-access-file vpn-mesh-network vpn-mesh-ip vpn-mesh-relay vpn-mesh-members-file vpn-mesh-ca vpn-mesh-cert vpn-mesh-key", "开启组网前，需要唯一节点 ID、本节点地址段及匹配的双向认证证书。节点 ID 必须匹配证书 DNS SAN，证书与私钥必须配对，并由可信 CA 签发。本节点地址段由 vpn-mesh-network 设置，本节点 IP 由 vpn-mesh-ip 设置；连接后以签名通告自动学习远端地址。主动连接需要对端身份、端点和对端签发的 KEY，不能出现地址段冲突。可先单独保存各项，开启组网或应用时统一校验并定位错误。关闭组网保留配置。", "Before enabling mesh, provide a unique node ID, local subnet and matching mutual-authentication certificates. The ID must match a certificate DNS SAN; the certificate and private key must match and chain to a trusted CA. Set the local prefix with vpn-mesh-network and node IP with vpn-mesh-ip. Signed announcements learn remote ownership automatically. Outbound connections require peer identities, endpoints and receiver-issued keys; address ranges must not overlap. Save fields independently, then validate dependencies when enabling or applying. Disabling mesh retains settings."],
   ["vpn-mesh-listen vpn-mesh-udp-listen vpn-mesh-tcp-listen vpn-mesh-members-file vpn-mesh-enabled vpn-mesh-ca vpn-mesh-cert vpn-mesh-key", "成员表中的外部端点须对应目标节点实际监听，使用物理网络可达地址而非 VPN 虚拟地址。QUIC、UDP/DTLS 和 TCP/WSS 均使用组网双向证书认证；UDP 与 QUIC 不能占用同一 UDP 端口。至少保留所需的可达路径，防火墙同步放行。通过第三节点中继还需在成员表配置相应 relay 能力。", "External membership endpoints must match the destination listener and use physically reachable addresses, not VPN virtual addresses. QUIC, UDP/DTLS and TCP/WSS use mesh mutual certificate authentication. UDP and QUIC cannot share a UDP port. Keep a reachable path and open its firewall ports. Routing through a third node also requires the appropriate relay capability in membership."],
   ["vpn-turn-listen vpn-turn-tcp-listen vpn-turn-tls-listen vpn-turn-public-ip vpn-turn-realm vpn-turn-accounts-file vpn-turn-min-port vpn-turn-max-port vpn-ice-servers-file vpn-tls-cert vpn-tls-key", "TURN 监听负责接收分配请求，业务转发还需要对外可达的公网 IP 和完整中继端口范围，下限不能大于上限。TURN 账号独立于 VPN 账号；客户端须在 ICE 服务文件填写对应 TURN URL 与凭据。TLS 监听复用 VPN 证书。仅开启监听不代表客户端已配置使用该中继。", "TURN listeners accept allocation requests; relaying also requires a reachable public IP and the full relay port range, with minimum no greater than maximum. TURN accounts are separate from VPN accounts. Clients must configure matching TURN URLs and credentials in the ICE server file. The TLS listener uses the VPN certificate. Enabling a listener alone does not configure clients to use it."],
   ["vpn-mtu vpn-queue-max-age vpn-udp-send-interval vpn-tcp-notsent-lowat", "MTU 过大可能导致分片或丢包；应结合物理链路与封装开销选择。队列过期会丢弃排队过久的数据，弱网 TCP 建议保持 0；纯 UDP 发送间隔只影响本端发送，不能提供业务包重传。TCP 水位只适用于 Linux 服务端 TCP/WSS。调优应同时测量双向吞吐、时延和丢包。", "An excessive MTU can cause fragmentation or loss; account for physical MTU and encapsulation overhead. Queue expiry drops old packets; keep 0 for weak-network TCP. Raw UDP pacing affects local sends and does not add payload retransmission. The TCP watermark applies only to Linux server TCP/WSS. Measure both directions, latency and loss when tuning."],
@@ -515,14 +515,14 @@ function renderMeshConnectionGuide(parent, access, members) {
   const box=document.createElement("section"),title=document.createElement("h4"),note=document.createElement("p"),cards=document.createElement("div");
   box.className="mesh-connection-guide";cards.className="mesh-connection-cards";
   localText(title,()=>t("接收方授权配置流程"));
-  localText(note,()=>t("先授权，再指定连接方式；主动连接和双向传输是两回事，一条连接即可互通。"));
-  for(const [heading,help,action,entry] of [
-    ["1. 允许对端接入","被连接节点登记主动连接方的节点 ID 和实际来源外网 IP，生成接入 KEY 并交给主动方。无需再为同一连接配置反向 KEY。","管理接入授权",access],
-    ["2. 主动连接 / 仅接入","主动方填写目标节点端点及目标签发的 KEY。接收方只需接入授权，无需额外添加被动成员；应用后，一条连接可双向传输。","配置连接方式",members]
+  localText(note,()=>t("接收方签发 KEY，主动方用它建立双向连接。仅对可信中继勾选“允许作为中继”。"));
+  for(const [heading,help,entry] of [
+    ["1. 允许对端接入","被连接节点登记主动连接方的节点 ID 和实际来源外网 IP，生成接入 KEY 并交给主动方。无需再为同一连接配置反向 KEY。",access],
+    ["2. 主动连接","主动方填写目标节点端点及目标签发的 KEY。保存并应用后，一条连接可双向传输。",members]
   ]) {
-    const card=document.createElement("div"),name=document.createElement("strong"),text=document.createElement("p"),button=document.createElement("button");
-    localText(name,()=>t(heading));localText(text,()=>t(help));button.type="button";button.className="secondary";localText(button,()=>t(action));
-    button.addEventListener("click",()=>openVPNManagedFile(entry));card.append(name,text,button);cards.append(card);
+    const card=document.createElement("div"),name=document.createElement("strong"),text=document.createElement("p");
+    localText(name,()=>t(heading));localText(text,()=>t(help));
+    card.append(name,text,entry.row);cards.append(card);
   }
   box.append(title,note,cards);parent.insertBefore(box,parent.children[1]||null);
 }
@@ -633,8 +633,10 @@ function renderConfigFields(fields, runtime, role) {
     const id = "config-option-" + configInputs.length;
     label.htmlFor = id;
     const name = document.createElement("span");
+    const meshFiles = ["vpn-mesh-access-file","vpn-mesh-members-file"];
+    const inCard = configRole==="server" && meshFiles.includes(field.key) && meshFiles.every(key=>fields.some(f=>f.key===key));
     name.className = "config-key";
-    localText(name, () => field.key.startsWith("vpn-host-services-") ? t(({"vpn-host-services-enabled":"允许 VPN 内网访问本机服务","vpn-host-services-sources":"允许的来源节点","vpn-host-services-ports":"允许的服务端口"})[field.key]) + " (" + field.key + ")" : field.key === "vpn-mesh-enabled" ? t("开启服务节点组网") + " (vpn-mesh-enabled)" : field.key === "vpn-ip-whitelist"
+    localText(name, () => inCard ? t("文件路径") : field.key.startsWith("vpn-host-services-") ? t(({"vpn-host-services-enabled":"允许 VPN 内网访问本机服务","vpn-host-services-sources":"允许的来源节点","vpn-host-services-ports":"允许的服务端口"})[field.key]) + " (" + field.key + ")" : field.key === "vpn-mesh-enabled" ? t("开启服务节点组网") + " (vpn-mesh-enabled)" : field.key === "vpn-ip-whitelist"
       ? t("IP 直连白名单")
       : configRole === "client" && field.key === "username"
       ? t("服务端账号") + " (username)"
@@ -651,6 +653,7 @@ function renderConfigFields(fields, runtime, role) {
         : "")));
     name.append(configParameterHelpLink(field));
     label.append(name, description);
+    if (inCard) description.hidden = true;
     const overridden = overrides.has(field.key === "admin_enabled" ? "admin-enabled" : field.key);
     if (overridden) {
       const badge = document.createElement("span");
@@ -736,7 +739,7 @@ function renderConfigFields(fields, runtime, role) {
     editor.className = "config-editor";
     editor.append(input, error);
     const entry = {
-      groups: subgroup ? [group, ...(family ? [family] : []), subgroup] : [group],
+      row, groups: subgroup ? [group, ...(family ? [family] : []), subgroup] : [group],
       rule: field.validation || {},
       error,
       key: field.key,
@@ -788,7 +791,7 @@ function renderConfigFields(fields, runtime, role) {
     row.append(label, editor, actions);
     const plannerField = configRole === "server" && ["vpn-mesh-network", "vpn-mesh-ip"].includes(field.key) &&
       ["vpn-network", "vpn-mesh-network", "vpn-mesh-ip"].every(key => fields.some(f => f.key === key));
-    if (!plannerField) (subgroup || group).append(row);
+    if (!plannerField && !inCard) (subgroup || group).append(row);
   }
   if(configRole==="server"){
     const target=configInputs.find(e=>e.key==="vpn-mesh-network")?.groups.at(-1);
@@ -1139,7 +1142,7 @@ function configRelationErrors(values) {
     if (new Set(keys.map((key) => values[key])).size < 3)
       fail(keys, t("账号、会话和初始化令牌的存储路径不能相同"));
   }
-  if(values["vpn-mesh-network"] && (values["vpn-mesh-node-id"] || /^(true|1|t)$/i.test(values["vpn-mesh-enabled"]||"")) && !/^(false|0|f)$/i.test(values["vpn-mesh-enabled"]||"")) {
+  if(values["vpn-mesh-network"] && /^(true|1|t)$/i.test(values["vpn-mesh-enabled"]||"")) {
     const conflicts=meshAddressConflicts(values["vpn-mesh-network"],values["vpn-mesh-ip"],meshKnownNodes());
     if(conflicts.length)for(const key of ["vpn-mesh-network","vpn-mesh-ip"])errors.set(key,t("地址与已知节点冲突：")+conflicts.join(", "));
   }
@@ -1981,7 +1984,7 @@ function renderMeshEndpoints(model, row, data) {
   function refresh() {
     add.disabled = items.length >= 8;
     items.forEach(({input, remove}, index) => {
-      input.required = row.inputs.connect.value !== "passive";
+      input.required = true;
       input.placeholder = ["quic://192.0.2.10:8447", "tcp://192.0.2.10:8447", "udp://192.0.2.10:8448", "wss://192.0.2.10:8447"][index] || "";
       remove.disabled = items.length === 1;
       localAttr(input, "aria-label", () => t("外层端点") + " " + (index + 1));
@@ -2034,7 +2037,7 @@ function renderMeshEndpoints(model, row, data) {
     });
     return input;
   }
-  const initial = data.endpoints?.length ? data.endpoints : [data.endpoint || ""];
+  const initial = data.endpoints?.length ? data.endpoints : [""];
   initial.forEach(value => insert(value));
   refresh();
   add.addEventListener("click", () => {
@@ -2053,38 +2056,14 @@ function renderMeshEndpoints(model, row, data) {
 function addVPNManagedRow(model, data = {}) {
   const row = {element:document.createElement("article"),inputs:{}};
   row.element.className="vpn-managed-row";
-  if (model.mesh) {
-    const label=document.createElement("label"), title=document.createElement("span"), select=document.createElement("select"), help=document.createElement("p");
-    localText(title,()=>t("连接方式"));
-    for(const [value,text] of [["active","主动连接"],["passive","仅允许对端接入"],["auto","自动（兼容旧配置）"]]) {
-      const option=document.createElement("option");option.value=value;localText(option,()=>t(text));select.append(option);
-    }
-    select.value=data.connect||(data.id?"auto":"active");row.inputs.connect=select;
-    label.className="mesh-connect-mode";help.className="muted mesh-connect-help";
-    label.append(title,select);row.element.append(label,help);
-    row.updateConnectionMode=()=>{
-      const passive=select.value==="passive";
-      if(row.endpointField)row.endpointField.hidden=passive;
-      for(const {input} of row.endpointItems)input.required=!passive;
-      if(row.probeButton)row.probeButton.disabled=passive||!!model.busy||!!row.probing;
-      if(row.probeResults)row.probeResults.hidden=true;
-      row.probeGeneration=(row.probeGeneration||0)+1;
-      localText(help,()=>t(passive
-        ?"仅等待对端建立连接；在本节点接入授权中允许对端即可，无需填写对端端点或反向 KEY。旧版本对端仍需原双向 KEY 配置。"
-        :select.value==="active"
-          ?"本节点主动连接下方公网端点，连接建立后可双向传输。对端选择“仅允许对端接入”，无需再拨号连接本节点。"
-          :"保留原有按节点 ID 字典序选择拨号方的方式。需要指定拨号方时，将一端设为主动连接、另一端设为仅接入。"));
-    };
-    select.addEventListener("change",row.updateConnectionMode);
-  }
-  const fields=model.access?[["id","节点 ID"],["ip","实际来源外网 IP"],["key","接入 KEY"]]:model.mesh?[["id","节点 ID"],["key","对端签发的身份校验 KEY"],["relay","允许作为中继"]]:[["username","用户名"],["password","密码"]];
+  const fields=model.access?[["id","节点 ID"],["ip","实际来源外网 IP"],["key","接入 KEY"],["relay","允许作为中继"]]:model.mesh?[["id","节点 ID"],["key","对端签发的身份校验 KEY"],["relay","允许作为中继"]]:[["username","用户名"],["password","密码"]];
   for(const [key,title] of fields){
     const label=document.createElement("label"),name=document.createElement("span"),input=document.createElement("input");
     localText(name,()=>t(title));input.type=key==="relay"?"checkbox":["password","key"].includes(key)?"password":"text";
     input.autocomplete=key==="password"?"new-password":"off";input.spellcheck=false;
     if(key==="relay")input.checked=!!data.relay;
     else input.value=data[key]||"";
-    if(key!=="relay")input.required=key==="key"?model.access&&!data.has_key:key!=="password"||!data.has_password;
+    if(key!=="relay")input.required=key==="key"?!data.has_key:key!=="password"||!data.has_password;
     if(key==="password"){input.maxLength=1024;if(data.has_password)localAttr(input,"placeholder",()=>t("留空保留原密码"))}
     if(key==="key"){input.maxLength=64;if(data.has_key)localAttr(input,"placeholder",()=>t("留空保留原 KEY"))}
     if(key==="username"){input.maxLength=128;input.readOnly=!!data.has_password}
@@ -2123,8 +2102,7 @@ function addVPNManagedRow(model, data = {}) {
     renderMeshEndpoints(model, row, data);
     for (const key of ["id", "key"]) row.inputs[key].addEventListener("input", row.invalidateProbe);
   }
-  row.updateConnectionMode?.();
-  row.legacyAddresses = data.ip && data.pool ? {ip:data.ip,pool:data.pool} : null;
+
   row.hasKey=!!data.has_key;
   row.hasPassword=!!data.has_password;
   const remove=document.createElement("button");remove.type="button";remove.className="secondary";localText(remove,()=>t("删除"));
@@ -2155,7 +2133,7 @@ function appendMeshProbeFieldErrors(container, errors) {
   }
 }
 async function probeVPNMeshRow(model, row) {
-  if (model !== vpnManagedEditor || model.busy || row.probing || row.inputs.connect?.value === "passive" || !model.rows.includes(row)) return;
+  if (model !== vpnManagedEditor || model.busy || row.probing || !model.rows.includes(row)) return;
   const id = row.inputs.id.value.trim(), endpoints = row.endpoints();
   const generation = row.probeGeneration || 0;
   const draftFields = JSON.stringify(meshProbeDraftFields(model));
@@ -2182,7 +2160,7 @@ async function probeVPNMeshRow(model, row) {
         " · " + target.elapsed_ms + " ms" + (target.error ? " · " + t(target.error) : ""));
       if ((target.ok || target.address_check === "failed") && target.vpn_ip && target.node_network && target.vpn_network) {
         const addresses = document.createElement("dl"); addresses.className = "mesh-endpoint-addresses";
-        for (const [title, value] of [["节点 VPN IP", target.vpn_ip], [target.legacy ? "客户端地址池（旧静态模式）" : "节点地址段", target.node_network], ["整体 VPN 网段", target.vpn_network], ...(target.local_vpn_network ? [["本节点整体 VPN 网段", target.local_vpn_network], ["本节点地址段", target.local_node_network]] : [])]) {
+        for (const [title, value] of [["节点 VPN IP", target.vpn_ip], ["节点地址段", target.node_network], ["整体 VPN 网段", target.vpn_network], ...(target.local_vpn_network ? [["本节点整体 VPN 网段", target.local_vpn_network], ["本节点地址段", target.local_node_network]] : [])]) {
           const name = document.createElement("dt"), content = document.createElement("dd");
           localText(name, () => t(title)); content.textContent = value; addresses.append(name, content);
         }
@@ -2211,8 +2189,8 @@ async function openVPNManagedFile(entry, onSaved = null, probeFields = null){
     if(entry.overridden&&!file.revision)throw new Error(t("VPN 文件或路径已变化，或文件不可覆盖，请重新打开向导"));
     const model={entry,file,onSaved,probeFields,access:entry.key==="vpn-mesh-access-file",mesh:entry.key==="vpn-mesh-members-file",rows:[],busy:false,run};vpnManagedEditor=model;
     $("vpn-managed-file-rows").replaceChildren();
-    localText($("vpn-managed-file-title"),()=>t(model.access?"允许对端接入 · 本节点授权":model.mesh?"主动连接与对端身份校验":"在线管理 TURN 账号"));
-    localText($("vpn-managed-file-help"),()=>t(model.access?"在被连接节点登记主动方节点 ID、实际来源外网 IP，并签发 KEY。正在使用的授权文件保存后立即在线生效，无需重启；修改或删除会断开使用旧授权的连接，其它节点不受影响。新建文件或更换路径仍需保存路径并应用。已保存 KEY 可显示，留空保留。":model.mesh?"主动连接填写目标公网端点和目标签发的 KEY；接收方只需登记接入授权，无需成员条目或反向 KEY。一条连接双向通信；若双方都主动连接，则各自签发入站 KEY。旧节点保留双向认证兼容。保存文件后需应用配置。":"原密码不会返回浏览器；已有账号留空保留密码。密码至少 12 字节，保存后应用或重启 VPN 生效。"));
+    localText($("vpn-managed-file-title"),()=>t(model.access?"允许对端接入 · 本节点授权":model.mesh?"主动连接":"在线管理 TURN 账号"));
+    localText($("vpn-managed-file-help"),()=>t(model.access?"在被连接节点登记主动方节点 ID、实际来源外网 IP，并签发 KEY。正在使用的授权文件保存后立即在线生效，无需重启；修改或删除会断开使用旧授权的连接，其它节点不受影响。新建文件或更换路径仍需保存路径并应用。已保存 KEY 可显示，留空保留。":model.mesh?"主动连接填写目标公网端点和目标签发的 KEY；接收方只需登记接入授权，无需成员条目或反向 KEY。一条连接双向通信；若双方都主动连接，则各自签发入站 KEY。保存文件后需应用配置。":"原密码不会返回浏览器；已有账号留空保留密码。密码至少 12 字节，保存后应用或重启 VPN 生效。"));
     localText($("vpn-managed-file-add"),()=>t(model.access?"添加接入授权":model.mesh?"添加成员":"添加账号"));
     localText($("vpn-managed-file-status"),()=>file.revision?t("正在编辑已配置文件"):t("保存后创建独立文件；请再保存新路径并应用配置。"));
     const rows=model.access?file.access:model.mesh?file.members:file.users;
@@ -2238,8 +2216,8 @@ $("vpn-managed-file-form").addEventListener("submit",async event=>{
   for(const id of ["vpn-managed-file-add","vpn-managed-file-save","vpn-managed-file-close"])$(id).disabled=true;
   try{
     const payload={field:model.entry.key,revision:model.file.revision||"",...(model.entry.managedFile?.path===model.file.path?{path:model.file.path}:{}),...(!model.file.revision?{create:true}:{})};
-    if(model.access)payload.access=model.rows.map(({inputs:i,hasKey})=>({id:i.id.value.trim(),ip:i.ip.value.trim(),key:i.key.value.trim(),keep_key:hasKey&&!i.key.value.trim()}));
-    else if(model.mesh)payload.members=model.rows.map(({inputs:i,legacyAddresses,hasKey,endpoints})=>({id:i.id.value.trim(),...(legacyAddresses||{}),...(i.connect.value!=="auto"?{connect:i.connect.value}:{}),endpoints:endpoints(),relay:i.relay.checked,key:i.key.value.trim(),keep_key:hasKey&&!i.key.value.trim()}));
+    if(model.access)payload.access=model.rows.map(({inputs:i,hasKey})=>({id:i.id.value.trim(),ip:i.ip.value.trim(),...(i.relay.checked?{relay:true}:{}),key:i.key.value.trim(),keep_key:hasKey&&!i.key.value.trim()}));
+    else if(model.mesh)payload.members=model.rows.map(({inputs:i,hasKey,endpoints})=>({id:i.id.value.trim(),endpoints:endpoints(),relay:i.relay.checked,key:i.key.value.trim(),keep_key:hasKey&&!i.key.value.trim()}));
     else payload.users=model.rows.map(({inputs:i,hasPassword})=>({username:i.username.value,password:i.password.value,keep_password:hasPassword&&!i.password.value}));
     const result=await api("vpn-server-files",{method:"PUT",body:JSON.stringify(payload)});
     if(model.run!==epoch||!configInputs.includes(model.entry))return;
@@ -2250,7 +2228,7 @@ $("vpn-managed-file-form").addEventListener("submit",async event=>{
     model.onSaved?.(result);
     notice(()=>t(result.live_applied?"接入授权已保存并在线生效，无需重启。":"文件已保存，请保存路径并应用配置。"));$("vpn-managed-file").close();
   }catch(error){if(model===vpnManagedEditor)localText($("vpn-managed-file-status"),()=>errorText(error))}
-  finally{model.busy=configSaving=false;setConfigBusy(serviceRestarting);for(const row of model.rows){for(const input of Object.values(row.inputs))input.disabled=false;row.removeButton.disabled=false;if(row.endpointField)row.endpointField.disabled=false;if(row.probeButton)row.probeButton.disabled=!!row.probing;row.updateConnectionMode?.()}for(const id of ["vpn-managed-file-add","vpn-managed-file-save","vpn-managed-file-close"])$(id).disabled=false}
+  finally{model.busy=configSaving=false;setConfigBusy(serviceRestarting);for(const row of model.rows){for(const input of Object.values(row.inputs))input.disabled=false;row.removeButton.disabled=false;if(row.endpointField)row.endpointField.disabled=false;if(row.probeButton)row.probeButton.disabled=!!row.probing;}for(const id of ["vpn-managed-file-add","vpn-managed-file-save","vpn-managed-file-close"])$(id).disabled=false}
 });
 
 function renderVPNConfigFileControl(entry, editor) {
@@ -2279,7 +2257,7 @@ function renderVPNConfigFileControl(entry, editor) {
   controls.append(entry.input, upload, file);
   if (entry.key === "vpn-mesh-cert") controls.append(meshIdentityButton(() => new Map(configInputs.map(entry => [entry.key,entry]))));
   if (["vpn-mesh-members-file","vpn-mesh-access-file","vpn-turn-accounts-file"].includes(entry.key)) {
-    const manage=document.createElement("button");manage.type="button";manage.className="secondary";localText(manage,()=>t("在线创建 / 编辑"));
+    const manage=document.createElement("button");manage.type="button";manage.className="secondary";localText(manage,()=>t(entry.key==="vpn-mesh-access-file"?"管理接入授权":entry.key==="vpn-mesh-members-file"?"管理主动连接":"在线创建 / 编辑"));
     manage.addEventListener("click",()=>openVPNManagedFile(entry));controls.append(manage);
   }
   editor.append(controls, help, entry.error);
@@ -2710,7 +2688,7 @@ function renderVPNWizardOptionalSteps() {
       const option = document.createElement("option"); option.value = value; localText(option, () => t(text)); choice.append(option);
     }
     choice.value = "skip";
-    localText(note, () => t(step === 2 ? "本步骤配置本节点的组网基础参数，不会自动开启组网。完成向导后，请前往 VPN 参数 → 服务节点组网，配置本节点接入授权文件和组网成员文件，再开启组网并应用。" : "跳过不会关闭或修改已配置功能；填写的参数仅在最后保存并应用时启用。上传或在线编辑会立即写入文件。")); note.className = "muted";
+    localText(note, () => t(step === 2 ? "本步骤配置本节点的组网基础参数，不会自动开启组网。完成向导后，请前往 VPN 参数 → 服务节点组网，按需配置“允许对端接入”或“主动连接”，再开启组网并应用。" : "跳过不会关闭或修改已配置功能；填写的参数仅在最后保存并应用时启用。上传或在线编辑会立即写入文件。")); note.className = "muted";
     fields.hidden = true; fields.className = "vpn-wizard-optional-fields";
     choice.addEventListener("change", () => {
       fields.hidden = choice.value !== "configure";
@@ -3980,7 +3958,7 @@ function renderVPNMeshTopology(v) {
   const route=n.self?()=>t("本节点"):!n.online?()=>t("当前没有可用路径"):()=>meshRouteText(n,model.self);
   const fields=[["VPN IP",()=>n.ip||"—"],["连接状态",()=>stateLabel(n)],["当前路径",route],["本节点使用协议",()=>n.self?"—":(n.transport||"—").toUpperCase()],["外层端点",()=>n.endpoint||"—"],["中继能力",()=>t(n.relay?"已启用":"未启用")],["已知相邻节点",()=>n.topology_known?(Array.isArray(n.neighbors)&&n.neighbors.length?n.neighbors.join(", "):t("无")):t("邻接信息暂不可用")]];
   fields.push(["节点地址段",()=>n.pool||"—"]);
-  if(!n.self&&n.connect)fields.push(["连接方式",()=>t(n.connect==="active"?"主动连接":n.connect==="passive"?"仅允许对端接入":"自动（兼容旧配置）")]);
+  if(!n.self&&n.connect&&(n.connect==="active"||n.hops===1))fields.push(["连接方式",()=>t(n.connect==="active"?"主动连接":"允许对端接入")]);
   if(!n.self&&n.hops===1&&n.initiator)fields.push(["连接发起节点",()=>n.initiator],["会话方向",()=>t(n.direction==="outbound"?"本节点发起":"对端发起")],["已建立连接数",()=>String(n.connections)]);
   if(n.error)fields.push(["连接信息",()=>n.error]);
   for(const [label,value] of fields){const dt=document.createElement("dt"),dd=document.createElement("dd");localText(dt,()=>t(label));localText(dd,value);list.append(dt,dd)}

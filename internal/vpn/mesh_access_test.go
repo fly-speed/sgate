@@ -14,6 +14,7 @@ import (
 
 func accessFixture(t *testing.T, wire string) ([]*Server, []Config, []*memoryDevice) {
 	return meshFixtureWithSetup(t, 2, false, func(nodes []*Server) {
+		dynamicMeshSetup(t, false)(nodes)
 		for i, node := range nodes {
 			node.cfg.Mesh.access = &meshAccessPolicy{grants: map[string]MeshAccessGrant{}}
 			for j := range node.cfg.Mesh.Members {
@@ -60,7 +61,6 @@ func TestMeshReceiverGrantOnlyAllTransports(t *testing.T) {
 					from, to := nodes[initiator].cfg.Mesh, nodes[1-initiator].cfg.Mesh
 					for i := range from.Members {
 						if from.Members[i].ID == to.ID {
-							from.Members[i].Connect = "active"
 							from.Members[i].Key = key
 						}
 					}
@@ -81,7 +81,7 @@ func TestMeshReceiverGrantOnlyAllTransports(t *testing.T) {
 					if err := to.LoadAccess(path); err != nil {
 						t.Fatal(err)
 					}
-					if len(to.Members) != 2 || to.Members[1].Connect != "passive" || to.Members[1].Key != "" || to.Members[1].Relay {
+					if len(to.Members) != 2 || len(to.Members[1].Endpoints) != 0 || to.Members[1].Key != "" || to.Members[1].Relay {
 						t.Fatal("grant did not create a restricted passive peer")
 					}
 				}, wire)
@@ -150,7 +150,7 @@ func TestMeshAccessSourceAndProofValidation(t *testing.T) {
 	if _, e := m.accessGrant("node-a", &net.TCPAddr{IP: net.ParseIP("192.0.2.2"), Port: 8}); e == nil {
 		t.Fatal("wrong source accepted")
 	}
-	for _, domain := range []string{"mesh-session", "mesh-initiator-v1", "mesh-acceptor-v1"} {
+	for _, domain := range []string{"mesh-initiator-v1", "mesh-acceptor-v1"} {
 		proof := meshAccessProof(key, domain, "a", "b", "nonce-one")
 		if !verifyMeshAccessProof(key, domain, "a", "b", "nonce-one", proof) || verifyMeshAccessProof(key, domain, "a", "b", "nonce-two", proof) || verifyMeshAccessProof(key, domain, "b", "a", "nonce-one", proof) || verifyMeshAccessProof(key, domain+"-other", "a", "b", "nonce-one", proof) {
 			t.Fatal("proof replay/identity/role binding", domain)
@@ -188,8 +188,7 @@ func TestMeshAccessFileValidationAndReloadFingerprint(t *testing.T) {
 	if _, e := m.accessGrant("node-a", &net.TCPAddr{IP: net.ParseIP("192.0.2.1")}); e == nil {
 		t.Fatal("revocation ignored")
 	}
-	m.Members[0].Key = ""
-	if e := m.LoadAccess(path); e == nil {
+	if _, e := DecodeMeshMembers([]byte(`[{"id":"peer","endpoints":["tcp://192.0.2.1:8447"]}]`)); e == nil {
 		t.Fatal("missing outbound key accepted")
 	}
 }
@@ -244,7 +243,7 @@ func TestMeshSessionRejectsBadGrantsAndDowngrade(t *testing.T) {
 			errB := b.authenticateMesh(&meshConnection{connection: meshAuthTestConn{address: &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 1}}}, meshAuthTestStream{right}, memberB, helloB, helloA, false)
 			right.Close()
 			errA := <-done
-			valid := strings.TrimPrefix(kind, "receiver-") == "valid"
+			valid := kind == "receiver-valid"
 			if valid && (errA != nil || errB != nil) {
 				t.Fatal(errA, errB)
 			}

@@ -41,15 +41,7 @@ type meshAddressAdvertisement struct {
 const meshAddressTTL = 120 * time.Second
 
 // ConfigureAddresses enables signed discovery with a locally configured subnet.
-// Empty values preserve legacy static member files.
 func (m *MeshConfig) ConfigureAddresses(envelope netip.Prefix, prefix, ip string) error {
-	dynamic := prefix != "" || ip != "" || len(m.Members) == 0
-	for _, n := range m.Members {
-		dynamic = dynamic || !n.IP.IsValid() || !n.Pool.IsValid()
-	}
-	if !dynamic {
-		return nil
-	} // Existing static member files remain supported.
 	p, err := netip.ParsePrefix(prefix)
 	if err != nil || !p.Addr().Is4() || p != p.Masked() || p.Bits() < envelope.Bits() || p.Bits() > 30 || !envelope.Contains(p.Addr()) {
 		return invalidFields("请设置本节点独立地址段，必须位于 vpn-network 内且为规范 IPv4 子网。", "vpn-mesh-network", "vpn-network")
@@ -67,7 +59,7 @@ func (m *MeshConfig) ConfigureAddresses(envelope netip.Prefix, prefix, ip string
 	nodes := append([]MeshMember(nil), m.Members...)
 	for i, n := range nodes {
 		if n.ID == m.ID {
-			local.Endpoint, local.Endpoints = n.Endpoint, n.Endpoints
+			local.Endpoints = n.Endpoints
 			// Relay capability is explicitly local in advertisement mode.
 			found = true
 		}
@@ -221,7 +213,7 @@ func (m *MeshConfig) rebuildAddressTableLocked() {
 	for id, record := range state.records {
 		n, known := m.authorizedMember(id)
 		if !known {
-			n = MeshMember{ID: id, Connect: "passive"}
+			n = MeshMember{ID: id}
 		}
 		n.IP, n.Pool, n.Relay = record.IP, record.Network, n.Relay && record.Relay
 		members = append(members, n)

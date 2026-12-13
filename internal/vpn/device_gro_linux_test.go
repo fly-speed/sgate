@@ -90,7 +90,7 @@ func groWorkspace() [][]byte {
 }
 
 func TestTCPGROPreservesSegmentsChecksumsAndBoundaries(t *testing.T) {
-	for _, name := range []string{"ordered", "odd-payload", "PSH", "PSH-first", "timestamp", "ACK", "window", "short-tail", "short-middle"} {
+	for _, name := range []string{"ordered", "distinct-timestamps", "odd-payload", "PSH", "PSH-first", "timestamp", "ACK", "window", "short-tail", "short-middle"} {
 		t.Run(name, func(t *testing.T) {
 			payload := 1228
 			if name == "odd-payload" {
@@ -105,6 +105,11 @@ func TestTCPGROPreservesSegmentsChecksumsAndBoundaries(t *testing.T) {
 			case "PSH-first":
 				packets[0][33] |= 8
 				wantGroups = 2
+			case "distinct-timestamps":
+				for i, p := range packets {
+					p[47] = byte(i)
+				}
+				wantGroups = len(packets)
 			case "timestamp":
 				for _, p := range packets[4:] {
 					p[47]++

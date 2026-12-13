@@ -44,7 +44,7 @@ func meshFixtureWithSetup(t *testing.T, count int, p2p bool, setup func([]*Serve
 	clientRoots.AddCert(seed.Certificate())
 	var members []MeshMember
 	for i := 0; i < count; i++ {
-		members = append(members, MeshMember{ID: fmt.Sprintf("node-%d.test", i), IP: netip.MustParseAddr(fmt.Sprintf("10.77.0.%d", i+1)), Pool: netip.MustParsePrefix(fmt.Sprintf("10.77.%d.0/24", i+16)), Endpoint: fmt.Sprintf("127.0.0.1:%d", 18000+i)})
+		members = append(members, MeshMember{ID: fmt.Sprintf("node-%d.test", i), IP: netip.MustParseAddr(fmt.Sprintf("10.77.0.%d", i+1)), Pool: netip.MustParsePrefix(fmt.Sprintf("10.77.%d.0/24", i+16)), Endpoints: []string{fmt.Sprintf("127.0.0.1:%d", 18000+i)}})
 	}
 	var servers []*Server
 	var configs []Config
@@ -94,18 +94,40 @@ func meshFixtureWithSetup(t *testing.T, count int, p2p bool, setup func([]*Serve
 		configs = append(configs, client)
 	}
 	for i, s := range servers {
-		members[i].Endpoint = s.mesh.listener.Addr().String()
+		members[i].Endpoints[0] = s.mesh.listener.Addr().String()
 		if len(wires) > 0 {
 			if wires[i%len(wires)] == "fallback" {
-				members[i].Endpoints = []string{"wss://" + members[i].Endpoint}
-				members[i].Endpoint = "tcp://127.0.0.1:" + fmt.Sprint(1+i)
+				members[i].Endpoints = append(members[i].Endpoints, "wss://"+members[i].Endpoints[0])
+				members[i].Endpoints[0] = "tcp://127.0.0.1:" + fmt.Sprint(1+i)
 			} else {
-				members[i].Endpoint = wires[i%len(wires)] + "://" + members[i].Endpoint
+				members[i].Endpoints[0] = wires[i%len(wires)] + "://" + members[i].Endpoints[0]
 			}
 		}
 	}
 	if setup != nil {
 		setup(servers)
+	}
+	for i, node := range servers {
+		m := node.cfg.Mesh
+		if m.access != nil {
+			continue
+		}
+		m.Members = append([]MeshMember(nil), m.Members...)
+		m.access = &meshAccessPolicy{grants: map[string]MeshAccessGrant{}}
+		for j, n := range m.Members {
+			if n.ID == m.ID {
+				continue
+			}
+			var index int
+			for k, peer := range servers {
+				if peer.cfg.Mesh.ID == n.ID {
+					index = k
+				}
+			}
+
+			m.Members[j].Key = fmt.Sprintf("%064x", index*100+i+1)
+			m.access.grants[n.ID] = MeshAccessGrant{ID: n.ID, IP: "127.0.0.1", Key: fmt.Sprintf("%064x", i*100+index+1)}
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, count)
@@ -245,7 +267,7 @@ func TestMeshServerAndCrossNodeClientTraffic(t *testing.T) {
 	// Restart at the advertised endpoint and verify automatic mesh recovery.
 	restartConfig := servers[2].cfg
 	meshCopy := *restartConfig.Mesh
-	meshCopy.Listen = meshCopy.local().Endpoint
+	meshCopy.Listen = meshCopy.local().Endpoints[0]
 	restartConfig.Mesh = &meshCopy
 	restartDevice := newMemoryDevice()
 	restarted, e := ListenServer(restartConfig, restartDevice)
@@ -440,6 +462,8 @@ func TestMeshTransitAndDirectRecovery(t *testing.T) {
 			block.Store(true)
 			servers, configs, devices := meshFixtureWithSetup(t, 3, true, func(nodes []*Server) {
 				nodes[0].cfg.Mesh.Members[2].Relay = true
+				nodes[1].cfg.Mesh.Members = append([]MeshMember(nil), nodes[1].cfg.Mesh.Members...)
+				nodes[1].cfg.Mesh.Members[0].Endpoints = nil
 				nodes[0].mesh.dialTransport = func(ctx context.Context, n MeshMember, e string, c *tls.Config, s *Stats) (*meshConnection, error) {
 					if n.ID == nodes[1].cfg.Mesh.ID && block.Load() {
 						return nil, errors.New("test direct edge unavailable")
