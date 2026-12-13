@@ -8,11 +8,19 @@ type packetBatchDevice interface {
 	ReadPackets([][]byte) (int, error)
 }
 
+// A borrowed reader supplies its own segments, valid until the next read.
+// Only the dedicated TUN reader may borrow these buffers.
+type borrowedPacketReader interface {
+	packetBatchDevice
+	borrowsPacketBuffers()
+}
+
 type devicePacketReader struct {
-	dev     Device
-	batch   packetBatchDevice
-	buffers [][]byte
-	pending error
+	borrowed bool
+	dev      Device
+	batch    packetBatchDevice
+	buffers  [][]byte
+	pending  error
 }
 
 func newDevicePacketReader(dev Device) *devicePacketReader {
@@ -22,6 +30,11 @@ func newDevicePacketReader(dev Device) *devicePacketReader {
 		count = reliableBatchPackets
 	}
 	buffers := make([][]byte, count)
+	if tun, ok := dev.(*TUN); ok {
+		if src, ok := tun.backend.(borrowedPacketReader); ok {
+			return &devicePacketReader{dev: dev, batch: src, borrowed: true, buffers: buffers}
+		}
+	}
 	arena := make([]byte, count*65535)
 	for i := range buffers {
 		buffers[i] = arena[i*65535 : (i+1)*65535 : (i+1)*65535]
@@ -32,8 +45,10 @@ func (r *devicePacketReader) read() ([][]byte, error) {
 	if r.pending != nil {
 		return nil, r.pending
 	}
-	for i := range r.buffers {
-		r.buffers[i] = r.buffers[i][:cap(r.buffers[i])]
+	if !r.borrowed {
+		for i := range r.buffers {
+			r.buffers[i] = r.buffers[i][:cap(r.buffers[i])]
+		}
 	}
 	var count int
 	var err error

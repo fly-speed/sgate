@@ -153,6 +153,31 @@ func (p *meshTCPStream) enqueueBatch(l *overlayLink, batch [][]byte, k meshFlowK
 	q := p.selectLane(batch[0], false).queue
 	q.mu.Lock()
 	now := time.Now()
+	// A validated GSO burst contains data for one flow. Reserve the
+	// whole burst once when appending to an active tail. Near capacity
+	// use normal per-packet admission, including the new-flow reserve.
+	if f := q.tail; f != nil && f.key == k && len(batch) <= meshTCPQueueSize-q.count {
+		depth := q.count + len(batch)
+		if q.shared != nil {
+			depth = int(q.shared.Load()) + len(batch)
+		}
+		if depth <= meshTCPQueueSize && (q.shared == nil || q.shared.CompareAndSwap(int32(depth-len(batch)), int32(depth))) {
+			for _, b := range batch {
+				packet := overlayPackets.Get().(*overlayPacket)
+				packet.transit = false
+				packet.queuedAt = now
+				packet.n = copy(packet.data[:], b)
+				f.last.next = packet
+				f.last = packet
+			}
+			f.depth += len(batch)
+			q.count += len(batch)
+			q.mu.Unlock()
+			storeMax(&p.peak, uint64(depth))
+			return
+		}
+
+	}
 	peak, dropped := 0, 0
 	for _, b := range batch {
 		packet := overlayPackets.Get().(*overlayPacket)

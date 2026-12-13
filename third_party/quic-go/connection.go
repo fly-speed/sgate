@@ -563,11 +563,6 @@ runLoop:
 		default:
 		}
 
-		// no need to set a timer if we can send packets immediately
-		if c.pacingDeadline != deadlineSendImmediately {
-			c.maybeResetTimer()
-		}
-
 		// 1st: handle undecryptable packets, if any.
 		// This can only occur before completion of the handshake.
 		if len(c.undecryptablePacketsToProcess) > 0 {
@@ -602,6 +597,9 @@ runLoop:
 		// * the pacer allows us to send more packets immediately
 		shouldProceedImmediately := sendQueueAvailable == nil && (processed || c.pacingDeadline.Equal(deadlineSendImmediately))
 		if !shouldProceedImmediately {
+			// Only arm the timer before blocking. A ready receive burst
+			// can change ACK, loss and pacing deadlines in the same turn.
+			c.maybeResetTimer()
 			// 3rd: wait for something to happen:
 			// * closing of the connection
 			// * timer firing
@@ -871,6 +869,12 @@ func (c *Conn) handlePackets() (wasProcessed bool, _ error) {
 		return false, nil
 	}
 
+	// An eager drain can precede the select on notifyReceivedPacket.
+	// Consume its stale notification under the same lock as the snapshot.
+	select {
+	case <-c.notifyReceivedPacket:
+	default:
+	}
 	var hasMorePackets bool
 	for i := 0; i < numPackets; i++ {
 		if i > 0 {
@@ -1617,13 +1621,17 @@ func (c *Conn) handlePacket(p receivedPacket) {
 		c.receivedPacketMx.Unlock()
 		return
 	}
+	// Notify on the empty-to-nonempty transition. handlePackets
+	// rearms the channel if it stops with a partial batch.
+	empty := c.receivedPackets.Empty()
 	c.receivedPackets.PushBack(p)
-	c.receivedPacketMx.Unlock()
-
-	select {
-	case c.notifyReceivedPacket <- struct{}{}:
-	default:
+	if empty {
+		select {
+		case c.notifyReceivedPacket <- struct{}{}:
+		default:
+		}
 	}
+	c.receivedPacketMx.Unlock()
 }
 
 func (c *Conn) handleConnectionCloseFrame(frame *wire.ConnectionCloseFrame) error {

@@ -112,6 +112,11 @@ func newCubicSender(
 	}
 	c.pacer = newPacer(func() Bandwidth {
 		bw := c.BandwidthEstimate()
+		if c.wanQueueInflated() {
+			// Pace 5% below cwnd / RTT to drain the queue while the
+			// path is backed up, even when a dip has reset wan.rate.
+			bw = bw * 19 / 25
+		}
 		if c.InSlowStart() && c.wan.ramp != 0 {
 			// Grow by at most 50% per two RTTs once there is a delivery
 			// estimate. Leave the congestion window and loss response intact.
@@ -165,14 +170,32 @@ func (c *cubicSender) pacingTarget() protocol.ByteCount {
 	return min(c.pacer.burstPackets*c.maxDatagramSize, c.desiredBatch())
 }
 
+// Detect sustained delay independently of packet loss. A single high
+// latest RTT is insufficient. Keep startup and small relay paths unchanged.
+func (c *cubicSender) wanQueueInflated() bool {
+	base := c.rttStats.MinRTT()
+	return !c.reno && base >= 20*time.Millisecond && !c.InSlowStart() &&
+		c.congestionWindow > 40*c.maxDatagramSize && c.rttStats.SmoothedRTT() > base+base/2
+}
+
 // Ramp back to a moderate GSO batch only after a quiet, drained path.
 // Use the send clock so replenishment doesn't need a timer or wall clock read.
 func (c *cubicSender) wanBatchCap(now time.Time) protocol.ByteCount {
-	if c.burst.lastLoss.IsZero() {
+	// A new delivery sample can clear lastLoss before the quiet period
+	// ends. Keep the cluster timestamp for pacing independently of the
+	// ACK-driven window probe.
+	if c.wanQueueInflated() {
+		return 6
+	}
+	last := c.burst.lastLoss
+	if c.burst.clusterEnd.After(last) {
+		last = c.burst.clusterEnd
+	}
+	if last.IsZero() {
 		return 12
 	}
 	base, rtt := c.rttStats.MinRTT(), c.rttStats.SmoothedRTT()
-	if rtt > 0 && rtt <= base+base/4 && now.Sub(c.burst.lastLoss) >= max(8*rtt, 500*time.Millisecond) {
+	if rtt > 0 && rtt <= base+base/4 && now.Sub(last) >= max(8*rtt, 500*time.Millisecond) {
 		return 8
 	}
 	return 6
@@ -184,6 +207,12 @@ func (c *cubicSender) desiredBatch() protocol.ByteCount {
 		return mtu
 	}
 	if c.delivery.limit == 0 {
+		// During extended slow start avoid a wakeup for every packet
+		// once a fast WAN rate is established. Keep startup and recovery
+		// immediately responsive before two delivery samples are available.
+		if !c.reno && c.InSlowStart() && !c.InRecovery() && c.wan.rate != 0 && c.wan.ramp != 0 && c.congestionWindow > 40*mtu && c.rttStats.MinRTT() >= 20*time.Millisecond {
+			return mtu + min(5*mtu, protocol.ByteCount(c.pacer.adjustedBandwidth()/200))
+		}
 		// An ACK burst can release a full WAN window. In congestion
 		// avoidance on small windows, amortize timer wakeups without
 		// adding more than 7 ms to the next full packet's pacing delay.
@@ -192,8 +221,12 @@ func (c *cubicSender) desiredBatch() protocol.ByteCount {
 		if !c.reno && c.congestionWindow > 40*mtu && c.rttStats.MinRTT() >= 20*time.Millisecond && !c.InSlowStart() && !c.InRecovery() {
 			if c.wan.rate != 0 {
 				bw := c.pacer.adjustedBandwidth()
-				if !c.burst.lastLoss.IsZero() {
-					return mtu + min((c.wanBatchCap(c.pacer.lastSentTime)-1)*mtu, protocol.ByteCount(bw*6/1000))
+				cap := c.wanBatchCap(c.pacer.lastSentTime)
+				// Reserve a segment for timer overshoot. Targeting the
+				// exact bucket capacity discards all late wakeup credit,
+				// depressing the next delivered-rate sample.
+				if cap < 12 {
+					return mtu + min((cap-2)*mtu, protocol.ByteCount(bw*(uint64(cap)-1)/1000))
 				}
 				return mtu + min(10*mtu, protocol.ByteCount(bw*9/1000))
 			}
@@ -312,7 +345,14 @@ func (c *cubicSender) OnPacketAcked(
 	old := c.congestionWindow
 	c.maybeIncreaseCwnd(ackedPacketNumber, ackedBytes, priorInFlight, eventTime)
 	if target > c.congestionWindow && !c.InSlowStart() && priorInFlight+c.maxDatagramSize >= old {
-		floor := min(c.maxCongestionWindow(), target, old+ackedBytes/4)
+		step := ackedBytes / 4
+		// Only accelerate the initial climb from a deep cutback on a
+		// drained path. Retain the normal step near the measured BDP.
+		if target >= 24*c.maxDatagramSize && old < target/2 &&
+			c.rttStats.SmoothedRTT() <= c.rttStats.MinRTT()*9/8 {
+			step = max(step, min(ackedBytes/2, target/2-old))
+		}
+		floor := min(c.maxCongestionWindow(), target, old+step)
 		if floor > c.congestionWindow {
 			c.congestionWindow = floor
 			// Rebase CUBIC on the recovered window for the next ACK.

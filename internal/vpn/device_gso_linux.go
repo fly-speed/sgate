@@ -33,13 +33,19 @@ func newLinuxGSOTUN(native linuxGSODevice) *linuxGSOTUN {
 	buffers := make([][]byte, count)
 	// A single GSO read can split into more packets than the application queue
 	// can hold. Retain the tail and deliver bounded bursts without losing it.
-	arena := make([]byte, count*65535)
+	// Stagger segment starts across cache sets. The native splitter may
+	// write an entire unsegmented IP packet, so retain full slot capacity.
+	const stride = 65536 + 256
+	arena := make([]byte, count*stride)
 	for i := range buffers {
-		buffers[i] = arena[i*65535 : (i+1)*65535 : (i+1)*65535]
+		buffers[i] = arena[i*stride : i*stride+65535 : i*stride+65535]
 	}
 	return &linuxGSOTUN{native: native, buffers: buffers, sizes: make([]int, count)}
 }
 func (d *linuxGSOTUN) Close() error { return d.native.Close() }
+
+// Avoid restoring and validating caller storage that native.Read never uses.
+func (*linuxGSOTUN) borrowsPacketBuffers() {}
 func (d *linuxGSOTUN) ReadPackets(packets [][]byte) (int, error) {
 	d.readMu.Lock()
 	defer d.readMu.Unlock()
@@ -71,7 +77,7 @@ func (d *linuxGSOTUN) readLocked(packets [][]byte) (int, error) {
 		if d.sizes[at] <= 0 || d.sizes[at] > len(d.buffers[at]) {
 			return 0, io.ErrShortBuffer
 		}
-		packets[i] = d.buffers[at][:d.sizes[at]]
+		packets[i] = d.buffers[at][:d.sizes[at]:d.sizes[at]]
 	}
 	d.next += n
 	return n, nil

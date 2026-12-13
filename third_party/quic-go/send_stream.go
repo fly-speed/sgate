@@ -50,9 +50,10 @@ type SendStream struct {
 	dataForWriting []byte // during a Write() call, this slice is the part of p that still needs to be sent out
 	nextFrame      *wire.StreamFrame
 
-	writeChan chan struct{}
-	writeOnce chan struct{}
-	deadline  time.Time
+	writeChan  chan struct{}
+	writeOnce  chan struct{}
+	deadline   time.Time
+	writeTimer *utils.Timer // used only by the serialized Write call
 
 	flowController flowcontrol.StreamFlowController
 }
@@ -166,8 +167,11 @@ func (s *SendStream) write(p []byte) (bool /* is newly completed */, int, error)
 					return false, bytesWritten, errDeadline
 				}
 				if deadlineTimer == nil {
-					deadlineTimer = utils.NewTimer()
-					defer deadlineTimer.Stop()
+					if s.writeTimer == nil {
+						s.writeTimer = utils.NewTimer()
+					}
+					deadlineTimer = s.writeTimer
+					defer deadlineTimer.StopAndDrain()
 				}
 				deadlineTimer.Reset(deadline)
 			}
@@ -325,7 +329,7 @@ func (s *SendStream) popNewStreamFrame(maxBytes, maxDataLen protocol.ByteCount, 
 			s.nextFrame.DataLenPresent = true
 			copy(s.nextFrame.Data, nextFrame.Data[maxDataLen:])
 			nextFrame.Data = nextFrame.Data[:maxDataLen]
-		} else {
+		} else if s.dataForWriting != nil {
 			s.signalWrite()
 		}
 		return nextFrame, s.nextFrame != nil || s.dataForWriting != nil
@@ -617,8 +621,12 @@ func (s *SendStream) Context() context.Context {
 func (s *SendStream) SetWriteDeadline(t time.Time) error {
 	s.mutex.Lock()
 	s.deadline = t
+	// A future Write observes the deadline under the lock. Only an
+	// outstanding writer needs a notification to update its wait.
+	if s.dataForWriting != nil {
+		s.signalWrite()
+	}
 	s.mutex.Unlock()
-	s.signalWrite()
 	return nil
 }
 

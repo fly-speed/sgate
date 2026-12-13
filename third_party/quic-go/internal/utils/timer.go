@@ -55,3 +55,13 @@ func (t *Timer) Deadline() time.Time {
 func (t *Timer) Stop() {
 	t.t.Stop()
 }
+
+// StopAndDrain disarms a running timer before reuse by its sole reader.
+// Drain expired, unread ticks also when using buffered timer channels.
+func (t *Timer) StopAndDrain() {
+	if !t.t.Stop() && !t.read {
+		<-t.t.C
+	}
+	t.read = true
+	t.deadline = time.Time{}
+}

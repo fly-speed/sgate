@@ -129,3 +129,20 @@ func TestLinuxGROBatchPreservesCallerPacketsAndReusesHeadroom(t *testing.T) {
 		}
 	}
 }
+
+func TestLinuxGSOBorrowedSegments(t *testing.T) {
+	d := newLinuxGSOTUN(&fakeLinuxGSO{})
+	r := newDevicePacketReader(&TUN{backend: d})
+	if !r.borrowed || cap(r.buffers[0]) != 0 {
+		t.Fatal("redundant input storage")
+	}
+	b, err := r.read()
+	if err != nil || len(b) != reliableBatchPackets {
+		t.Fatal(err)
+	}
+	for i, v := range b {
+		if &v[0] != &d.buffers[i][0] || len(v) != cap(v) {
+			t.Fatal("segment copied or unbounded")
+		}
+	}
+}

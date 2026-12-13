@@ -71,8 +71,13 @@ func newSendConn(c rawConn, remote net.Addr, info packetInfo, logger utils.Logge
 
 func (c *sconn) Write(p []byte, gsoSize uint16, ecn protocol.ECN) error {
 	ai := c.remoteAddrInfo.Load()
+	// A singleton needs neither UDP_SEGMENT nor a GSO retry. Keep the
+	// same packet info and ECN mark as the multi-segment path.
+	if len(p) <= int(gsoSize) {
+		gsoSize = 0
+	}
 	err := c.writePacket(p, ai.addr, ai.oob, gsoSize, ecn)
-	if err != nil && isGSOError(err) {
+	if err != nil && gsoSize != 0 && isGSOError(err) {
 		// disable GSO for future calls
 		c.gotGSOError = true
 		if c.logger.Debug() {

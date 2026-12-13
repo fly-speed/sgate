@@ -410,3 +410,32 @@ func BenchmarkMeshTUNEnqueue(b *testing.B) {
 		})
 	}
 }
+
+func TestMeshTUNBatchActiveTail(t *testing.T) {
+	q := newMeshTCPQueue()
+	lanes := new(meshLanes)
+	q.shared = &lanes.queued
+	p := &meshTCPStream{queue: q}
+	l := &overlayLink{stats: &Stats{}}
+	a := meshTCPPacket("10.77.1.1", "10.77.2.1", 1)
+	k := meshTCPKey(a)
+	q.shared.Store(meshTCPQueueSize - 5)
+	for i := range 3 {
+		a[27] = byte(i)
+		p.enqueueBatch(l, [][]byte{a, a}, k)
+	}
+	clear(a)
+	if q.count != 5 || q.shared.Load() != meshTCPQueueSize || p.drops.Load() != 1 || p.peak.Load() != meshTCPQueueSize {
+		t.Fatal("bad batch accounting")
+	}
+	var out [6]*overlayPacket
+	if q.pop(out[:]) != 5 || q.shared.Load() != meshTCPQueueSize-5 {
+		t.Fatal("queue leak")
+	}
+	for i, v := range out[:5] {
+		if v.data[27] != byte(i/2) || v.transit || v.next != nil {
+			t.Fatal("order or ownership")
+		}
+		overlayPackets.Put(v)
+	}
+}

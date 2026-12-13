@@ -149,3 +149,45 @@ func TestTimerStopping(t *testing.T) {
 	case <-time.After(2 * testDuration):
 	}
 }
+
+func TestTimerStopAndDrainReuse(t *testing.T) {
+	timer := NewTimer()
+	defer timer.Stop()
+	timer.Reset(time.Now().Add(-time.Second))
+	time.Sleep(testDuration)
+	timer.StopAndDrain()
+	timer.Reset(time.Now().Add(time.Hour))
+	select {
+	case <-timer.Chan():
+		t.Fatal("received a stale deadline after reuse")
+	default:
+	}
+	timer.StopAndDrain()
+	timer.Reset(time.Now())
+	select {
+	case <-timer.Chan():
+		timer.SetRead()
+	case <-time.After(time.Second):
+		t.Fatal("reused timer did not fire")
+	}
+	timer.StopAndDrain()
+}
+
+func BenchmarkStreamWriteDeadline(b *testing.B) {
+	b.Run("New", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			timer := NewTimer()
+			timer.Reset(time.Now().Add(10 * time.Second))
+			timer.Stop()
+		}
+	})
+	b.Run("Reuse", func(b *testing.B) {
+		b.ReportAllocs()
+		timer := NewTimer()
+		for i := 0; i < b.N; i++ {
+			timer.Reset(time.Now().Add(10 * time.Second))
+			timer.StopAndDrain()
+		}
+	})
+}

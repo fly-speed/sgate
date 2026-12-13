@@ -241,3 +241,43 @@ func TestClusterACKReplay(t *testing.T) {
 	}
 	require.GreaterOrEqual(t, c.congestionWindow, protocol.ByteCount(32000))
 }
+
+func TestWANDeepCutbackGrowth(t *testing.T) {
+	for _, tc := range []struct{ window, expected protocol.ByteCount }{{7200, 7800}, {30000, 30300}} {
+		s := newTestCubicSender(true)
+		c := s.sender
+		now := time.Now()
+		s.rttStats.UpdateRTT(45*time.Millisecond, 0)
+		c.burst = burstRecovery{sample: now, firstLoss: now, lastLoss: now, bdp: 54000, lost: 48000}
+		c.congestionWindow, c.slowStartThreshold = tc.window, tc.window
+		c.OnPacketAcked(10, 1200, tc.window, now.Add(160*time.Millisecond))
+		require.Equal(t, tc.expected, c.congestionWindow)
+	}
+}
+
+// Model a window-limited transfer after a severe WAN loss burst. Each
+// clean RTT acknowledges only the window available at its start.
+func TestWANDeepCutbackReplay(t *testing.T) {
+	s := newTestCubicSender(true)
+	c := s.sender
+	s.clock.Advance(time.Hour)
+	now := s.clock.Now()
+	const rtt = 46 * time.Millisecond
+	s.rttStats.UpdateRTT(rtt, 0)
+	const bdp = 54000
+	c.burst = burstRecovery{sample: now.Add(-100 * time.Millisecond), firstLoss: now.Add(-100 * time.Millisecond), lastLoss: now, bdp: bdp, lost: 44 * 1200}
+	c.congestionWindow = 6895
+	c.slowStartThreshold = c.congestionWindow
+	pn := protocol.PacketNumber(101)
+	for round := 1; round <= 7; round++ {
+		s.clock.Advance(rtt)
+		for budget := c.congestionWindow; budget > 0; {
+			ack := min(protocol.ByteCount(1200), budget)
+			c.OnPacketAcked(pn, ack, c.congestionWindow, s.clock.Now())
+			pn++
+			budget -= ack
+		}
+	}
+	require.GreaterOrEqual(t, c.congestionWindow, protocol.ByteCount(bdp*9/10))
+	require.LessOrEqual(t, c.congestionWindow, protocol.ByteCount(bdp))
+}

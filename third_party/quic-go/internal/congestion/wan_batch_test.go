@@ -122,3 +122,69 @@ func TestWANBatchQuietRecovery(t *testing.T) {
 	s.rttStats.UpdateRTT(300*time.Millisecond, 0)
 	require.EqualValues(t, 6, c.wanBatchCap(now.Add(3*time.Second)))
 }
+
+func TestWANEstablishedStartupBatch(t *testing.T) {
+	s := newTestCubicSender(true)
+	c := s.sender
+	s.rttStats.UpdateRTT(45*time.Millisecond, 0)
+	mtu := c.maxDatagramSize
+	c.congestionWindow = 70 * mtu
+	c.pacer.budgetAtLastSent = 0
+	c.pacer.lastSentTime = time.Now()
+	c.wan.ramp = 1200000 * BytesPerSecond
+	require.Equal(t, mtu, c.pacingTarget())
+	c.wan.rate = c.wan.ramp
+	require.Greater(t, c.pacingTarget(), mtu)
+	require.LessOrEqual(t, c.pacingTarget(), 6*mtu)
+	require.True(t, c.HasPacingBudget(c.TimeUntilSend(0)))
+	c.largestAckedPacketNumber, c.largestSentAtLastCutback = 1, 2
+	require.Equal(t, mtu, c.pacingTarget())
+}
+
+func TestWANBatchKeepsHeadroomAfterNewSample(t *testing.T) {
+	s := newTestCubicSender(true)
+	c := s.sender
+	s.rttStats.UpdateRTT(45*time.Millisecond, 0)
+	mtu := c.maxDatagramSize
+	c.congestionWindow = 100 * mtu
+	c.slowStartThreshold = c.congestionWindow
+	c.wan.rate = 1600000 * BytesPerSecond
+	now := time.Now()
+	c.burst.clusterEnd = now
+	for _, tc := range []struct {
+		gap time.Duration
+		cap int64
+	}{{400 * time.Millisecond, 6}, {700 * time.Millisecond, 8}} {
+		c.OnPacketSent(now.Add(tc.gap), 0, 1, mtu, true)
+		c.pacer.budgetAtLastSent = 0
+		require.EqualValues(t, tc.cap, c.pacer.burstPackets)
+		require.EqualValues(t, (tc.cap-1)*int64(mtu), c.pacingTarget())
+		require.True(t, c.HasPacingBudget(c.TimeUntilSend(0)))
+	}
+}
+
+func TestWANQueueWithoutLoss(t *testing.T) {
+	s := newTestCubicSender(true)
+	c := s.sender
+	s.rttStats.UpdateRTT(45*time.Millisecond, 0)
+	c.congestionWindow = 72 * c.maxDatagramSize
+	c.slowStartThreshold = c.congestionWindow
+	c.wan.rate = 1200000 * BytesPerSecond
+	c.pacer.budgetAtLastSent = 0
+	now := time.Now()
+	c.pacer.lastSentTime = now
+	require.LessOrEqual(t, c.TimeUntilSend(0).Sub(c.pacer.TimeUntilSend()), 9*time.Millisecond)
+	s.rttStats.UpdateRTT(160*time.Millisecond, 0)
+	require.False(t, c.wanQueueInflated())
+	s.rttStats.UpdateRTT(160*time.Millisecond, 0)
+	require.True(t, c.wanQueueInflated())
+	require.EqualValues(t, 6, c.wanBatchCap(now))
+	require.LessOrEqual(t, c.desiredBatch(), 5*c.maxDatagramSize)
+	c.wan.rate = 0
+	require.Less(t, c.pacer.adjustedBandwidth(), uint64(c.BandwidthEstimate()/BytesPerSecond))
+	for i := 0; i < 16; i++ {
+		s.rttStats.UpdateRTT(45*time.Millisecond, 0)
+	}
+	require.False(t, c.wanQueueInflated())
+	require.EqualValues(t, 12, c.wanBatchCap(now))
+}

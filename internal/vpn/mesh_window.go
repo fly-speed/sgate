@@ -142,6 +142,9 @@ func (q *meshTCPQueue) limitWindowRTT(p []byte, rtt time.Duration) {
 		threshold := 100 * time.Millisecond
 		if rtt > 0 {
 			threshold = min(threshold, max(40*time.Millisecond, rtt))
+			if w.rate >= 800<<10 && len(q.flows) == 1 {
+				threshold = min(threshold, max(20*time.Millisecond, rtt/2))
+			}
 		}
 		if f := q.flows[k]; f != nil && f.depth >= 32 && now.Sub(f.head.queuedAt) >= threshold {
 			// Queue depth divided by head age overestimates the drain
@@ -151,7 +154,14 @@ func (q *meshTCPQueue) limitWindowRTT(p []byte, rtt time.Duration) {
 				if rate == 0 {
 					rate = int64(f.depth) * int64(f.head.n) * int64(time.Second) / int64(now.Sub(f.head.queuedAt))
 				}
-				w.budget = meshDirectBudget(rate, rtt, len(q.flows) > 1)
+				shared := len(q.flows) > 1
+				w.budget = meshDirectBudget(rate, rtt, shared)
+				// Avoid freezing slow start at a small cwnd before the
+				// first ACK-rate sample. Never extend the peer's window.
+				if elapsed := now.Sub(w.sample); w.rate == 0 && !shared && elapsed >= 100*time.Millisecond && elapsed < 500*time.Millisecond &&
+					int64(ack-w.base)*int64(time.Second) >= int64(elapsed)*(800<<10) {
+					w.budget = max(w.budget, 512<<10)
+				}
 			} else if w.rate > 0 {
 				w.budget = meshDrainBudget(w.rate, now.Sub(f.head.queuedAt), len(q.flows) > 1)
 			} else {
@@ -234,6 +244,13 @@ func meshDirectBudget(rate int64, rtt time.Duration, shared bool) int64 {
 	if shared {
 		floor = 96 << 10
 	}
+	// For a single sustained download, shorter feedback reduces the
+	// inner TCP RTT and lets Linux pace larger TSO segments per TUN read.
+	// Retain the existing margin on slow or shared links.
 	span := min(400*time.Millisecond, max(180*time.Millisecond, 4*rtt))
+	if !shared && rate >= 800<<10 {
+		floor = 120 << 10
+		span = min(400*time.Millisecond, max(110*time.Millisecond, 2*rtt+rtt/2))
+	}
 	return max(floor, min(rate, 1<<30)*int64(span)/int64(time.Second))
 }

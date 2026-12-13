@@ -152,7 +152,7 @@ func TestMeshDirectBudget(t *testing.T) {
 		shared bool
 		want   int64
 	}{
-		{1200000, 50, false, 240000}, {1200000, 20, false, 216000}, {1200000, 200, false, 480000},
+		{1200000, 50, false, 150000}, {1200000, 20, false, 132000}, {1200000, 50, true, 240000}, {1200000, 200, false, 480000},
 		{300000, 50, false, 160 << 10}, {300000, 50, true, 96 << 10},
 	} {
 		if got := meshDirectBudget(tc.rate, tc.rtt*time.Millisecond, tc.shared); got != tc.want {
@@ -180,5 +180,38 @@ func TestMeshACKPair(t *testing.T) {
 		if (len(got) == 1) != (ack > 100) || &got[len(got)-1][0] != &b[0] {
 			t.Fatal(ack)
 		}
+	}
+}
+
+func TestMeshWindowDirectStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		rate          int64
+		advance       uint32
+		offered, want uint16
+	}{
+		{"cold-fast", 0, 300000, 6000, 4096},
+		{"cold-small-receiver", 0, 300000, 512, 512},
+		{"cold-slow", 0, 20000, 6000, 1280},
+		{"established", 1200000, 300000, 6000, 1172},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := newMeshTCPQueue()
+			for range 40 {
+				q.push(queuedTCP(35000))
+			}
+			f := q.tail
+			now := time.Now()
+			f.head.queuedAt = now.Add(-time.Second)
+			q.windows = map[meshFlowKey]*meshWindow{f.key: {active: true, shift: 7, expires: now.Add(time.Minute), sample: now.Add(-250 * time.Millisecond), rate: tc.rate}}
+			p := meshTestACK(tc.advance)
+			binary.BigEndian.PutUint16(p[34:], tc.offered)
+			binary.BigEndian.PutUint16(p[36:], 0)
+			binary.BigEndian.PutUint16(p[36:], testTCPChecksum(p))
+			q.limitWindowRTT(p, 50*time.Millisecond)
+			if got := binary.BigEndian.Uint16(p[34:]); got != tc.want || testTCPChecksum(p) != 0 {
+				t.Fatalf("got window %d, want %d", got, tc.want)
+			}
+		})
 	}
 }

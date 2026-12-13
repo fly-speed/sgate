@@ -1587,3 +1587,23 @@ func TestSendStreamResetStreamAtRandomized(t *testing.T) {
 	require.GreaterOrEqual(t, highestOffset, reliableOffset)
 	require.Equal(t, data[:reliableOffset], received[:reliableOffset])
 }
+
+func TestSendStreamReusesDeadlineTimer(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	sender := NewMockStreamSender(ctrl)
+	s := newSendStream(context.Background(), 4, sender, mocks.NewMockStreamFlowController(ctrl), false)
+	sender.EXPECT().onHasStreamData(gomock.Any(), gomock.Any()).Times(2)
+	var first any
+	for i := 0; i < 2; i++ {
+		require.NoError(t, s.SetWriteDeadline(time.Now().Add(25*time.Millisecond)))
+		require.Empty(t, s.writeChan)
+		_, err := s.Write(make([]byte, 8192))
+		require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+		require.NotNil(t, s.writeTimer)
+		if i == 0 {
+			first = s.writeTimer
+		} else {
+			require.Same(t, first, s.writeTimer)
+		}
+	}
+}

@@ -133,3 +133,19 @@ func TestSendConnRemoteAddrChange(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "lorem ipsum", string(b[:n]))
 }
+
+func TestSendConnSingletonNoSegment(t *testing.T) {
+	raw := NewMockRawConn(gomock.NewController(t))
+	raw.EXPECT().LocalAddr()
+	addr := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 443}
+	c := newSendConn(raw, addr, packetInfo{}, utils.DefaultLogger)
+	for _, size := range []int{100, 1200, 1201} {
+		b := make([]byte, size)
+		var want uint16
+		if size > 1200 {
+			want = 1200
+		}
+		raw.EXPECT().WritePacket(b, addr, gomock.Any(), want, protocol.ECT1).Return(size, nil)
+		require.NoError(t, c.Write(b, 1200, protocol.ECT1))
+	}
+}
