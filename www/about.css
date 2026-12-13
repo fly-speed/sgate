@@ -1,0 +1,25 @@
+header .brand{margin-right:auto}
+.about-head{background:radial-gradient(ellipse at 72% 110%,#e7e1ff,transparent 65%),var(--paper);padding:62px 0}
+.about-head .wrap,.profiles{max-width:980px}
+.about-head h1{margin:0 0 16px;font-size:clamp(36px,5vw,54px)}
+.about-head em{background:linear-gradient(115deg,#8053ef,#5025b4);background-clip:text;-webkit-background-clip:text}
+.about-head p{max-width:660px;font-size:18px}
+.profiles section{display:grid;grid-template-columns:24% 1fr;padding:48px 0}
+.profiles h2{text-align:left;font-size:24px}
+.profiles h3{margin:0 0 12px;line-height:1.35;font-size:23px}
+.profiles small{font:16px monospace;color:var(--muted);margin-left:8px}
+.profiles p{line-height:1.95}
+.profiles p+p{margin-top:12px}
+.profiles a{color:var(--violet)}
+.profiles a:hover{text-decoration:underline;color:#3f1d94}
+.source,.hint{font-size:14px;margin-top:15px;display:block}
+.email{display:inline-flex;align-items:center;gap:10px;font-weight:600;font-size:clamp(16px,2.4vw,21px);margin-top:16px}
+#contact{border:0}
+@media(max-width:720px){
+header .bar{font-size:14px;gap:12px}
+.about-head{padding:36px 0}
+.about-head p{font-size:16px}
+.profiles section{display:block;padding:30px 0}
+.profiles h2{font-size:21px;margin-bottom:14px}
+.profiles h3{font-size:19px}
+}
