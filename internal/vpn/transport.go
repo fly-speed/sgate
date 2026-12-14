@@ -1115,10 +1115,16 @@ func RunClient(parent context.Context, config Config, dev Device) error {
 	}()
 	var cleanup func()
 	defer func() {
+		// Join the cancellation close before checking for Wintun removal.
+		if runtime.GOOS == "windows" {
+			dev.Close()
+		}
 		if cleanup != nil {
 			cleanup()
 		}
-		dev.Close()
+		if runtime.GOOS != "windows" {
+			dev.Close()
+		}
 		<-readerDone
 	}()
 	retry := c.RetryMin

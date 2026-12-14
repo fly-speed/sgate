@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -24,7 +25,7 @@ func powershellArgs(script string) []string {
 }
 func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
-func applyWindowsNetwork(o NetworkOptions, run commandRunner) (cleanup func(), err error) {
+func applyWindowsNetwork(o NetworkOptions, run commandRunner, interfaces func() ([]net.Interface, error)) (cleanup func(), err error) {
 	o, err = o.withIPWhitelist()
 	if err != nil {
 		return nil, err
@@ -35,10 +36,14 @@ func applyWindowsNetwork(o NetworkOptions, run commandRunner) (cleanup func(), e
 	if o.Interface == "" || !validClientIP(o.Network, o.ClientIP) || !o.Endpoint.Is4() || o.MTU < 576 || o.MTU > 1500 {
 		return nil, errors.New("invalid Windows VPN network settings")
 	}
-	t := &networkTransaction{run: run, logf: o.Logf}
+	pinTx := &networkTransaction{run: run, logf: o.Logf}
+	t := pinTx
 	defer func() {
 		if err != nil {
-			t.close()
+			if t != pinTx {
+				t.close()
+			}
+			pinTx.close()
 		}
 	}()
 	ps := func(script string) (string, error) { return run("powershell.exe", powershellArgs(script)...) }
@@ -105,6 +110,9 @@ func applyWindowsNetwork(o NetworkOptions, run commandRunner) (cleanup func(), e
 	if e != nil || tunIndex <= 0 || tunIndex == route.InterfaceIndex {
 		return nil, errors.New("invalid Windows VPN adapter index")
 	}
+	// The endpoint pin belongs to the physical adapter. Always undo it,
+	// even if Windows already removed the temporary Wintun interface.
+	t = &networkTransaction{run: run, logf: o.Logf}
 	iface := " -InterfaceIndex " + strconv.Itoa(tunIndex)
 	if err = step("Set-NetIPInterface"+iface+" -AddressFamily IPv4 -Dhcp Disabled -NlMtuBytes "+strconv.Itoa(o.MTU)+" -AutomaticMetric Disabled -InterfaceMetric 5", ""); err != nil {
 		return nil, err
@@ -148,5 +156,22 @@ func applyWindowsNetwork(o NetworkOptions, run commandRunner) (cleanup func(), e
 			return nil, err
 		}
 	}
-	return t.close, nil
+	return func() {
+		defer pinTx.close()
+		// Mobility reconnects keep the adapter alive and require full rollback.
+		// On final shutdown Windows removes its ActiveStore routes, IP and DNS.
+		// Never run those per-index commands against a reused interface index.
+		list, e := interfaces()
+		if e != nil {
+			t.close()
+			return
+		}
+		for _, adapter := range list {
+			if adapter.Index == tunIndex && adapter.Name == o.Interface {
+				t.close()
+				return
+			}
+		}
+		t.undo = nil
+	}, nil
 }

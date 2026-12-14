@@ -5,6 +5,7 @@ package vpn
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 )
 
 func ApplyNetwork(o NetworkOptions) (func(), error) {
-	return applyWindowsNetwork(o, runWindowsNetworkCommand)
+	return applyWindowsNetwork(o, runWindowsNetworkCommand, net.Interfaces)
 }
 
 func runWindowsNetworkCommand(_ string, args ...string) (string, error) {

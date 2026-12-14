@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"net"
 	"net/netip"
 	"strings"
 	"testing"
@@ -50,7 +51,7 @@ func TestWindowsNetworkRollbackAndExistingEndpointRoute(t *testing.T) {
 				}
 				return "", nil
 			}
-			undo, err := applyWindowsNetwork(windowsNetworkFixture(), run)
+			undo, err := applyWindowsNetwork(windowsNetworkFixture(), run, windowsFixtureInterfaces)
 			if fail {
 				if err == nil {
 					t.Fatal("failure ignored")
@@ -86,7 +87,7 @@ func TestWindowsNetworkRejectsRecursiveEndpointBeforeMutation(t *testing.T) {
 		}
 		return `{"InterfaceIndex":19,"InterfaceAlias":"sgateVPN","NextHop":"0.0.0.0"}`, nil
 	}
-	if _, err := applyWindowsNetwork(windowsNetworkFixture(), run); err == nil {
+	if _, err := applyWindowsNetwork(windowsNetworkFixture(), run, windowsFixtureInterfaces); err == nil {
 		t.Fatal("recursive endpoint accepted")
 	}
 }
@@ -130,12 +131,57 @@ func TestWindowsWhitelistNetwork(t *testing.T) {
 		}
 		return "", nil
 	}
-	undo, err := applyWindowsNetwork(o, run)
+	undo, err := applyWindowsNetwork(o, run, windowsFixtureInterfaces)
 	if err != nil {
 		t.Fatal(err)
 	}
 	undo()
 	if added == 0 || removed != added {
 		t.Fatal("split routes not restored", added, removed)
+	}
+}
+
+func windowsFixtureInterfaces() ([]net.Interface, error) {
+	return []net.Interface{{Index: 19, Name: windowsNetworkFixture().Interface}}, nil
+}
+
+func TestWindowsCleanupAfterWintunRemoval(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		list []net.Interface
+		err  error
+		full bool
+	}{
+		{"gone", nil, nil, false},
+		{"reused", []net.Interface{{Index: 19, Name: "Ethernet"}}, nil, false},
+		{"lookup failed", nil, errors.New("enumeration failed"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var commands []string
+			run := func(_ string, args ...string) (string, error) {
+				s := decodedPowerShell(t, args)
+				commands = append(commands, s)
+				switch {
+				case strings.Contains(s, "Find-NetRoute"):
+					return `{"InterfaceIndex":4,"InterfaceAlias":"Ethernet","NextHop":"192.168.1.1"}`, nil
+				case strings.Contains(s, "if (Get-NetRoute"):
+					return "created", nil
+				case strings.Contains(s, "Get-NetAdapter"):
+					return "19", nil
+				}
+				return "", nil
+			}
+			undo, err := applyWindowsNetwork(windowsNetworkFixture(), run, func() ([]net.Interface, error) { return tc.list, tc.err })
+			if err != nil {
+				t.Fatal(err)
+			}
+			commands = nil
+			undo()
+			undo()
+			all := strings.Join(commands, "\n")
+			if strings.Count(all, "Remove-NetRoute -DestinationPrefix '192.0.2.1/32'") != 1 || strings.Contains(all, "-InterfaceIndex 19") != tc.full || (!tc.full && len(commands) != 1) {
+				t.Fatal(all)
+			}
+		})
 	}
 }
