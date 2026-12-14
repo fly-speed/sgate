@@ -2632,7 +2632,7 @@ const vpnWizardLabels = {
  "vpn-ice-policy":"ICE 策略","vpn-ice-servers-file":"STUN/TURN 配置文件",
  "vpn-turn-listen":"TURN UDP 监听","vpn-turn-tcp-listen":"TURN TCP 监听","vpn-turn-tls-listen":"TURN TLS 监听",
  "vpn-turn-public-ip":"TURN 中继 IP","vpn-turn-realm":"TURN 认证域","vpn-turn-accounts-file":"TURN 账号文件","vpn-turn-min-port":"TURN 最小中继端口","vpn-turn-max-port":"TURN 最大中继端口",
-  "vpn-tls-skip-verify": "信任服务端证书（跳过校验）",
+  "vpn-tls-skip-verify": "跳过主连接证书校验",
   "vpn-key-file": "共享密钥文件",
   "vpn-tls-ca": "自定义 CA 证书文件",
   "vpn-mtu": "VPN MTU",
@@ -2686,9 +2686,12 @@ function renderClientPeerStep() {
   const update = () => {
     const udp = address?.input.value.trim().toLowerCase().startsWith("udp://");
     const auto = clientPeerEnabled();
-    vpnWizard.peerOnlyCA = !!(udp || verification?.input.checked);
+
     vpnWizard.requirePeerTLS = !udp && auto && verification?.input.checked;
-    if (verification) verification.row.hidden = !!udp;
+    if (verification) {
+      verification.row.hidden = !!udp;
+      if (vpnWizard.selectedProfile) verification.input.disabled = true;
+    }
     for (const key of clientPeerKeys.slice(1)) {
       const field = vpnWizard.fields.get(key);
       if (field) field.row.hidden = !auto;
@@ -2696,18 +2699,16 @@ function renderClientPeerStep() {
     note.hidden = !auto;
     localText(note, () => t(vpnWizard.requirePeerTLS
       ? "启用 P2P 将同时开启 VPN 服务端证书校验。系统已信任服务端证书时无需上传 CA。"
-      : "P2P 使用经过证书校验的控制连接。系统已信任服务端证书时无需上传 CA。"));
+      : "P2P 使用经过证书校验的控制连接。系统已信任服务端证书时无需上传 CA。") + " " + t("如需配置信任，请返回第二步。"));
     if (!ca) return;
-    const target = vpnWizard.peerOnlyCA ? fields : $("vpn-wizard-fields");
-    if (ca.row.parentNode !== target) target.append(ca.row);
-    ca.row.hidden = vpnWizard.peerOnlyCA && !auto;
-    $("vpn-wizard-fields").classList.toggle("vpn-wizard-ca-hidden", vpnWizard.peerOnlyCA);
+    ca.row.hidden = !!(!udp && verification?.input.checked && !auto);
+    if (ca.pin) ca.pin.hidden = !!(udp || vpnWizard.selectedProfile || verification?.entry.overridden);
     localText(ca.help, () => t(udp
       ? (auto ? "UDP P2P 的独立控制连接始终校验证书；私有 CA 或自签名证书需要可信 CA，验证失败时继续通过 UDP 中转。" : "纯 UDP 使用共享密钥认证，无需 CA 证书。")
       : "QUIC、TCP 和 WSS 使用 TLS。系统已信任服务端证书时无需上传；使用自签名或私有 CA 时，须提供可信的 PEM 证书，可上传、填写现有路径或复用已配置的 tls-ca。"));
     if (caImport) {
-      caImport.panel.hidden = ca.row.hidden;
-      if (ca.row.hidden) caImport.file.value = "";
+      caImport.panel.hidden = ca.row.hidden || !!vpnWizard.selectedProfile;
+      if (caImport.panel.hidden) caImport.file.value = "";
     }
   };
   for (const field of [address, verification, mode]) field?.input.addEventListener("input", update);
@@ -2717,8 +2718,8 @@ function renderClientPeerStep() {
 }
 function vpnWizardFieldStep(key) {
   if (!vpnWizard?.server) {
-    if (["vpn-server", "vpn-network", "vpn-key-file", "vpn-credentials-file"].includes(key)) return 1;
-    return clientPeerKeys.includes(key) || (key === "vpn-tls-ca" && vpnWizard.peerOnlyCA) ? 2 : 0;
+    if (["vpn-server", "vpn-network", "vpn-key-file", "vpn-credentials-file", "vpn-tls-ca", "vpn-tls-skip-verify"].includes(key)) return 1;
+    return clientPeerKeys.includes(key) ? 2 : 0;
   }
   return key in vpnServerMeshWizardLabels ? 2 : key in vpnServerP2PWizardLabels ? 3 : 0;
 }
@@ -3072,11 +3073,21 @@ function chooseWizardProfile() {
   const adding = id === "new";
   const address = wizard.fields.get("vpn-server"), network = wizard.fields.get("vpn-network");
   if (!wizard.selectedProfile && !wizard.addingProfile) {
-    wizard.manualServer = {server:address.input.value, network:network?.input.value};
+    wizard.manualServer = {server:address.input.value, network:network?.input.value,
+      ca:wizard.fields.get("vpn-tls-ca")?.input.value, skip_verify:wizard.fields.get("vpn-tls-skip-verify")?.input.checked};
   }
   wizard.selectedProfile = selected;
   wizard.addingProfile = adding;
   const source = selected || wizard.manualServer;
+  const ca = wizard.fields.get("vpn-tls-ca"), skip = wizard.fields.get("vpn-tls-skip-verify");
+  if (ca) {
+    ca.input.value = source.ca || "";
+    ca.input.readOnly = !!selected;
+  }
+  if (skip) {
+    skip.input.checked = !!source.skip_verify;
+    skip.input.disabled = !!selected || !!skip.entry.overridden;
+  }
   address.input.value = source.server;
   address.input.readOnly = !!selected;
   if (network) {
@@ -3102,7 +3113,7 @@ function chooseWizardProfile() {
   wizard.updatePeer();
   if (wizard.addressTest) wizard.addressTest.result.hidden = true;
   $("vpn-wizard-result").hidden = true;
-  for (const k of ["vpn-server","vpn-network","vpn-key-file"]) clearVPNWizardFieldError(k);
+  for (const k of ["vpn-server","vpn-network","vpn-key-file","vpn-tls-ca","vpn-tls-skip-verify"]) clearVPNWizardFieldError(k);
   updateVPNWizardAddressTest();
   updateVPNWizardNavigation();
 }
@@ -3117,7 +3128,7 @@ $("wizard-profile-add").addEventListener("click", () => {
 function wizardProfilePayload(payload) {
   if (!vpnWizard.selectedProfile) return payload;
   // Bind the endpoint and both credentials to one server-side record.
-  for (const key of ["vpn-server","vpn-network","vpn-key-file","vpn-credentials-file","vpn-require-account"]) delete payload.fields[key];
+  for (const key of ["vpn-server","vpn-network","vpn-key-file","vpn-credentials-file","vpn-require-account","vpn-tls-ca","vpn-tls-skip-verify"]) delete payload.fields[key];
   payload.profile = {id:vpnWizard.selectedProfile.id, revision:vpnWizard.profiles.revision};
   return payload;
 }
@@ -3127,7 +3138,7 @@ function openVPNWizard() {
   if (vpnWizard?.busy) return;
   const container = $("vpn-wizard-fields");
   container.replaceChildren();
-  container.classList.toggle("vpn-wizard-ca-hidden", false);
+
   const connection = document.createElement("div");
   connection.className = "vpn-wizard-connection-fields";
   const server = state.role === "server";
@@ -3260,12 +3271,12 @@ function openVPNWizard() {
     }
     if (!server && vpnWizardFieldStep(key) === 1) {
       serverFields.append(row);
-    } else if (!server && ["vpn-mode", "vpn-tls-skip-verify"].includes(key)) {
+    } else if (!server && key === "vpn-mode") {
       connection.append(row);
     } else if (server && vpnWizardFieldStep(key)) {
       const fields = vpnWizard.optional[vpnWizardFieldStep(key)].fields;
       (key.startsWith("vpn-turn-") ? fields.turn : fields).append(row);
-    } else if (server || (!clientPeerKeys.includes(key) && key !== "vpn-tls-ca")) {
+    } else if (server || !clientPeerKeys.includes(key)) {
       container.append(row);
     }
     if (key === "vpn-server") {
@@ -3296,7 +3307,16 @@ function openVPNWizard() {
       localText(help, () => t("共享密钥须与服务端一致。") + " " + configDescription(entry, state.role));
       if (keyImport && (server || !entry.overridden)) row.append(renderVPNWizardImport("key", label));
     }
-    if (key === "vpn-tls-ca" && !entry.overridden) row.append(renderVPNWizardImport("ca"));
+    if (key === "vpn-tls-ca" && !entry.overridden) {
+      row.append(renderVPNWizardImport("ca"));
+      const pin = document.createElement("button");
+      pin.type = "button";
+      pin.className = "secondary";
+      localText(pin, () => t("获取并核对证书指纹"));
+      pin.addEventListener("click", () => runVPNWizard("pin"));
+      vpnWizard.fields.get(key).pin = pin;
+      vpnWizard.fields.get("vpn-tls-skip-verify")?.row.append(pin);
+    }
     if (fileField) row.append(help);
     if (key === "vpn-ice-policy") row.append(vpnICEHelpLink());
     const error = document.createElement("small");
@@ -3468,6 +3488,15 @@ async function runVPNWizard(action, details) {
       field.input.value = result.path;
       localText($("pending-label"), () => t("已保存 · 待应用"));
       vpnWizardResult(() => t(result.live_applied?"接入授权已保存并在线生效，无需重启。":"上传完成，请保存并应用配置。"));
+    } else if (action === "pin") {
+      const path = await confirmVPNCertificate(wizard.fields.get("vpn-server").input.value.trim());
+      if (!path || run !== epoch || wizard !== vpnWizard) return;
+      wizard.fields.get("vpn-tls-ca").input.value = path;
+      wizard.fields.get("vpn-tls-skip-verify").input.checked = false;
+      wizard.imports.get("ca").file.value = "";
+      clearVPNWizardFieldError("vpn-tls-ca");
+      wizard.updatePeer();
+      vpnWizardResult(() => t("文件已导入，路径已填入向导。"));
     } else if (wizard.imports.has(action)) {
       clearVPNWizardFieldError(action === "key" ? "vpn-key-file" : "vpn-tls-ca");
       const result = await importVPNWizardFile(action);
@@ -3666,9 +3695,6 @@ function nextVPNWizardStep() {
     return runVPNWizard("review");
   }
   if (vpnWizard.step === 1) return showVPNWizardStep(2);
-  if (vpnWizard.imports.get("ca")?.file.value && vpnWizardFieldActive("vpn-tls-ca")) {
-    return vpnWizardResult(() => t("请先导入所选文件或输入的密钥，或清除输入。"), true);
-  }
   try { vpnWizardEdits(); }
   catch (error) { showVPNWizardFieldErrors(error); vpnWizardResult(() => errorText(error), true); return; }
   showVPNWizardStep(vpnWizardFinishStep());
@@ -4892,6 +4918,20 @@ $("login-form").addEventListener("submit", async (e) => {
 });
 $("logout").addEventListener("click", logoutAdmin);
 let profileRevision = "", profileBusy = false;
+async function confirmVPNCertificate(server) {
+  const run = epoch;
+  const cert = await api("vpn-certificate", {method:"POST",body:JSON.stringify({server})});
+  if (run !== epoch || !window.confirm([server, "SHA-256", cert.fingerprint.match(/.{2}/g).join(":").toUpperCase(),
+      t("请通过可信渠道与管理员核对指纹。确认后仅信任此证书，更换证书需重新确认。")].join("\n"))) return;
+  const result = await api("vpn-client-file", {method:"POST",body:JSON.stringify({kind:"pin",content:cert.content})});
+  return result.path;
+}
+
+function updateProfileTLS() {
+  const udp = $("profile-server").value.trim().toLowerCase().startsWith("udp://");
+  $("profile-verification").hidden = $("profile-pin").hidden = udp;
+}
+
 let editingProfile = null;
 function setProfileEditor(item) {
   editingProfile = item;
@@ -4910,13 +4950,18 @@ function editVPNProfile(item) {
   $("profile-server").value = item.server;
   $("profile-network").value = item.network;
   $("profile-user").value = item.username || "";
+  $("profile-ca").value = item.ca || "";
+  $("profile-skip").checked = !!item.skip_verify;
+  updateProfileTLS();
   $("profile-form").scrollIntoView?.({block:"nearest"});
   $("profile-server").focus();
 }
 function clearProfileForm() {
   setProfileEditor(null);
   $("profile-test-result").hidden = true;
-  for (const key of ["name","server","network","key","file","user","password"]) $("profile-" + key).value = "";
+  for (const key of ["name","server","network","key","file","user","password","ca","ca-file"]) $("profile-" + key).value = "";
+  $("profile-skip").checked = false;
+  updateProfileTLS();
 }
 function profileStatus(text, bad = false) {
   $("profile-status").classList.toggle("bad", bad);
@@ -4942,7 +4987,9 @@ function renderVPNProfiles(data) {
     const name = document.createElement("strong"), server = document.createElement("code"), auth = document.createElement("small");
     name.textContent = item.name;
     server.textContent = item.server;
-    localText(auth, () => t("VPN 子网") + " " + item.network + " · " + t(item.account ? "共享密钥和账号" : "仅共享密钥"));
+    localText(auth, () => t("VPN 子网") + " " + item.network + " · " + t(item.account ? "共享密钥和账号" : "仅共享密钥") +
+      " · " + t(/^udp:/i.test(item.server) ? "UDP 控制连接校验证书" : item.skip_verify ? "跳过主连接证书校验" : "校验服务端证书") +
+      (item.ca ? " · " + item.ca : ""));
     info.append(name, server, auth);
     row.append(info);
     const actions = document.createElement("section"), testResult = document.createElement("small");
@@ -4993,7 +5040,7 @@ async function runVPNProfiles(action, item, rowResult) {
       body.revision = editing.revision;
     }
     result.hidden = true;
-    Object.assign(body, {network:$("profile-network").value.trim(),name:$("profile-name").value.trim(), server:$("profile-server").value.trim(),
+    Object.assign(body, {ca:$("profile-ca").value.trim(),skip_verify:!!$("profile-skip").checked,network:$("profile-network").value.trim(),name:$("profile-name").value.trim(), server:$("profile-server").value.trim(),
       key:$("profile-key").value.trim(), username:$("profile-user").value.trim(), password:$("profile-password").value});
     if (!editing?.account && !!body.username !== !!body.password) return status(t("请填写有效的用户名和密码，或将两项都留空"), true);
   } else if (item) {
@@ -5087,10 +5134,49 @@ async function runVPNProfiles(action, item, rowResult) {
     }
     if (wizard) wizard.busy = false;
     controls.forEach(control => control.disabled = false);
-    if (wizard === vpnWizard && wizard) { updateVPNWizardNavigation(); updateVPNWizardAddressTest(); }
+    if (wizard === vpnWizard && wizard) { wizard.updatePeer(); updateVPNWizardNavigation(); updateVPNWizardAddressTest(); }
     if (applying) { configSaving = false; setConfigBusy(serviceRestarting); }
   }
 }
+$("profile-server").addEventListener("input", updateProfileTLS);
+async function importProfileTrust(pin) {
+  if (profileBusy || configSaving) return;
+  const run = epoch, wizard = vpnWizard?.addingProfile ? vpnWizard : null;
+  const controls = Array.from($(wizard ? "vpn-wizard" : "vpn-profiles").querySelectorAll("input,button,select")).filter(c => !c.disabled);
+  profileBusy = true;
+  if (wizard) wizard.busy = true;
+  controls.forEach(c => c.disabled = true);
+  $("profile-test-result").hidden = true;
+  try {
+    let path;
+    if (pin) path = await confirmVPNCertificate($("profile-server").value.trim());
+    else {
+      const file = $("profile-ca-file").files[0];
+      if (!file) return;
+      if (file.size > 256 * 1024) throw new Error(t("文件过大"));
+      const content = await file.text();
+      if (run !== epoch) return;
+      path = (await api("vpn-client-file", {method:"POST",body:JSON.stringify({kind:"ca",content})})).path;
+    }
+    if (!path || run !== epoch) return;
+    $("profile-ca").value = path;
+    $("profile-skip").checked = false;
+    if (wizard) $("vpn-wizard-result").hidden = true;
+    else profileStatus("");
+  } catch (error) {
+    if (run === epoch) {
+      if (wizard) vpnWizardResult(() => errorText(error),true);
+      else profileStatus(errorText(error),true);
+    }
+  } finally {
+    profileBusy = false;
+    if (wizard) wizard.busy = false;
+    controls.forEach(c => c.disabled = false);
+    $("profile-ca-file").value = "";
+  }
+}
+$("profile-pin").addEventListener("click", () => importProfileTrust(true));
+$("profile-ca-file").addEventListener("change", () => importProfileTrust(false));
 $("profile-form").addEventListener("input", () => { $("profile-test-result").hidden = true; });
 $("profile-test").addEventListener("click", () => runVPNProfiles("test"));
 $("profile-refresh").addEventListener("click", () => runVPNProfiles("load"));

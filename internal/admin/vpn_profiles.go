@@ -22,11 +22,34 @@ import (
 type vpnProfile struct {
 	ID, Name, Server, Network, KeyFile, Credentials string
 	RequireAccount                                  bool
+	CA                                              string
+	SkipVerify                                      *bool
 }
 
 func (p vpnProfile) edits() map[string]string {
-	return map[string]string{"vpn-server": p.Server, "vpn-network": p.Network, "vpn-key-file": p.KeyFile,
-		"vpn-credentials-file": p.Credentials, "vpn-require-account": strconv.FormatBool(p.RequireAccount)}
+	return map[string]string{
+		"vpn-tls-ca": p.CA, "vpn-tls-skip-verify": strconv.FormatBool(p.SkipVerify != nil && *p.SkipVerify),
+		"vpn-server": p.Server, "vpn-network": p.Network, "vpn-key-file": p.KeyFile,
+		"vpn-credentials-file": p.Credentials, "vpn-require-account": strconv.FormatBool(p.RequireAccount),
+	}
+}
+
+// P2P requires verified TLS even when a saved primary connection skips it.
+func (p vpnProfile) effectiveEdits(config []byte, draft map[string]string) map[string]string {
+	edits := p.edits()
+	mode, ok := draft["vpn-peer-mode"]
+	if !ok {
+		fields, _ := configFields(string(config))
+		for _, f := range fields {
+			if f.Key == "vpn-peer-mode" {
+				mode = f.Value
+			}
+		}
+	}
+	if mode == "auto" && !strings.HasPrefix(strings.ToLower(p.Server), "udp://") {
+		edits["vpn-tls-skip-verify"] = "false"
+	}
+	return edits
 }
 
 func currentProfile(config []byte) (vpnProfile, error) {
@@ -34,7 +57,8 @@ func currentProfile(config []byte) (vpnProfile, error) {
 	if err != nil {
 		return vpnProfile{}, err
 	}
-	var p vpnProfile
+	skip := true
+	p := vpnProfile{SkipVerify: &skip}
 	for _, setting := range vpn.Settings("client") {
 		if setting.Key == "vpn-network" {
 			p.Network = setting.Default
@@ -43,6 +67,10 @@ func currentProfile(config []byte) (vpnProfile, error) {
 	}
 	for _, f := range fields {
 		switch f.Key {
+		case "vpn-tls-ca":
+			p.CA = f.Value
+		case "vpn-tls-skip-verify":
+			skip, _ = strconv.ParseBool(f.Value)
 		case "vpn-network":
 			p.Network = f.Value
 		case "vpn-server":
@@ -99,7 +127,7 @@ func (h *Handler) vpnProfiles(w http.ResponseWriter, r *http.Request) {
 		for i, p := range list {
 			account, _ := store.account(p)
 			username := account.Username
-			items = append(items, map[string]any{"username": username, "id": p.ID, "name": p.Name, "server": p.Server, "network": p.Network, "active": i == active, "account": p.Credentials != ""})
+			items = append(items, map[string]any{"ca": p.CA, "skip_verify": p.SkipVerify, "username": username, "id": p.ID, "name": p.Name, "server": p.Server, "network": p.Network, "active": i == active, "account": p.Credentials != ""})
 		}
 		reply(w, 200, map[string]any{"revision": rev, "network": store.network, "items": items})
 		return
@@ -146,7 +174,7 @@ func (h *Handler) vpnProfiles(w http.ResponseWriter, r *http.Request) {
 			// Keep slow network probes outside the configuration lock.
 			unlock()
 			unlock = func() {}
-			h.runVPNProbe(w, r, draft.edits(), auth)
+			h.runVPNProbe(w, r, draft.effectiveEdits(config, nil), auth)
 			return
 		}
 		cleanup, err := store.writeSecrets(&draft, in.Key, creds)
@@ -206,7 +234,7 @@ func (h *Handler) selectVPNProfile(w http.ResponseWriter, config []byte, selecte
 		problem(w, 409, "当前程序不支持单独重启 VPN，请更新程序。")
 		return false
 	}
-	edits := selected.edits()
+	edits := selected.effectiveEdits(config, nil)
 	if h.profileOverridden(edits) {
 		problem(w, 409, "命令行已指定 VPN 地址、网段或凭据，无法测试或切换")
 		return false
@@ -241,7 +269,7 @@ func (h *Handler) selectVPNProfile(w http.ResponseWriter, config []byte, selecte
 	h.startupRevision = h.restartDigest(baseline)
 	h.vpnAccountRestartPending = false
 	h.vpnLiveDeferred = nil
-	h.vpnRestartAttemptFields = []string{"vpn-server", "vpn-network", "vpn-key-file", "vpn-credentials-file", "vpn-require-account"}
+	h.vpnRestartAttemptFields = []string{"vpn-tls-ca", "vpn-tls-skip-verify", "vpn-server", "vpn-network", "vpn-key-file", "vpn-credentials-file", "vpn-require-account"}
 	reply(w, 200, map[string]bool{"ok": true})
 	return true
 }
@@ -282,6 +310,10 @@ func (h *Handler) readVPNProfiles(config []byte) (*vpnProfileStore, error) {
 	// Include existing single-server installations without modifying them on GET.
 	// Older profiles shared one subnet. Capture it before switching away.
 	for i := range list {
+		if list[i].SkipVerify == nil {
+			list[i].SkipVerify = current.SkipVerify
+			list[i].CA = current.CA
+		}
 		if list[i].Network == "" {
 			list[i].Network = current.Network
 		}
@@ -293,6 +325,8 @@ func (h *Handler) readVPNProfiles(config []byte) (*vpnProfileStore, error) {
 				active = i
 				list[i].Network = current.Network
 				list[i].RequireAccount = current.RequireAccount
+				list[i].CA = current.CA
+				list[i].SkipVerify = current.SkipVerify
 				break
 			}
 		}
@@ -339,7 +373,7 @@ type vpnProfileRef struct {
 
 // Resolve a wizard selection under h.mu. Only the server supplies the file
 // references and the endpoint that receives these credentials.
-func (h *Handler) resolveVPNProfile(config []byte, ref *vpnProfileRef) (map[string]string, *vpnProfileStore, error) {
+func (h *Handler) resolveVPNProfile(config []byte, ref *vpnProfileRef, fields map[string]string) (map[string]string, *vpnProfileStore, error) {
 	if h.view.Role != "client" || ref.ID == "" {
 		return nil, nil, errors.New("请选择其他 VPN 服务器")
 	}
@@ -350,7 +384,7 @@ func (h *Handler) resolveVPNProfile(config []byte, ref *vpnProfileRef) (map[stri
 	if ref.Revision == store.revision {
 		for _, p := range store.list {
 			if p.ID == ref.ID {
-				edits := p.edits()
+				edits := p.effectiveEdits(config, fields)
 				if h.profileOverridden(edits) {
 					return nil, nil, errors.New("命令行已指定 VPN 地址、网段或凭据，无法测试或切换")
 				}
@@ -362,6 +396,8 @@ func (h *Handler) resolveVPNProfile(config []byte, ref *vpnProfileRef) (map[stri
 }
 
 type vpnProfileInput struct {
+	CA                                                                   *string
+	SkipVerify                                                           *bool `json:"skip_verify"`
 	Action, Revision, ID, Name, Server, Network, Key, Username, Password string
 }
 
@@ -385,6 +421,17 @@ func (s *vpnProfileStore) account(p vpnProfile) (tunnel.Account, error) {
 func (s *vpnProfileStore) prepare(p *vpnProfile, in *vpnProfileInput, existing bool) ([]byte, []byte, error) {
 	if existing && in.Action == "test" && in.Server == "" && in.Network == "" && in.Key == "" && in.Username == "" && in.Password == "" {
 		return nil, nil, nil
+	}
+	if in.SkipVerify != nil {
+		p.SkipVerify = in.SkipVerify
+	} else if !existing {
+		p.SkipVerify = new(bool)
+	}
+	if in.CA != nil {
+		p.CA = strings.TrimSpace(*in.CA)
+		if len(p.CA) > 4095 || strings.ContainsAny(p.CA, "\r\n\x00#") || validateConfigEdit("vpn-tls-ca", p.CA) != nil {
+			return nil, nil, errors.New("VPN CA 文件路径无效")
+		}
 	}
 	p.Server = strings.TrimSpace(in.Server)
 	p.Network = strings.TrimSpace(in.Network)

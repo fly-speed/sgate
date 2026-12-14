@@ -585,7 +585,7 @@ header h1 {
 :is(#vpn-wizard-fields, #vpn-wizard-server-fields) input[type="file"] {
   padding: 8px;
 }
-#vpn-wizard-fields .vpn-wizard-checkbox {
+:is(#vpn-wizard-fields, #vpn-wizard-server-fields) .vpn-wizard-checkbox {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
 }
@@ -671,11 +671,6 @@ header h1 {
   .vpn-wizard-file-field {
     grid-row: span 3;
     grid-template-rows: subgrid;
-  }
-  #vpn-wizard-fields.vpn-wizard-ca-hidden > .vpn-wizard-file-field:not([hidden]) {
-    grid-column: 1 / -1;
-    grid-row: auto;
-    grid-template-rows: none;
   }
   .vpn-wizard-file-field > small {
     grid-row: 3;
@@ -1870,3 +1865,18 @@ main:has(> #overview:not([hidden])) > footer {
 #wizard-profile { width: 100%; min-width: 0; height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: white; color: inherit; font: inherit; }
 #wizard-profile-add { min-height: 44px; }
 #wizard-profile-details { background: #eff9f6; color: #087a68; padding: 12px; border-radius: 8px; overflow-wrap: anywhere; }
+
+#vpn-wizard-server-fields .vpn-wizard-verification { grid-column: 1 / -1; }
+.profile-trust {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  align-items: end;
+  min-width: 0;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+#profile-form #profile-verification { grid-column: 1 / -1; display: flex; align-items: center; }
+#profile-form #profile-skip { width: auto; }

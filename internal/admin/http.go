@@ -121,6 +121,8 @@ func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		h.clientKey(w, r)
 	case r.URL.Path == "/api/vpn-profiles" && (r.Method == "GET" || r.Method == "POST"):
 		h.vpnProfiles(w, r)
+	case r.URL.Path == "/api/vpn-certificate" && r.Method == "POST":
+		h.vpnCertificate(w, r)
 	case r.URL.Path == "/api/vpn-client-file" && r.Method == "POST":
 		h.importVPNClientFile(w, r)
 	case r.URL.Path == "/api/vpn-mesh-probe" && r.Method == "POST":
@@ -692,7 +694,7 @@ func (h *Handler) putConfig(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, "无效的服务器操作")
 			return
 		}
-		profileFields, profiles, e = h.resolveVPNProfile(current, input.Profile)
+		profileFields, profiles, e = h.resolveVPNProfile(current, input.Profile, input.Fields)
 		if e != nil {
 			problem(w, 409, e.Error())
 			return

@@ -206,20 +206,20 @@ func TestVPNWizardSavedProfile(t *testing.T) {
 		return object(t, w)
 	}
 	rev := list()["revision"]
-	add := map[string]any{"revision": rev, "action": "add", "name": "B", "server": "tcp://b.example:8444/vpn", "network": "10.88.0.0/16", "key": key, "username": "alice", "password": password}
+	add := map[string]any{"ca": "b.pem", "skip_verify": false, "revision": rev, "action": "add", "name": "B", "server": "tcp://b.example:8444/vpn", "network": "10.88.0.0/16", "key": key, "username": "alice", "password": password}
 	id := object(t, request(h, "POST", endpoint, add, cookie, csrf, ""))["id"]
 	data := list()
 	b := data["items"].([]any)[1].(map[string]any)
-	if id == nil || b["id"] != id || b["username"] != "alice" || b["active"] != false {
+	if b["ca"] != "b.pem" || b["skip_verify"] != false || id == nil || b["id"] != id || b["username"] != "alice" || b["active"] != false {
 		t.Fatal("new server not synced")
 	}
 	ref := map[string]any{"id": id, "revision": rev}
-	body := map[string]any{"profile": ref, "fields": map[string]string{"vpn-server": "tcp://wrong.example:8444/vpn"}}
+	body := map[string]any{"profile": ref, "fields": map[string]string{"vpn-tls-ca": "wrong.pem", "vpn-tls-skip-verify": "true", "vpn-server": "tcp://wrong.example:8444/vpn"}}
 	tested := false
 	h.view.TestVPN = func(_ context.Context, f map[string]string) (vpn.ProbeResult, error) {
 		k, e := os.ReadFile(f["vpn-key-file"])
 		a, err := tunnel.LoadAccounts(f["vpn-credentials-file"])
-		if e != nil || strings.TrimSpace(string(k)) != key || err != nil || len(a) != 1 || a[0].Username != "alice" || a[0].Password != password || f["vpn-server"] != add["server"] || f["vpn-network"] != add["network"] {
+		if f["vpn-tls-ca"] != "b.pem" || f["vpn-tls-skip-verify"] != "false" || e != nil || strings.TrimSpace(string(k)) != key || err != nil || len(a) != 1 || a[0].Username != "alice" || a[0].Password != password || f["vpn-server"] != add["server"] || f["vpn-network"] != add["network"] {
 			t.Fatal("wrong server credentials")
 		}
 		tested = true
@@ -343,5 +343,14 @@ func TestVPNProfileEditAndProbe(t *testing.T) {
 	}
 	if a, e := s.account(p); e != nil || a.Password != "original" {
 		t.Fatal("overwrote original credentials")
+	}
+}
+
+func TestProfileTrustWithP2P(t *testing.T) {
+	skip := true
+	p := vpnProfile{CA: "private.pem", Server: "quic://vpn.example:8444", SkipVerify: &skip}
+	config := []byte("vpn-peer-mode = auto\n")
+	if p.effectiveEdits(config, nil)["vpn-tls-skip-verify"] != "false" || p.effectiveEdits(config, map[string]string{"vpn-peer-mode": "relay"})["vpn-tls-skip-verify"] != "true" || !skip {
+		t.Fatal("P2P trust leaked into relay mode")
 	}
 }

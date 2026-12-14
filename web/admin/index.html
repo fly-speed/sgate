@@ -295,7 +295,7 @@
         <section id="vpn-profiles" class="tab" hidden>
           <div class="section-heading">
             <div><h2 data-i18n="VPN 服务器">VPN 服务器</h2>
-              <p class="muted" data-i18n="每台服务器独立保存地址、VPN 子网、共享密钥和账号。其他 VPN 参数共用，同时只连接一台服务器。">每台服务器独立保存地址、VPN 子网、共享密钥和账号。其他 VPN 参数共用，同时只连接一台服务器。</p>
+              <p class="muted" data-i18n="每台服务器独立保存地址、VPN 子网、共享密钥、账号和证书设置。其他 VPN 参数共用，同时只连接一台服务器。">每台服务器独立保存地址、VPN 子网、共享密钥、账号和证书设置。其他 VPN 参数共用，同时只连接一台服务器。</p>
             </div>
             <button type="button" class="secondary" id="profile-refresh" data-i18n="刷新列表">刷新列表</button>
           </div>
@@ -310,6 +310,14 @@
             <label><span data-i18n="从文件填入共享密钥">从文件填入共享密钥</span><input id="profile-file" type="file"></label>
             <label><span data-i18n="用户名（可选）">用户名（可选）</span><input id="profile-user" maxlength="128"></label>
             <label><span data-i18n="密码（可选）">密码（可选）</span><input id="profile-password" type="password" autocomplete="new-password" maxlength="1024"></label>
+            <fieldset class="profile-trust">
+              <legend data-i18n="服务端证书">服务端证书</legend>
+              <label id="profile-verification"><input id="profile-skip" type="checkbox"><span data-i18n="跳过主连接证书校验">跳过主连接证书校验</span></label>
+              <small class="muted" data-i18n="系统已信任时留空即可。私有证书可上传 CA 或核对指纹。P2P 始终校验控制连接。">系统已信任时留空即可。私有证书可上传 CA 或核对指纹。P2P 始终校验控制连接。</small>
+              <label><span data-i18n="自定义 CA 证书文件">自定义 CA 证书文件</span><input id="profile-ca" spellcheck="false"></label>
+              <label><span data-i18n="上传 CA 证书">上传 CA 证书</span><input id="profile-ca-file" type="file" accept=".pem,.crt,.cer"></label>
+              <button class="secondary" type="button" id="profile-pin" data-i18n="获取并核对证书指纹">获取并核对证书指纹</button>
+            </fieldset>
             <small class="muted" id="profile-hint"></small>
             <div class="profile-actions">
               <button id="profile-test" class="secondary" type="button" data-i18n="测试连接">测试连接</button>

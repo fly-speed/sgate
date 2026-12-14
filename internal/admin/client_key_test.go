@@ -230,3 +230,39 @@ func TestVPNServerCertificateMetadataOnlyDisplaysExistingFiles(t *testing.T) {
 	paths["vpn-tls-key"] = dir
 	check("", "")
 }
+
+func TestVPNCertificatePreviewAndPin(t *testing.T) {
+	h, cfg := adminFixture(t)
+	h.view.Role = "client"
+	cookie, csrf := setupAccount(t, h, cfg)
+	seed := httptest.NewTLSServer(nil)
+	defer seed.Close()
+	input := map[string]string{"server": "tcp://" + seed.Listener.Addr().String() + "/vpn"}
+	const endpoint = "/api/vpn-certificate"
+	if request(h, "POST", endpoint, input, cookie, "", "").Code != 403 {
+		t.Fatal("missing CSRF check")
+	}
+	before, err := os.ReadFile(h.view.AppConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := request(h, "POST", endpoint, input, cookie, csrf, "")
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	cert := object(t, w)
+	if len(cert["fingerprint"].(string)) != 64 {
+		t.Fatal("invalid fingerprint")
+	}
+	w = request(h, "POST", "/api/vpn-client-file", map[string]any{"kind": "pin", "content": cert["content"]}, cookie, csrf, "")
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	data, err := os.ReadFile(object(t, w)["path"].(string))
+	if err != nil || !strings.Contains(string(data), cert["content"].(string)) {
+		t.Fatal("pin not saved")
+	}
+	if after, err := os.ReadFile(h.view.AppConfigPath); err != nil || string(before) != string(after) {
+		t.Fatal("preview or pin changed running config")
+	}
+}

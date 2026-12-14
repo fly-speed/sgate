@@ -3,6 +3,18 @@
 // UI translations only: editable values and protocol/configuration keys are never translated.
 const sgateI18n = (() => {
   const messages = {
+    "如需配置信任，请返回第二步。": "Return to step 2 to configure trust.",
+    "获取并核对证书指纹": "Fetch and check fingerprint",
+    "服务端证书": "Server certificate",
+    "跳过主连接证书校验": "Skip primary connection certificate verification",
+    "校验服务端证书": "Verify server certificate",
+    "UDP 控制连接校验证书": "Verified UDP control connection",
+    "系统已信任时留空即可。私有证书可上传 CA 或核对指纹。P2P 始终校验控制连接。": "Leave blank for system trust. For private certificates, upload a CA or check the fingerprint. P2P always verifies the control connection.",
+    "请通过可信渠道与管理员核对指纹。确认后仅信任此证书，更换证书需重新确认。": "Check this fingerprint with your administrator over a trusted channel. Only this certificate will be trusted. Confirm again after replacement.",
+    "无法获取证书，请检查 TLS 服务、地址与证书有效期。": "Could not retrieve the certificate. Check the TLS service, hostname or IP, and certificate validity.",
+    "VPN CA 文件路径无效": "Invalid VPN CA file path",
+    "无效的服务端证书": "Invalid server certificate",
+
     "编辑": "Edit",
     "编辑 VPN 服务器": "Edit VPN server",
     "保存修改": "Save changes",
@@ -24,7 +36,7 @@ const sgateI18n = (() => {
     "VPN 子网不一致，请将 vpn-network 改为": "VPN subnet mismatch. Set vpn-network to",
     "请填写规范的 IPv4 VPN 子网（/16 至 /30）": "Enter an IPv4 VPN network address with a prefix from /16 to /30.",
     "VPN 服务器": "VPN servers",
-    "每台服务器独立保存地址、VPN 子网、共享密钥和账号。其他 VPN 参数共用，同时只连接一台服务器。": "Each server has its own address, VPN subnet, shared key and account. All other VPN settings are shared. Only one server can be connected at a time.",
+    "每台服务器独立保存地址、VPN 子网、共享密钥、账号和证书设置。其他 VPN 参数共用，同时只连接一台服务器。": "Each server has its own address, VPN subnet, shared key, account and certificate settings. All other VPN settings are shared. Only one server can be connected at a time.",
     "添加 VPN 服务器": "Add VPN server",
     "服务器名称": "Server name",
     "共享密钥": "Shared key",

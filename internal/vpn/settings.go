@@ -400,11 +400,13 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 				if e != nil {
 					return nil, invalidFields("VPN CA 文件无法读取："+e.Error(), "vpn-mode", "vpn-tls-ca")
 				}
-				if !roots.AppendCertsFromPEM(b) {
+				if !installVPNTrust(p.Config.TLS, roots, b) {
 					return nil, invalidFields("VPN CA 文件中没有有效的 PEM 证书。", "vpn-mode", "vpn-tls-ca")
 				}
 			}
-			p.Config.TLS.RootCAs = roots
+			if p.Config.TLS.RootCAs == nil {
+				p.Config.TLS.RootCAs = roots
+			}
 		}
 		if raw := get("vpn-routes"); raw != "" {
 			for _, r := range strings.Split(raw, ",") {

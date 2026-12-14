@@ -2552,7 +2552,7 @@ test("VPN wizard imports pasted and uploaded keys and adapts CA guidance to UDP"
     address.value = "udp://vpn.example.com:8445/vpn";
     address.listeners.input();
   `, context);
-  assert.equal(imports.get("ca").panel.hidden, true);
+  assert.equal(imports.get("ca").panel.hidden, false);
   assert.match(vm.runInContext('vpnWizard.fields.get("vpn-tls-ca").help.textContent',context), /无需 CA/);
 });
 
@@ -2571,7 +2571,7 @@ test("UDP P2P wizard keeps verified-control CA import available", async () => {
     const mode=vpnWizard.fields.get("vpn-peer-mode").input;
     const ca=vpnWizard.fields.get("vpn-tls-ca");
   `,context);
-  assert.equal(vm.runInContext('vpnWizard.imports.get("ca").panel.hidden',context),true);
+  assert.equal(vm.runInContext('vpnWizard.imports.get("ca").panel.hidden',context),false);
   vm.runInContext('mode.value="auto";mode.listeners.input()',context);
   assert.equal(vm.runInContext('vpnWizard.imports.get("ca").panel.hidden',context),false);
   assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-peer-interface").row.hidden',context),false);
@@ -2579,7 +2579,7 @@ test("UDP P2P wizard keeps verified-control CA import available", async () => {
   assert.match(vm.runInContext('ca.row.children[2].textContent',context),/始终校验/);
   assert.equal(vm.runInContext('ca.input.value',context),"/client/p2p-ca.pem");
   vm.runInContext('mode.value="relay";mode.listeners.input()',context);
-  assert.equal(vm.runInContext('vpnWizard.imports.get("ca").panel.hidden',context),true);
+  assert.equal(vm.runInContext('vpnWizard.imports.get("ca").panel.hidden',context),false);
   assert.equal(vm.runInContext('ca.input.value',context),"/client/p2p-ca.pem");
 });
 
@@ -4704,13 +4704,19 @@ test("client P2P is a separate step and skip disables saved auto without saving 
     };
     const click = id => elements.get("vpn-wizard-" + id).listeners.click();
     assert.equal(elements.get("vpn-wizard-p2p").hidden,true);
-    assert.equal(vm.runInContext('vpnWizardFieldStep("vpn-tls-ca")',context),transport === "udp" ? 2 : 0);
+    assert.equal(vm.runInContext('vpnWizardFieldStep("vpn-tls-ca")',context),1);
+    assert.equal(vm.runInContext('vpnWizardFieldStep("vpn-tls-skip-verify")',context),1);
     await click("next");
+    const caFile = vm.runInContext('vpnWizard.imports.get("ca").file',context);
+    caFile.value = "pending.pem";
+    await click("next");
+    assert.equal(vm.runInContext('vpnWizard.step', context),1);
+    caFile.value = "";
     await click("next");
     assert.equal(elements.get("vpn-wizard-p2p").hidden,false);
     assert.equal(elements.get("vpn-wizard-skip").hidden,false);
     vm.runInContext('vpnWizard.fields.get("vpn-ice-servers-file").input.value="draft.json"',context);
-    if (transport === "udp") vm.runInContext('vpnWizard.imports.get("ca").file.value="pending.pem"',context);
+    assert.equal(vm.runInContext('$("vpn-wizard-server-fields").children.includes(vpnWizard.fields.get("vpn-tls-ca").row)', context), true);
     await click("skip");
     assert.equal(elements.get("vpn-wizard-finish").hidden,false);
     assert.equal(calls.length,2);
@@ -4759,7 +4765,7 @@ test("client server list saves independent credentials and switches by ID only",
       if (input.action === "test") return {ok:false,stage:"auth",error:"VPN network mismatch; expected vpn-network=10.99.0.0/16"};
       return {ok:true};
     }
-    return {revision:"v1",network:"10.77.0.0/16", items:[{name:"B",network:"10.88.0.0/16",id:"id-b",server:"quic://b:8444/vpn",account:true,username:"alice"}]};
+    return {revision:"v1",network:"10.77.0.0/16", items:[{name:"B",network:"10.88.0.0/16",id:"id-b",server:"quic://b:8444/vpn",ca:"b.pem",account:true,username:"alice"}]};
   };
   context.window.confirm = () => true;
   vm.runInContext('state={role:"client",authenticated:true};updateNavigationRole("client");loadConfig=async()=>{}',context);
@@ -4805,7 +4811,7 @@ test("client server list saves independent credentials and switches by ID only",
   assert.equal(calls[3].action,"test");
   assert.equal(calls[3].id,"id-b");
   await el("form").listeners.submit({preventDefault(){}});
-  assert.deepEqual(calls[4],{action:"edit",revision:"v1",id:"id-b",name:"B",server:"quic://b:8444/vpn",network:"10.77.0.0/24",username:"alice",password:"",key:""});
+  assert.deepEqual(calls[4],{action:"edit",ca:"b.pem",skip_verify:false,revision:"v1",id:"id-b",name:"B",server:"quic://b:8444/vpn",network:"10.77.0.0/24",username:"alice",password:"",key:""});
   assert.equal(el("key").required,true);
   actions[0].listeners.click();
   el("key").value="ab".repeat(32);
@@ -4870,13 +4876,15 @@ test("client wizard selects saved VPN servers and shares additions with the serv
     {key:"vpn-server",value:"tcp://a.example:8444/vpn",validation:{type:"vpn-url"}},
     {key:"vpn-network",value:"10.77.0.0/16"},
     {key:"vpn-key-file",value:"a.key"},
+    {key:"vpn-tls-ca",value:"a.pem"},
+    {key:"vpn-tls-skip-verify",value:"true",validation:{type:"boolean",choices:["true","false"]}},
     {key:"vpn-peer-mode",value:"relay",validation:{choices:["relay","auto"]}},
   ];
   const run = code => vm.runInContext(code,context);
   const click = id => el("vpn-wizard-"+id).listeners.click();
   const items = [
     {id:"a",name:"A",active:true,server:"tcp://a.example:8444/vpn",network:"10.77.0.0/16"},
-    {id:"b",name:"B",server:"tcp://b.example:8444/vpn",network:"10.88.0.0/16",account:true,username:"alice"},
+    {id:"b",name:"B",ca:"b.pem",skip_verify:false,server:"tcp://b.example:8444/vpn",network:"10.88.0.0/16",account:true,username:"alice"},
   ];
   const calls = [];
   context.api = async (path,options) => {
@@ -4898,12 +4906,17 @@ test("client wizard selects saved VPN servers and shares additions with the serv
   assert.equal(run('vpnWizard.fields.get("vpn-server").input.value'),items[1].server);
   assert.equal(run('vpnWizard.fields.get("vpn-network").input.value'),items[1].network);
   assert.equal(run('vpnWizard.fields.get("vpn-key-file").row.hidden'),true);
+  assert.equal(run('vpnWizard.fields.get("vpn-tls-ca").input.value'),"b.pem");
+  assert.equal(run('vpnWizard.fields.get("vpn-tls-skip-verify").input.checked'),false);
+  assert.equal(run('vpnWizard.fields.get("vpn-tls-skip-verify").input.disabled'),true);
   assert.match(el("wizard-profile-details").textContent,/alice/);
   await run('vpnWizard.addressTest.button.listeners.click()');
   assert.deepEqual(calls,[["vpn-test",{profile:{id:"b",revision:"p2"},fields:{"vpn-peer-mode":"relay"}}]]);
   select.value = "";
   select.listeners.change();
   assert.equal(run('vpnWizard.fields.get("vpn-server").input.value'),items[0].server);
+  assert.equal(run('vpnWizard.fields.get("vpn-tls-ca").input.value'),"a.pem");
+  assert.equal(run('vpnWizard.fields.get("vpn-tls-skip-verify").input.checked'),true);
   el("wizard-profile-add").listeners.click();
   await click("next");
   assert.equal(run("vpnWizard.step"),1);
@@ -4978,4 +4991,29 @@ test("VPN HTTP rejections remain visible and are not replayed", async () => {
   vm.runInContext('renderVPNControls({role:"client",enabled:true,state:"stopped"})',context);
   assert.equal(elements.get("notice").textContent,"Rejected");
   assert.deepEqual(calls,["vpn-start"]);
+});
+
+test("VPN fingerprint requires confirmation before saving a pin and never sends credentials", async () => {
+  const {context} = await page();
+  const el = id => context.document.getElementById("profile-" + id);
+  context.document.getElementById("vpn-profiles").querySelectorAll = () => [];
+  el("server").value = "quic://vpn.example:8444/vpn";
+  el("skip").checked = true;
+  el("key").value = "ab".repeat(32);
+  el("ca").value = "existing.pem";
+  const calls = [];
+  context.api = async (path, options) => {
+    calls.push([path, JSON.parse(options.body)]);
+    return path === "vpn-certificate" ? {fingerprint:"ab".repeat(32), content:"PEM"} : {path:"pin.pem"};
+  };
+  context.window.confirm = () => false;
+  await el("pin").listeners.click();
+  assert.deepEqual(calls, [["vpn-certificate", {server:el("server").value}]]);
+  assert.equal(el("ca").value, "existing.pem");
+  assert.equal(el("skip").checked, true);
+  context.window.confirm = text => text.includes("AB:AB") && text.includes(el("server").value);
+  await el("pin").listeners.click();
+  assert.deepEqual(calls[2], ["vpn-client-file", {kind:"pin",content:"PEM"}]);
+  assert.equal(el("ca").value, "pin.pem");
+  assert.equal(el("skip").checked, false);
 });

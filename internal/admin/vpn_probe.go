@@ -43,7 +43,7 @@ func (h *Handler) testVPN(w http.ResponseWriter, r *http.Request) {
 			problem(w, 500, "无法读取 VPN 配置")
 			return
 		}
-		edits, _, err := h.resolveVPNProfile(current, input.Profile)
+		edits, _, err := h.resolveVPNProfile(current, input.Profile, input.Fields)
 		h.mu.Unlock()
 		if err != nil {
 			problem(w, 409, err.Error())

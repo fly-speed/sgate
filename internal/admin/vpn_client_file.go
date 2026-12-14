@@ -1,15 +1,18 @@
 package admin
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/hex"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"sgate/internal/configfile"
 	"sgate/internal/tunnel"
+	"sgate/internal/vpn"
 )
 
 const maxVPNCAFile = 256 << 10
@@ -39,6 +42,14 @@ func (h *Handler) importVPNClientFile(w http.ResponseWriter, r *http.Request) {
 		data = append(hex.AppendEncode(nil, key), '\n')
 		defer clear(data)
 		pattern = "vpn-client-*.key"
+	case "pin":
+		var e error
+		data, e = vpn.PinnedServerPEM([]byte(input.Content))
+		if e != nil || len(data) > maxVPNCAFile {
+			problem(w, 400, "无效的服务端证书")
+			return
+		}
+		pattern = "vpn-pin-*.pem"
 	case "ca":
 		data = []byte(input.Content)
 		if len(data) > maxVPNCAFile || !x509.NewCertPool().AppendCertsFromPEM(data) {
@@ -87,4 +98,41 @@ func (h *Handler) importVPNClientFile(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	reply(w, 200, map[string]string{"path": f.Name()})
+}
+
+func (h *Handler) vpnCertificate(w http.ResponseWriter, r *http.Request) {
+	if h.view.Role != "client" {
+		problem(w, 404, "仅客户端支持导入 VPN 文件")
+		return
+	}
+	var in struct{ Server string }
+	if !decode(w, r, &in, 4096) {
+		return
+	}
+	h.mu.Lock()
+	ok := h.authorizeMutation(w, r)
+	h.mu.Unlock()
+	if !ok {
+		return
+	}
+	if validateConfigEdit("vpn-server", in.Server) != nil || len(in.Server) > 2048 {
+		problem(w, 400, "VPN 服务器地址无效")
+		return
+	}
+	select {
+	case h.probeGate <- struct{}{}:
+		defer func() { <-h.probeGate }()
+	default:
+		problem(w, 429, "正在进行的连接测试过多，请稍后重试")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	fingerprint, content, err := vpn.FetchServerCertificate(ctx, in.Server)
+	if err != nil {
+		problem(w, 400, "无法获取证书，请检查 TLS 服务、地址与证书有效期。")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	reply(w, 200, map[string]string{"fingerprint": fingerprint, "content": content})
 }
