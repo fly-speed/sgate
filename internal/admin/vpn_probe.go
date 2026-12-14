@@ -15,7 +15,8 @@ func (h *Handler) testVPN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Fields map[string]string `json:"fields"`
+		Profile *vpnProfileRef    `json:"profile"`
+		Fields  map[string]string `json:"fields"`
 	}
 	if !decode(w, r, &input, 16<<10) {
 		return
@@ -32,6 +33,27 @@ func (h *Handler) testVPN(w http.ResponseWriter, r *http.Request) {
 		if len(value) > 4095 || strings.ContainsAny(value, "\r\n\x00") {
 			problem(w, 400, "VPN 测试参数过长或包含无效字符")
 			return
+		}
+	}
+	if input.Profile != nil {
+		h.mu.Lock()
+		current, err := regularRead(h.view.AppConfigPath, 1<<20)
+		if err != nil {
+			h.mu.Unlock()
+			problem(w, 500, "无法读取 VPN 配置")
+			return
+		}
+		edits, _, err := h.resolveVPNProfile(current, input.Profile)
+		h.mu.Unlock()
+		if err != nil {
+			problem(w, 409, err.Error())
+			return
+		}
+		if input.Fields == nil {
+			input.Fields = map[string]string{}
+		}
+		for key, value := range edits {
+			input.Fields[key] = value
 		}
 	}
 	h.runVPNProbe(w, r, input.Fields, nil)

@@ -2338,6 +2338,7 @@ test("client VPN wizard tests and applies its own settings after saving optional
   const account = {path:"credentials.json", revision:"account-v1", accounts:[]};
   context.api = async (path, options) => {
     calls.push([path, options ? JSON.parse(options.body) : null]);
+    if (path === "vpn-profiles") return {items:[]};
     if (!options) return account;
     if (path === "vpn-accounts") return {
       ...account, accounts:[{username:"alice"}], config_changed:true, config_value:account.path,
@@ -2371,8 +2372,10 @@ test("client VPN wizard tests and applies its own settings after saving optional
   await elements.get("vpn-wizard-apply").listeners.click();
   const fields = {"vpn-mode":"only", "vpn-server":"quic://vpn.example.com:8444/vpn"};
   assert.deepEqual(calls, [
+    ["vpn-profiles", null],
     ["vpn-accounts", null],
     ["vpn-accounts", {action:"save", username:"alice", password:"private", revision:"account-v1"}],
+    ["vpn-profiles", null],
     ["vpn-test", {fields}],
     ["config", {fields, revision:"config-v2", apply:true}],
   ]);
@@ -2521,7 +2524,7 @@ test("VPN wizard imports pasted and uploaded keys and adapts CA guidance to UDP"
   const imports = vm.runInContext("vpnWizard.imports", context);
   const key = imports.get("key");
   assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-key-file").input.type', context), "hidden");
-  const keyHeading = elements.get("vpn-wizard-fields").children[1].children[0];
+  const keyHeading = elements.get("vpn-wizard-server-fields").children[1].children[0];
   assert.ok(keyHeading.children.includes(key.method));
   assert.ok(!key.panel.children.includes(key.method));
   const calls = [];
@@ -3284,8 +3287,9 @@ test("client wizard address button probes draft settings inline without saving o
   {key:"vpn-mode",value:"only",validation:{choices:["disabled","both","only"]}},
   {key:"vpn-server",value:"udp://old.example:8445/vpn",validation:{type:"vpn-url"}},
   {key:"vpn-key-file",value:"shared.key"},
+  {key:"vpn-network",value:"10.77.0.0/16"},
  ];
- vm.runInContext('state={authenticated:true,role:"client"};revision="v1";renderConfigFields(wizardFields,{},"client");openVPNWizard()',context);
+ vm.runInContext('state={authenticated:true,role:"client"};revision="v1";renderConfigFields(wizardFields,{},"client");openVPNWizard();showVPNWizardStep(1);vpnWizard.fields.get("vpn-network").input.value="10.88.0.0/16"',context);
  const calls=[];let finish;
  context.api=async(path,options)=>{
   calls.push([path,JSON.parse(options.body)]);
@@ -3298,10 +3302,10 @@ test("client wizard address button probes draft settings inline without saving o
  await vm.runInContext('runVPNWizard("address-test")',context);
  assert.equal(calls.length,1);
  finish({ok:true,stage:"datagram",elapsed_ms:7});await pending;
- assert.equal(vm.runInContext('vpnWizard.step',context),0);
+ assert.equal(vm.runInContext('vpnWizard.step',context),1);
  assert.equal(vm.runInContext('vpnWizard.addressTest.button.disabled',context),false);
  assert.match(vm.runInContext('vpnWizard.addressTest.result.textContent',context),/VPN 测试成功/);
- assert.deepEqual(calls,[["vpn-test",{fields:{"vpn-server":"quic://new.example:8444/vpn"}}]]);
+ assert.deepEqual(calls,[["vpn-test",{fields:{"vpn-server":"quic://new.example:8444/vpn","vpn-network":"10.88.0.0/16"}}]]);
  assert.equal(vm.runInContext('configInputs.find(e=>e.key==="vpn-server").original',context),"udp://old.example:8445/vpn");
  context.api=async()=>({ok:false,stage:"tls",error:"certificate signed by unknown authority",elapsed_ms:3});
  await vm.runInContext('vpnWizard.addressTest.button.listeners.click()',context);
@@ -3336,7 +3340,7 @@ test("client/server parameter descriptions and VPN wizard help switch languages 
         if(lang==="en") assert.doesNotMatch(description,/\p{Script=Han}/u);
         else assert.match(description,/\p{Script=Han}/u);
       }
-      const help = elements.get("vpn-wizard-fields").children.flatMap(item=>[item,...(item.children||[])]);
+      const help = elements.get(role === "client" ? "vpn-wizard-server-fields" : "vpn-wizard-fields").children.flatMap(item=>[item,...(item.children||[])]);
       const text = vm.runInContext('vpnWizard.fields.get("vpn-network").input["aria-describedby"]',context);
       assert.ok(text.split(" ").includes("vpn-wizard-help-vpn-network"));
       // The wizard's actual help is bound through localText, as are parameter rows.
@@ -4693,6 +4697,7 @@ test("client P2P is a separate step and skip disables saved auto without saving 
     const calls = [];
     context.api = async (path, options) => {
       calls.push([path,options ? JSON.parse(options.body) : null]);
+      if (path === "vpn-profiles") return {items:[]};
       if (path === "vpn-accounts") return {accounts:[]};
       if (path === "vpn-test") return {ok:true,stage:"datagram",elapsed_ms:10};
       return {revision:"next",applied:true};
@@ -4708,11 +4713,11 @@ test("client P2P is a separate step and skip disables saved auto without saving 
     if (transport === "udp") vm.runInContext('vpnWizard.imports.get("ca").file.value="pending.pem"',context);
     await click("skip");
     assert.equal(elements.get("vpn-wizard-finish").hidden,false);
-    assert.equal(calls.length,1);
+    assert.equal(calls.length,2);
     await click("test");
     await click("apply");
     const fields = {"vpn-peer-mode":"relay"};
-    assert.deepEqual(calls,[["vpn-accounts",null],["vpn-test",{fields}],["config",{fields,revision:"cfg",apply:true}]]);
+    assert.deepEqual(calls,[["vpn-profiles",null],["vpn-accounts",null],["vpn-test",{fields}],["config",{fields,revision:"cfg",apply:true}]]);
   }
 });
 
@@ -4754,7 +4759,7 @@ test("client server list saves independent credentials and switches by ID only",
       if (input.action === "test") return {ok:false,stage:"auth",error:"VPN network mismatch; expected vpn-network=10.99.0.0/16"};
       return {ok:true};
     }
-    return {revision:"v1",network:"10.77.0.0/16", items:[{name:"B",network:"10.88.0.0/16",id:"id-b",server:"quic://b:8444/vpn",account:true}]};
+    return {revision:"v1",network:"10.77.0.0/16", items:[{name:"B",network:"10.88.0.0/16",id:"id-b",server:"quic://b:8444/vpn",account:true,username:"alice"}]};
   };
   context.window.confirm = () => true;
   vm.runInContext('state={role:"client",authenticated:true};updateNavigationRole("client");loadConfig=async()=>{}',context);
@@ -4785,8 +4790,192 @@ test("client server list saves independent credentials and switches by ID only",
   assert.equal(calls[0].username,"alice");
   assert.equal(el("password").value,"");
   assert.equal(el("key").value,"");
-  await el("list").children[0].children[1].listeners.click();
+  await el("list").children[0].children[1].children[2].listeners.click();
   assert.deepEqual(calls[1],{action:"select",revision:"v1",id:"id-b"});
+  const actions = el("list").children[0].children[1].children;
+  await actions[1].listeners.click();
+  assert.deepEqual(calls[2],{action:"test",revision:"v1",id:"id-b"});
+  actions[0].listeners.click();
+  assert.equal(el("user").value,"alice");
+  assert.equal(el("server").value,"quic://b:8444/vpn");
+  assert.equal(el("network").value,"10.88.0.0/16");
+  assert.equal(el("key").required,false);
+  el("network").value="10.77.0.0/24";
+  await el("test").listeners.click();
+  assert.equal(calls[3].action,"test");
+  assert.equal(calls[3].id,"id-b");
+  await el("form").listeners.submit({preventDefault(){}});
+  assert.deepEqual(calls[4],{action:"edit",revision:"v1",id:"id-b",name:"B",server:"quic://b:8444/vpn",network:"10.77.0.0/24",username:"alice",password:"",key:""});
+  assert.equal(el("key").required,true);
+  actions[0].listeners.click();
+  el("key").value="ab".repeat(32);
+  el("cancel").listeners.click();
+  assert.equal(el("key").value,"");
+  assert.equal(el("cancel").hidden,true);
   vm.runInContext('updateNavigationRole("server")',context);
   assert.equal(elements.get("vpn-profiles-nav").hidden,true);
+});
+
+test("client wizard groups server, subnet and shared key with credentials and validates on step two", async () => {
+  const {context,elements} = await page();
+  elements.get("vpn-wizard").querySelectorAll = () => [];
+  context.options = [
+    {key:"vpn-mode",value:"only",validation:{choices:["disabled","both","only"]}},
+    {key:"vpn-server",value:"",validation:{type:"vpn-url"}},
+    {key:"vpn-network",value:"10.77.0.0/16"},
+    {key:"vpn-key-file",value:"shared.key"},
+    {key:"vpn-peer-mode",value:"relay",validation:{choices:["relay","auto"]}},
+  ];
+  const run = code => vm.runInContext(code,context);
+  const click = id => elements.get("vpn-wizard-"+id).listeners.click();
+  const calls = [];
+  context.api = async path => { calls.push(path); if (path === "vpn-profiles") return {items:[]}; return {accounts:[],path:"account.json"}; };
+  run('state={authenticated:true,role:"client"};renderConfigFields(options,{},"client");openVPNWizard()');
+  for (const key of ["vpn-server","vpn-network","vpn-key-file"]) {
+    const row = run('vpnWizard.fields.get("'+key+'").row');
+    assert.ok(elements.get("vpn-wizard-server-fields").children.includes(row));
+    assert.ok(!elements.get("vpn-wizard-fields").children.includes(row));
+  }
+  await click("next");
+  assert.equal(run("vpnWizard.step"),1);
+  assert.match(elements.get("vpn-wizard-step").textContent,/VPN 服务器与账号/);
+  await click("next");
+  assert.equal(run("vpnWizard.step"),1);
+  assert.equal(run('vpnWizard.fields.get("vpn-server").input.focused'),true);
+  run('vpnWizard.fields.get("vpn-server").input.value="udp://vpn.example:8445/vpn";vpnWizard.fields.get("vpn-network").input.value="10.88.2.1/16"');
+  await click("next");
+  assert.equal(run('vpnWizard.fields.get("vpn-network").input.focused'),true);
+  run('vpnWizard.fields.get("vpn-network").input.value="10.88.0.0/16";vpnWizard.imports.get("key").secret.value="ab".repeat(32)');
+  elements.get("vpn-wizard-user").value = "alice";
+  click("back");
+  await click("next");
+  assert.equal(elements.get("vpn-wizard-user").value,"alice");
+  await run('vpnWizard.addressTest.button.listeners.click()');
+  assert.match(run('vpnWizard.addressTest.result.textContent'),/请先保存输入的 VPN 凭据/);
+  await click("next");
+  assert.match(elements.get("vpn-wizard-result").textContent,/请先导入/);
+  elements.get("vpn-wizard-user").value="";
+  run('vpnWizard.imports.get("key").secret.value=""');
+  await click("next");
+  assert.equal(run("vpnWizard.step"),2);
+  assert.deepEqual(calls,["vpn-profiles","vpn-accounts"]);
+});
+
+test("client wizard selects saved VPN servers and shares additions with the server list", async () => {
+  const {context,elements} = await page();
+  const el = id => elements.get(id);
+  el("vpn-wizard").querySelectorAll = () => [];
+  context.options = [
+    {key:"vpn-mode",value:"only",validation:{choices:["disabled","both","only"]}},
+    {key:"vpn-server",value:"tcp://a.example:8444/vpn",validation:{type:"vpn-url"}},
+    {key:"vpn-network",value:"10.77.0.0/16"},
+    {key:"vpn-key-file",value:"a.key"},
+    {key:"vpn-peer-mode",value:"relay",validation:{choices:["relay","auto"]}},
+  ];
+  const run = code => vm.runInContext(code,context);
+  const click = id => el("vpn-wizard-"+id).listeners.click();
+  const items = [
+    {id:"a",name:"A",active:true,server:"tcp://a.example:8444/vpn",network:"10.77.0.0/16"},
+    {id:"b",name:"B",server:"tcp://b.example:8444/vpn",network:"10.88.0.0/16",account:true,username:"alice"},
+  ];
+  const calls = [];
+  context.api = async (path,options) => {
+    if (path === "vpn-accounts") throw new Error("current credentials unavailable");
+    if (!options) return {items:[...items],revision:"p"+items.length,network:items[0].network};
+    const body = JSON.parse(options.body);
+    calls.push([path,body]);
+    if (path === "vpn-profiles" && body.action === "add") {
+      items.push({id:"c",name:body.name,server:body.server,network:body.network});
+      return {id:"c",ok:true};
+    }
+    return {ok:true,revision:"next",applied:true};
+  };
+  run('state={authenticated:true,role:"client"};revision="cfg";renderConfigFields(options,{},"client");openVPNWizard()');
+  await click("next");
+  const select = el("wizard-profile");
+  select.value = "b";
+  select.listeners.change();
+  assert.equal(run('vpnWizard.fields.get("vpn-server").input.value'),items[1].server);
+  assert.equal(run('vpnWizard.fields.get("vpn-network").input.value'),items[1].network);
+  assert.equal(run('vpnWizard.fields.get("vpn-key-file").row.hidden'),true);
+  assert.match(el("wizard-profile-details").textContent,/alice/);
+  await run('vpnWizard.addressTest.button.listeners.click()');
+  assert.deepEqual(calls,[["vpn-test",{profile:{id:"b",revision:"p2"},fields:{"vpn-peer-mode":"relay"}}]]);
+  select.value = "";
+  select.listeners.change();
+  assert.equal(run('vpnWizard.fields.get("vpn-server").input.value'),items[0].server);
+  el("wizard-profile-add").listeners.click();
+  await click("next");
+  assert.equal(run("vpnWizard.step"),1);
+  el("profile-name").value = "C";
+  el("profile-server").value = "tcp://c.example:8444/vpn";
+  el("profile-network").value = "10.99.0.0/16";
+  el("profile-key").value = "be".repeat(32);
+  await el("profile-test").listeners.click();
+  assert.equal(items.length,2);
+  await el("profile-form").listeners.submit({preventDefault(){}});
+  assert.equal(select.value,"c");
+  assert.equal(el("profile-list").children.length,3);
+  assert.equal(el("profile-key").value,"");
+  assert.equal(calls.some(([path]) => path==="config"),false);
+  await click("next");
+  await click("skip");
+  await click("test");
+  await click("apply");
+  const profile = {id:"c",revision:"p3"};
+  assert.deepEqual(calls.slice(-2),[["vpn-test",{fields:{},profile}],["config",{fields:{},profile,apply:true,revision:"cfg"}]]);
+});
+
+test("VPN server switch reconciles lost HTTP response without a second write", async () => {
+  const {context,elements}=await page();
+  context.document.getElementById("vpn-profiles").querySelectorAll=()=>[];
+  context.window.confirm=()=>true;
+  const calls=[];
+  context.item={id:"b",name:"B",server:"tcp://b.example:8444/vpn"};
+  context.api=async(path,options)=>{
+    calls.push([path,options?.method || "GET"]);
+    if(options) throw new TypeError("NetworkError");
+    return {revision:"new",items:[{...context.item,active:true}]};
+  };
+  await vm.runInContext('state={role:"client",authenticated:true};loadConfig=async()=>{revision="updated"};runVPNProfiles("select",item)',context);
+  assert.deepEqual(calls,[["vpn-profiles","POST"],["vpn-profiles","GET"]]);
+  assert.equal(vm.runInContext("revision",context),"updated");
+  assert.match(elements.get("profile-status").textContent,/已切换/);
+});
+
+test("VPN start and stop reconcile lost responses once and follow live state", async () => {
+  const {context,elements}=await page();
+  const run=code=>vm.runInContext(code,context);
+  run('state={role:"client",authenticated:true};renderVPNControls({role:"client",enabled:true,state:"stopped"})');
+  const calls=[];
+  let current="connecting";
+  context.api=async(path,options)=>{
+    calls.push([path,options?.method||"GET"]);
+    if(options) throw new TypeError("NetworkError");
+    return {health:{vpn:{role:"client",enabled:true,state:current}}};
+  };
+  const start=run("controlVPN(true)");
+  await run('controlVPN(true);controlVPN(false);runVPNProfiles("select",{id:"b"})');
+  await start;
+  assert.match(elements.get("notice").textContent,/连接中/);
+  run('renderVPNControls({role:"client",enabled:true,state:"connected",client_ip:"10.77.3.2"})');
+  assert.match(elements.get("notice").textContent,/已连接.*10.77.3.2/);
+  await run("controlVPN(true)");
+  current="stopped";
+  await run("Promise.all([controlVPN(false),controlVPN(false)])");
+  await run("controlVPN(false)");
+  assert.match(elements.get("notice").textContent,/已停止/);
+  assert.deepEqual(calls,[["vpn-start","POST"],["stats","GET"],["vpn-stop","POST"],["stats","GET"]]);
+  run('notice("Other");renderVPNControls({role:"client",enabled:true,state:"connected"})');
+  assert.equal(elements.get("notice").textContent,"Other");
+});
+
+test("VPN HTTP rejections remain visible and are not replayed", async () => {
+  const {context,elements}=await page();
+  const calls=[];
+  context.api=async path=>{calls.push(path);throw Object.assign(new Error("Rejected"),{status:409})};
+  await vm.runInContext('renderVPNControls({role:"client",enabled:true,state:"stopped"});controlVPN(true)',context);
+  vm.runInContext('renderVPNControls({role:"client",enabled:true,state:"stopped"})',context);
+  assert.equal(elements.get("notice").textContent,"Rejected");
+  assert.deepEqual(calls,["vpn-start"]);
 });

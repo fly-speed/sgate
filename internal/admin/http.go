@@ -649,6 +649,7 @@ func (h *Handler) getConfig(w http.ResponseWriter) {
 }
 func (h *Handler) putConfig(w http.ResponseWriter, r *http.Request) {
 	var input struct {
+		Profile  *vpnProfileRef    `json:"profile"`
 		Content  string            `json:"content"`
 		Fields   map[string]string `json:"fields"`
 		Proxies  *[]proxyMapping   `json:"proxies"`
@@ -683,6 +684,25 @@ func (h *Handler) putConfig(w http.ResponseWriter, r *http.Request) {
 	if input.Revision == "" || input.Revision != h.configRevision(current) {
 		problem(w, 409, "配置已被其他操作修改，请重新加载后再编辑")
 		return
+	}
+	var profiles *vpnProfileStore
+	var profileFields map[string]string
+	if input.Profile != nil {
+		if !input.Apply || input.Content != "" || input.Proxies != nil || !vpnOnlyEdits(input.Fields) && len(input.Fields) > 0 {
+			problem(w, 400, "无效的服务器操作")
+			return
+		}
+		profileFields, profiles, e = h.resolveVPNProfile(current, input.Profile)
+		if e != nil {
+			problem(w, 409, e.Error())
+			return
+		}
+		if input.Fields == nil {
+			input.Fields = map[string]string{}
+		}
+		for key, value := range profileFields {
+			input.Fields[key] = value
+		}
 	}
 	if h.view.Role == "client" && h.vpnOnly(current) {
 		_, fileEdit := input.Fields["proxies-file"]
@@ -828,6 +848,14 @@ func (h *Handler) putConfig(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, e.Error())
 			return
 		}
+	}
+	if profiles != nil {
+		// Preserve the previous (possibly unlisted) server before changing the config.
+		if err := profiles.save(); err != nil {
+			problem(w, 500, "无法保存 VPN 服务器列表")
+			return
+		}
+		synced = profileFields
 	}
 	h.commitConfigWithVPNDraft(w, current, content, input.Apply, synced, independentVPN, mappingSave)
 }

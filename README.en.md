@@ -129,14 +129,14 @@ Configure the server first. Sign in to each web interface and select **VPN setup
 
 ### Client
 
-1. **Connection settings.** Choose the operating mode and enter the server URL, for example `udp://vpn.example.com:8445/vpn`. Use the same shared key, subnet, and MTU as the server. Server certificate verification is skipped by default. Set `vpn-tls-skip-verify = false` to verify; supply a trusted PEM certificate for a self-signed certificate or private CA.
-2. **VPN accounts.** If the server requires an account, enter its username and password and click **Save VPN credentials** before continuing. Skip this step for shared-key-only access.
+1. **Connection settings.** Choose the operating mode, match the server MTU and configure DNS. Server certificate verification is skipped by default. Set `vpn-tls-skip-verify = false` to verify; supply a trusted PEM certificate for a self-signed certificate or private CA.
+2. **VPN server and account.** Choose a saved server to load its URL and subnet and reuse its shared key and credentials. You can also select **Add VPN server**, test the settings and add the server. The wizard selects the new entry and saves it to **VPN servers** immediately, even if you later cancel. The active server stays unchanged until you apply the configuration. For manual setup, enter the server URL (for example `udp://vpn.example.com:8445/vpn`) and VPN subnet, then import the shared key. If the server requires an account, enter its username and password and click **Save VPN credentials**. For key-only access, leave the account fields blank. Use **Test** beside the URL to check the connection.
 3. **P2P NAT traversal (optional).** Clients default to server relay. Skipping turns P2P off when you save and apply, even if it was previously enabled. Enable P2P to configure the interface and ICE. This also enables server verification for QUIC, TCP and WSS. UDP verifies a separate control connection. No CA upload is needed for certificates the system already trusts.
 4. **Test and apply.** Use **Test VPN connection** to check connectivity, authentication, and echo with the current settings and saved credentials. Then choose **Save and apply VPN settings** and start the VPN from **Overview**, or choose **Save, apply, and start VPN** to start it from the wizard and see the connection status there.
 
-To use multiple servers, open **VPN configuration → VPN servers** on the client. Enter a name, URL, VPN subnet (`vpn-network`), shared key and optional credentials for each server. Choose **Test connection** to check the draft without saving it. Then choose **Add server** and **Switch**. A running VPN reconnects and a stopped VPN stays stopped. CA, routes and P2P settings are shared.
+To use multiple servers, open **VPN configuration → VPN servers** on the client. Enter a name, URL, VPN subnet (`vpn-network`), shared key and optional credentials for each server. Choose **Test connection** to check the draft without saving it. Then choose **Add server** and **Switch**. Each row supports testing saved settings and editing the server. Leave the shared key or password blank to retain it. Saving the active server reconnects a running VPN. A running VPN reconnects and a stopped VPN stays stopped. CA, routes and P2P settings are shared.
 
-![Client wizard step 1, with the VPN server URL and shared key controls](docs/images/vpn-wizard-client-1.en.png)
+![Previous client wizard. The server URL and shared key have moved to step 2](docs/images/vpn-wizard-client-1.en.png)
 
 <details>
 <summary>View account and apply screens from the previous client wizard</summary>

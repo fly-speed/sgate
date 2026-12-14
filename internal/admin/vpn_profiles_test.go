@@ -187,3 +187,161 @@ func TestLegacyProfilesKeepSharedNetworkWhenSwitching(t *testing.T) {
 		t.Fatal("legacy subnet drifted")
 	}
 }
+
+func TestVPNWizardSavedProfile(t *testing.T) {
+	h, cfg := adminFixture(t)
+	cookie, csrf := setupAccount(t, h, cfg)
+	original := []byte("vpn-mode = only\nvpn-server = tcp://a.example:8444/vpn\nvpn-network = 10.77.0.0/16\nvpn-key-file = a.key\n")
+	if err := os.WriteFile(h.view.AppConfigPath, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	const endpoint = "/api/vpn-profiles"
+	const password = "wizard-test-password"
+	key := strings.Repeat("ab", 32)
+	list := func() map[string]any {
+		w := request(h, "GET", endpoint, nil, cookie, "", "")
+		if w.Code != 200 || strings.Contains(w.Body.String(), password) || strings.Contains(w.Body.String(), key) {
+			t.Fatal("profile list failed or leaked credentials")
+		}
+		return object(t, w)
+	}
+	rev := list()["revision"]
+	add := map[string]any{"revision": rev, "action": "add", "name": "B", "server": "tcp://b.example:8444/vpn", "network": "10.88.0.0/16", "key": key, "username": "alice", "password": password}
+	id := object(t, request(h, "POST", endpoint, add, cookie, csrf, ""))["id"]
+	data := list()
+	b := data["items"].([]any)[1].(map[string]any)
+	if id == nil || b["id"] != id || b["username"] != "alice" || b["active"] != false {
+		t.Fatal("new server not synced")
+	}
+	ref := map[string]any{"id": id, "revision": rev}
+	body := map[string]any{"profile": ref, "fields": map[string]string{"vpn-server": "tcp://wrong.example:8444/vpn"}}
+	tested := false
+	h.view.TestVPN = func(_ context.Context, f map[string]string) (vpn.ProbeResult, error) {
+		k, e := os.ReadFile(f["vpn-key-file"])
+		a, err := tunnel.LoadAccounts(f["vpn-credentials-file"])
+		if e != nil || strings.TrimSpace(string(k)) != key || err != nil || len(a) != 1 || a[0].Username != "alice" || a[0].Password != password || f["vpn-server"] != add["server"] || f["vpn-network"] != add["network"] {
+			t.Fatal("wrong server credentials")
+		}
+		tested = true
+		return vpn.ProbeResult{OK: true}, nil
+	}
+	if request(h, "POST", "/api/vpn-test", body, cookie, csrf, "").Code != 409 {
+		t.Fatal("stale selection accepted")
+	}
+	ref["revision"] = data["revision"]
+	if request(h, "POST", "/api/vpn-test", body, cookie, csrf, "").Code != 200 || !tested {
+		t.Fatal("probe failed")
+	}
+	if raw, err := os.ReadFile(h.view.AppConfigPath); err != nil || string(raw) != string(original) {
+		t.Fatal("test switched active config")
+	}
+	body["apply"] = true
+	body["revision"] = h.configRevision(original)
+	body["fields"] = map[string]string{}
+	ref["revision"] = rev
+	if request(h, "PUT", "/api/config", body, cookie, csrf, "").Code != 409 {
+		t.Fatal("stale apply accepted")
+	}
+	ref["revision"] = data["revision"]
+	w := request(h, "PUT", "/api/config", body, cookie, csrf, "")
+	if w.Code != 200 {
+		t.Fatalf("apply failed %d %s", w.Code, w.Body.String())
+	}
+	items := list()["items"].([]any)
+	if len(items) != 2 || items[1].(map[string]any)["active"] != true {
+		t.Fatal("switch did not sync")
+	}
+}
+
+func TestVPNProfileEditAndProbe(t *testing.T) {
+	h, cfg := adminFixture(t)
+	cookie, csrf := setupAccount(t, h, cfg)
+	const endpoint = "/api/vpn-profiles"
+	config := []byte("vpn-mode = only\nvpn-server = tcp://a.example:8444/vpn\nvpn-network = 10.77.0.0/16\nvpn-key-file = a.key\n")
+	if err := os.WriteFile(h.view.AppConfigPath, config, 0600); err != nil {
+		t.Fatal(err)
+	}
+	post := func(in vpnProfileInput, code int) {
+		t.Helper()
+		w := request(h, "POST", endpoint, in, cookie, csrf, "")
+		if w.Code != code {
+			t.Fatalf("unexpected %s response %d %s", in.Action, w.Code, w.Body.String())
+		}
+	}
+	read := func() *vpnProfileStore {
+		raw, e := os.ReadFile(h.view.AppConfigPath)
+		if e != nil {
+			t.Fatal(e)
+		}
+		s, e := h.readVPNProfiles(raw)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return s
+	}
+	s := read()
+	h.view.RestartVPN = func() error { return errors.New("failed") }
+	post(vpnProfileInput{Action: "edit", ID: s.list[0].ID, Revision: s.revision, Server: s.list[0].Server, Network: "10.77.0.0/24"}, 409)
+	if read().revision != s.revision {
+		t.Fatal("active edit was not rolled back")
+	}
+	post(vpnProfileInput{Action: "add", Revision: s.revision, Name: "B", Server: "tcp://b.example:8444/vpn", Network: "10.77.0.0/16", Username: "old", Password: "original", Key: strings.Repeat("ab", 32)}, 200)
+	s = read()
+	p := s.list[1]
+	in := vpnProfileInput{Action: "test", ID: p.ID, Revision: s.revision}
+	tested := false
+	h.view.TestVPN = func(_ context.Context, f map[string]string) (vpn.ProbeResult, error) {
+		if f["vpn-key-file"] != p.KeyFile || f["vpn-credentials-file"] != p.Credentials || f["vpn-server"] != p.Server {
+			t.Fatal("wrong saved config")
+		}
+		tested = true
+		return vpn.ProbeResult{OK: true}, nil
+	}
+	post(in, 200)
+	if !tested || read().revision != s.revision {
+		t.Fatal("saved probe")
+	}
+	in.Server = "tcp://new.example:8444/vpn"
+	in.Network = "10.77.0.0/24"
+	in.Username = "new"
+	tested = false
+	h.view.TestVPNProfile = func(_ context.Context, f map[string]string, a *vpn.ProbeCredentials) (vpn.ProbeResult, error) {
+		if len(a.Key) != 32 || a.Key[0] != 0xab || a.Username != "new" || a.Password != "original" || f["vpn-network"] != in.Network {
+			t.Fatal("wrong draft")
+		}
+		tested = true
+		return vpn.ProbeResult{OK: true}, nil
+	}
+	post(in, 200)
+	if !tested || read().revision != s.revision {
+		t.Fatal("draft probe")
+	}
+	in.Action = "edit"
+	in.Username = "old"
+	post(in, 200)
+	post(in, 409)
+	s = read()
+	if s.list[1].Credentials != p.Credentials || s.list[1].KeyFile != p.KeyFile || s.list[1].Network != in.Network || s.list[1].Server != in.Server || s.active != 0 {
+		t.Fatal("inactive edit")
+	}
+	in.Revision = s.revision
+	in.Username = "new"
+	post(in, 200)
+	s = read()
+	if a, e := s.account(s.list[1]); e != nil || a.Password != "original" || a.Username != "new" {
+		t.Fatal("password lost")
+	}
+	h.view.RestartVPN = func() error { return nil }
+	post(vpnProfileInput{Action: "select", ID: p.ID, Revision: s.revision}, 200)
+	in.Revision = read().revision
+	in.Password = "replacement"
+	in.Key = strings.Repeat("cd", 32)
+	post(in, 200)
+	s = read()
+	if a, e := s.account(s.list[1]); e != nil || a.Password != "replacement" || s.active != 1 || s.list[1].KeyFile == p.KeyFile {
+		t.Fatal("active edit")
+	}
+	if a, e := s.account(p); e != nil || a.Password != "original" {
+		t.Fatal("overwrote original credentials")
+	}
+}

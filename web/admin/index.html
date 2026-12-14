@@ -302,7 +302,7 @@
           <div id="profile-list"></div>
           <p id="profile-status" role="status" aria-live="polite"></p>
           <form class="info-card" id="profile-form" autocomplete="off">
-            <h3 data-i18n="添加 VPN 服务器">添加 VPN 服务器</h3>
+            <h3 id="profile-title"></h3>
             <label><span data-i18n="服务器名称">服务器名称</span><input id="profile-name" maxlength="80" required></label>
             <label><span data-i18n="VPN 服务端地址">VPN 服务端地址</span><input id="profile-server" placeholder="quic://vpn.example.com:8444/vpn" required spellcheck="false"></label>
             <label><span><span data-i18n="VPN 子网">VPN 子网</span> <code>vpn-network</code></span><input id="profile-network" placeholder="10.77.0.0/16" required spellcheck="false"></label>
@@ -310,10 +310,11 @@
             <label><span data-i18n="从文件填入共享密钥">从文件填入共享密钥</span><input id="profile-file" type="file"></label>
             <label><span data-i18n="用户名（可选）">用户名（可选）</span><input id="profile-user" maxlength="128"></label>
             <label><span data-i18n="密码（可选）">密码（可选）</span><input id="profile-password" type="password" autocomplete="new-password" maxlength="1024"></label>
-            <small class="muted" data-i18n="仅使用共享密钥时，账号和密码都留空。添加后不会自动切换。">仅使用共享密钥时，账号和密码都留空。添加后不会自动切换。</small>
+            <small class="muted" id="profile-hint"></small>
             <div class="profile-actions">
               <button id="profile-test" class="secondary" type="button" data-i18n="测试连接">测试连接</button>
-              <button id="profile-add" class="primary" type="submit" data-i18n="添加服务器">添加服务器</button>
+              <button id="profile-add" class="primary" type="submit"></button>
+              <button id="profile-cancel" type="button" class="secondary" hidden data-i18n="取消编辑">取消编辑</button>
             </div>
             <small id="profile-test-result" role="status" aria-live="polite" hidden></small>
           </form>
@@ -357,6 +358,13 @@
             </div>
             <div id="vpn-wizard-credentials" hidden>
               <p class="muted" id="vpn-wizard-credentials-help" data-i18n="服务端要求 VPN 账号时，请保存凭据后继续；仅使用共享密钥时可跳过。凭据保存后立即写入文件。">服务端要求 VPN 账号时，请保存凭据后继续；仅使用共享密钥时可跳过。凭据保存后立即写入文件。</p>
+              <div id="wizard-profile-picker" hidden>
+                <label><span data-i18n="VPN 服务器">VPN 服务器</span><select id="wizard-profile"></select></label>
+                <button type="button" class="secondary" id="wizard-profile-add" data-i18n="添加 VPN 服务器">添加 VPN 服务器</button>
+              </div>
+              <div id="wizard-profile-create" hidden></div>
+              <div id="wizard-profile-details" hidden></div>
+              <div id="vpn-wizard-server-fields" hidden></div>
               <p id="vpn-wizard-account-status" class="muted"></p>
               <ul id="vpn-wizard-account-list" aria-label="VPN 账号" aria-live="polite" hidden></ul>
               <form id="vpn-wizard-account-form" class="tunnel-account-create vpn-account-credentials-form" hidden>

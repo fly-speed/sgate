@@ -2625,6 +2625,7 @@ $("vpn-account-form").addEventListener("submit", (event) => {
 const vpnWizardLabels = {
   "vpn-mode": "运行模式",
   "vpn-server": "VPN 服务端地址",
+  "vpn-network": "VPN 子网",
   "vpn-ip-whitelist": "IP 直连白名单",
   "vpn-peer-mode": "客户端互访路径",
   "vpn-peer-interface": "P2P 物理网卡",
@@ -2634,7 +2635,6 @@ const vpnWizardLabels = {
   "vpn-tls-skip-verify": "信任服务端证书（跳过校验）",
   "vpn-key-file": "共享密钥文件",
   "vpn-tls-ca": "自定义 CA 证书文件",
-  "vpn-network": "VPN 子网",
   "vpn-mtu": "VPN MTU",
   "vpn-dns": "VPN DNS",
   "vpn-dns-service": "macOS 网络服务",
@@ -2716,13 +2716,17 @@ function renderClientPeerStep() {
   update();
 }
 function vpnWizardFieldStep(key) {
-  if (!vpnWizard?.server) return clientPeerKeys.includes(key) || (key === "vpn-tls-ca" && vpnWizard.peerOnlyCA) ? 2 : 0;
+  if (!vpnWizard?.server) {
+    if (["vpn-server", "vpn-network", "vpn-key-file", "vpn-credentials-file"].includes(key)) return 1;
+    return clientPeerKeys.includes(key) || (key === "vpn-tls-ca" && vpnWizard.peerOnlyCA) ? 2 : 0;
+  }
   return key in vpnServerMeshWizardLabels ? 2 : key in vpnServerP2PWizardLabels ? 3 : 0;
 }
 function vpnWizardFinishStep() { return vpnWizard.server ? 4 : 3; }
 function vpnWizardFieldActive(key, throughStep = Infinity) {
   const step = vpnWizardFieldStep(key);
-  if (!vpnWizard.server) return !step || (step <= throughStep && (key === "vpn-peer-mode" || clientPeerEnabled()));
+  if (!vpnWizard.server && vpnWizard.selectedProfile && key === "vpn-key-file") return false;
+  if (!vpnWizard.server) return step <= throughStep && (step !== 2 || key === "vpn-peer-mode" || clientPeerEnabled());
   return !step || (step <= throughStep && vpnWizard.optional[step].value === "configure");
 }
 function renderVPNWizardOptionalSteps() {
@@ -2778,7 +2782,7 @@ function showVPNWizardStep(step) {
   const finish = vpnWizardFinishStep(), done = finish + 1;
   const titles = vpnWizard.server
     ? ["监听参数", "VPN 账号（可选）", "服务节点内网组网（可选）", "P2P NAT 穿透（可选）", "保存与应用", "配置完成"]
-    : ["连接参数", "VPN 账号", "P2P NAT 穿透（可选）", "测试与应用", "配置完成"];
+    : ["连接参数", "VPN 服务器与账号", "P2P NAT 穿透（可选）", "测试与应用", "配置完成"];
   localText($("vpn-wizard-step"), () => Math.min(step + 1, done) + " / " + done + " · " + t(titles[step]));
   $("vpn-wizard-parameters").hidden = step !== 0;
   $("vpn-wizard-credentials").hidden = step !== 1;
@@ -2798,6 +2802,11 @@ function showVPNWizardStep(step) {
   const summary = $("vpn-wizard-optional-summary"); summary.replaceChildren(); summary.hidden = false;
   if (!vpnWizard.server) {
     const item = document.createElement("p");
+    if (vpnWizard.selectedProfile) {
+      const selected = vpnWizard.selectedProfile, server = document.createElement("p");
+      server.textContent = [selected.name, selected.server, selected.network].join(" · ");
+      summary.append(server);
+    }
     localText(item, () => t(clientPeerEnabled() ? "P2P 已选择启用，直连失败时回退服务端中转。" : "P2P 已选择关闭，仅通过服务端中转。"));
     summary.append(item);
   }
@@ -2833,23 +2842,23 @@ function clearVPNWizardFieldError(key) {
 function showVPNWizardFieldErrors(error, fallbackKey) {
   const errors = {...(error.fieldErrors || {})};
   if (!Object.keys(errors).length && fallbackKey) errors[fallbackKey] = errorText(error);
-  if (errors["vpn-accounts-file"] || errors["vpn-require-account"]) {
+  if (errors["vpn-accounts-file"] || errors["vpn-credentials-file"] || errors["vpn-require-account"]) {
     showVPNWizardStep(1);
     vpnWizard.errorFocus = $("vpn-wizard-user");
   }
-  let first;
+  let first, firstKey;
   for (const [key, message] of Object.entries(errors)) {
     const field = vpnWizard.fields.get(key);
     if (!field) continue;
     field.reveal?.();
     for (const input of vpnWizardErrorInputs(key)) {
       setConfigError(input, t(message));
-      if (!first && !input.hidden && input.type !== "hidden") first = input;
+      if (!first && !input.hidden && input.type !== "hidden") { first = input; firstKey = key; }
     }
     setConfigError(field.input, t(message), field.error);
   }
   if (first) {
-    const key = Object.keys(errors).find(key => vpnWizard.fields.get(key)?.input === first);
+    const key = firstKey;
     const step = vpnWizardFieldStep(key);
     if (step && vpnWizard.server) { const choice = vpnWizard.optional[step]; choice.value = "configure"; choice.fields.hidden = false; if (key.startsWith("vpn-turn-")) choice.fields.turn.open = true; }
     showVPNWizardStep(step);
@@ -2958,7 +2967,7 @@ function renderVPNServerFileControl(key, input) {
 function updateVPNWizardNavigation() {
   if (!vpnWizard) return;
   const loading = vpnWizard.server && vpnWizard.serverFilesState === "loading";
-  const notReady = vpnWizard.server && vpnWizard.serverFilesState !== "ready";
+  const notReady = vpnWizard.server ? vpnWizard.serverFilesState !== "ready" : vpnWizard.step === 1 && vpnWizard.addingProfile;
   const busy = vpnWizard.busy || configSaving || serviceRestarting;
   $("vpn-wizard-next").disabled = !!(busy || notReady);
   $("vpn-wizard-next").setAttribute("aria-busy", String(loading));
@@ -3033,6 +3042,87 @@ function vpnWizardAddressResult(message, bad = false) {
   result.classList.toggle("bad", bad);
 }
 
+function renderWizardProfiles(data, selectedID = "") {
+  const wizard = vpnWizard, select = $("wizard-profile");
+  if (selectedID && !data.items.some(item => item.id === selectedID && !item.active)) {
+    throw new Error(t("配置已变化，请重新打开向导。"));
+  }
+  wizard.profiles = data;
+  select.replaceChildren();
+  const option = (id, label) => {
+    const node = document.createElement("option");
+    node.value = id;
+    localText(node, label);
+    select.append(node);
+  };
+  const active = data.items.find(p => p.active);
+  option("", () => active ? t("当前配置") + " · " + active.name : t("手动配置"));
+  for (const item of data.items) {
+    if (!item.active) option(item.id, () => item.name + " · " + item.server);
+  }
+  option("new", () => t("添加 VPN 服务器"));
+  $("wizard-profile-picker").hidden = false;
+  select.value = selectedID;
+  chooseWizardProfile();
+}
+
+function chooseWizardProfile() {
+  const wizard = vpnWizard, id = $("wizard-profile").value;
+  const selected = wizard.profiles.items.find(item => item.id === id && !item.active);
+  const adding = id === "new";
+  const address = wizard.fields.get("vpn-server"), network = wizard.fields.get("vpn-network");
+  if (!wizard.selectedProfile && !wizard.addingProfile) {
+    wizard.manualServer = {server:address.input.value, network:network?.input.value};
+  }
+  wizard.selectedProfile = selected;
+  wizard.addingProfile = adding;
+  const source = selected || wizard.manualServer;
+  address.input.value = source.server;
+  address.input.readOnly = !!selected;
+  if (network) {
+    network.input.value = source.network;
+    network.input.readOnly = !!selected;
+  }
+  const key = wizard.fields.get("vpn-key-file");
+  if (key) key.row.hidden = !!selected;
+  $("vpn-wizard-server-fields").hidden = adding;
+  $("vpn-wizard-account-form").hidden = adding || !!selected || !wizard.account || !!wizard.account.blocked;
+  $("vpn-wizard-account-status").hidden = adding || !!selected;
+  $("wizard-profile-details").hidden = !selected;
+  if (selected) {
+    localText($("wizard-profile-details"), () => t("已引用保存的共享密钥") + " · " +
+      (selected.account ? t("VPN 账号") + " " + (selected.username || t("已保存")) : t("仅共享密钥")));
+  }
+  $("wizard-profile-create").hidden = !adding;
+  if (adding) {
+    $("wizard-profile-create").append($("profile-form"));
+    if (!$("profile-network").value) $("profile-network").value = wizard.profiles.network;
+  }
+  setVPNWizardPasswordVisible(false);
+  wizard.updatePeer();
+  if (wizard.addressTest) wizard.addressTest.result.hidden = true;
+  $("vpn-wizard-result").hidden = true;
+  for (const k of ["vpn-server","vpn-network","vpn-key-file"]) clearVPNWizardFieldError(k);
+  updateVPNWizardAddressTest();
+  updateVPNWizardNavigation();
+}
+
+$("wizard-profile").addEventListener("change", chooseWizardProfile);
+$("wizard-profile-add").addEventListener("click", () => {
+  $("wizard-profile").value = "new";
+  chooseWizardProfile();
+  $("profile-name").focus();
+});
+
+function wizardProfilePayload(payload) {
+  if (!vpnWizard.selectedProfile) return payload;
+  // Bind the endpoint and both credentials to one server-side record.
+  for (const key of ["vpn-server","vpn-network","vpn-key-file","vpn-credentials-file","vpn-require-account"]) delete payload.fields[key];
+  payload.profile = {id:vpnWizard.selectedProfile.id, revision:vpnWizard.profiles.revision};
+  return payload;
+}
+
+
 function openVPNWizard() {
   if (vpnWizard?.busy) return;
   const container = $("vpn-wizard-fields");
@@ -3041,6 +3131,11 @@ function openVPNWizard() {
   const connection = document.createElement("div");
   connection.className = "vpn-wizard-connection-fields";
   const server = state.role === "server";
+  $("wizard-profile-picker").hidden = $("wizard-profile-create").hidden = $("wizard-profile-details").hidden = true;
+  $("vpn-wizard-account-status").hidden = false;
+  const serverFields = $("vpn-wizard-server-fields");
+  serverFields.replaceChildren();
+  serverFields.hidden = server;
   if (!server) container.append(connection);
   const labels = server ? {...vpnServerWizardLabels, ...vpnServerMeshWizardLabels, ...vpnServerP2PWizardLabels} : vpnWizardLabels;
   vpnWizard = {revision, server, labels, fields: new Map(), imports: new Map(), serverFiles: {}, serverFilesState:server ? "pending" : "ready", account: null, busy: false};
@@ -3058,10 +3153,10 @@ function openVPNWizard() {
   localText($("vpn-wizard-intro"), () => t(server ? "配置服务端 VPN 的监听、认证和虚拟网络，可选配置服务节点组网及 P2P NAT 穿透。" : "按服务端提供的信息配置客户端 VPN。"));
   localText($("vpn-wizard-parameters-help"), () => t(server
     ? "至少配置一个监听地址。QUIC、TCP 和 WSS 需要证书和私钥，可复用现有 TLS 配置。上传会立即覆盖当前文件，包括代理共用的文件。证书与私钥必须配对后再应用。"
-    : "导入的文件会立即保存到客户端配置目录，点击保存并应用后才会使用新路径。"));
+    : "先设置运行模式和通用网络参数，下一步填写 VPN 服务器地址、子网、共享密钥和账号。"));
   localText($("vpn-wizard-credentials-help"), () => t(server
     ? "可直接跳过，稍后在“VPN 账号”中配置。跳过仅清除本步未保存的输入，不修改已有账号或认证要求；新增账号会立即保存。"
-    : "服务端要求 VPN 账号时，请保存凭据后继续；仅使用共享密钥时可跳过。凭据保存后立即写入文件。"));
+    : "选择已有服务器可复用密钥和账号。新增服务器会立即保存到列表，完成向导并应用后才切换连接。手动导入密钥或保存凭据会立即写入文件。"));
   localText($("vpn-wizard-finish-help"), () => t(server
     ? "应用后服务端会自动监听。应用时会一并应用磁盘上待生效的配置，可能中断现有连接。"
     : "测试使用向导中的参数和已保存的凭据。应用时会一并应用磁盘上待生效的配置，可能中断现有连接。"));
@@ -3163,7 +3258,9 @@ function openVPNWizard() {
       label.append(name, input, help);
       row.append(label);
     }
-    if (!server && ["vpn-mode", "vpn-server", "vpn-tls-skip-verify"].includes(key)) {
+    if (!server && vpnWizardFieldStep(key) === 1) {
+      serverFields.append(row);
+    } else if (!server && ["vpn-mode", "vpn-tls-skip-verify"].includes(key)) {
       connection.append(row);
     } else if (server && vpnWizardFieldStep(key)) {
       const fields = vpnWizard.optional[vpnWizardFieldStep(key)].fields;
@@ -3190,7 +3287,7 @@ function openVPNWizard() {
         sample.textContent = address;
         examples.append(sample);
       }
-      connection.append(examples);
+      row.append(examples);
     }
     if (fileField) {
       row.className = server ? "vpn-wizard-server-key" : "vpn-wizard-file-field";
@@ -3267,6 +3364,10 @@ function vpnWizardEdits(throughStep = Infinity) {
     const value = values[key];
     const error = configValueError(key, value, entry.rule, values);
     if (error) errors[key] = error;
+    if (!vpnWizard.server && key === "vpn-network") {
+      const prefix = meshPrefix(value);
+      if (!prefix || prefix.bits < 16 || prefix.bits > 30) errors[key] = t("请填写规范的 IPv4 VPN 子网（/16 至 /30）");
+    }
     const original = input.type === "checkbox" ? String(/^(true|1|t)$/i.test(entry.original)) : entry.original;
     if (value !== original && value !== displayedPath) fields[key] = value;
   }
@@ -3392,7 +3493,16 @@ async function runVPNWizard(action, details) {
       $("vpn-wizard-account-form").hidden = true;
       $("vpn-wizard-account-list").hidden = true;
       localText($("vpn-wizard-account-status"), () => "");
-      const view = await api("vpn-accounts");
+      if (!wizard.server) {
+        const data = await api("vpn-profiles");
+        if (run !== epoch) return;
+        renderWizardProfiles(data);
+      }
+      // A broken current credentials file must not block choosing another server.
+      const view = await api("vpn-accounts").catch(error => {
+        if (wizard.server) throw error;
+        return {accounts:[], blocked:errorText(error)};
+      });
       if (run === epoch) renderVPNWizardAccount(view);
     } else if (action === "review") {
       await api("vpn-server-validate", {method:"POST", body:JSON.stringify({
@@ -3400,7 +3510,7 @@ async function runVPNWizard(action, details) {
       })});
       if (run === epoch) showVPNWizardStep(vpnWizardFinishStep());
     } else if (action === "credentials" || action === "delete-account") {
-      if (!wizard.account || wizard.account.blocked) return;
+      if (!wizard.account || wizard.account.blocked || wizard.selectedProfile || wizard.addingProfile) return;
       const deleting = action === "delete-account";
       if (deleting && !wizard.server) return;
       const username = deleting ? details.username : $("vpn-wizard-user").value.trim();
@@ -3423,16 +3533,24 @@ async function runVPNWizard(action, details) {
       wizard.revision = revision;
       updateVPNRestartPending(data);
       renderVPNWizardAccount(data, deleting);
+      if (!wizard.server && data.config_changed) {
+        const profiles = await api("vpn-profiles");
+        if (run !== epoch) return;
+        renderWizardProfiles(profiles);
+      }
       vpnWizardResult(() => t(deleting ? "VPN 账号已删除。" : data.live_applied ? "VPN 账号变更已立即生效。" :
         wizard.server ? "VPN 账号已保存，下次启动 VPN 时生效。" : "VPN 账号已保存，重启 VPN 后生效"));
     } else {
-      const throughStep = action === "address-test" ? 0 : Infinity;
+      if (action === "address-test" && wizardCredentialsPending()) {
+        throw new Error(t("请先保存输入的 VPN 凭据，或清除未保存的修改。"));
+      }
+      const throughStep = action === "address-test" ? 1 : Infinity;
       const fields = vpnWizardEdits(throughStep);
       if (testing) {
         const peer = wizard.fields.get("vpn-peer-mode");
-        if (throughStep === 0 && peer && !peer.entry.overridden) fields["vpn-peer-mode"] = "relay";
+        if (action === "address-test" && peer && !peer.entry.overridden) fields["vpn-peer-mode"] = "relay";
         for (const [kind, imported] of wizard.imports) {
-          if (kind === "ca" && !vpnWizardFieldActive("vpn-tls-ca", throughStep)) continue;
+          if (!vpnWizardFieldActive(kind === "ca" ? "vpn-tls-ca" : "vpn-key-file", throughStep)) continue;
           if (imported.file.value || imported.secret?.value.trim()) {
             const error = new Error(t("请先导入所选文件或输入的密钥，或清除输入。"));
             error.fieldErrors = {[kind === "key" ? "vpn-key-file" : "vpn-tls-ca"]:error.message};
@@ -3441,17 +3559,21 @@ async function runVPNWizard(action, details) {
         }
         if (action === "address-test") vpnWizardAddressResult(() => t("正在测试 VPN 连接、认证和数据报回显…"));
         else vpnWizardResult(() => t("正在测试 VPN 连接、认证和数据报回显…"));
-        const result = await api("vpn-test", {method:"POST", body:JSON.stringify({fields})});
+        const result = await api("vpn-test", {method:"POST", body:JSON.stringify(wizardProfilePayload({fields}))});
         if (run === epoch) {
           if (action === "address-test") vpnWizardAddressResult(() => vpnTestText(result), !result.ok);
           else vpnWizardResult(() => vpnTestText(result), !result.ok);
         }
         return;
       }
-      const result = await api("config", {method:"PUT", body:JSON.stringify(configPayload(fields, true))});
+      const result = await api("config", {method:"PUT", body:JSON.stringify(wizardProfilePayload(configPayload(fields, true)))});
       if (run !== epoch) return;
       wizard.revision = revision = result.revision;
-      syncSavedVPNFields(fields, result.requires_restart);
+      syncSavedVPNFields({...fields, ...result.synced_fields}, result.requires_restart);
+      if (wizard.selectedProfile) {
+        vpnAccountsView = null;
+        $("vpn-account-password").value = "";
+      }
       updateVPNRestartPending(result);
       if (result.runtime) renderRuntime(result.runtime);
       if (result.service_restart_required) await restartSavedMappings(result);
@@ -3499,27 +3621,36 @@ async function runVPNWizard(action, details) {
   }
 }
 
+function wizardCredentialsPending() {
+  if ($("vpn-wizard-account-form").hidden || !vpnWizard.account) return false;
+  const saved = vpnWizard.server ? "" : vpnWizard.account.accounts[0]?.username || "";
+  return !!$("vpn-wizard-password").value || $("vpn-wizard-user").value !== saved;
+}
+
 function nextVPNWizardStep() {
   if (!vpnWizard || vpnWizard.busy || configSaving || serviceRestarting || vpnWizard.server && vpnWizard.serverFilesState !== "ready") return;
-  if (vpnWizard.step === 0) {
+  if (vpnWizard.step === 1 && vpnWizard.addingProfile) return;
+  if (vpnWizard.step === 0 || (!vpnWizard.server && vpnWizard.step === 1)) {
     for (const [kind, {file, secret}] of vpnWizard.imports) {
-      if (kind === "ca" && !vpnWizardFieldActive("vpn-tls-ca", 0)) continue;
+      const key = kind === "ca" ? "vpn-tls-ca" : "vpn-key-file";
+      if (!vpnWizardFieldActive(key, vpnWizard.step)) continue;
       if (file.value || secret?.value.trim()) {
         vpnWizardResult(() => t("请先导入所选文件或输入的密钥，或清除输入。"), true);
         return;
       }
     }
-    try { vpnWizardEdits(0); }
+    try { vpnWizardEdits(vpnWizard.step); }
     catch (error) {
       showVPNWizardFieldErrors(error);
       vpnWizardResult(() => errorText(error), true);
       return;
     }
-    return runVPNWizard("account");
+    if (vpnWizard.step === 0) {
+      if (!vpnWizard.server && vpnWizard.account) return showVPNWizardStep(1);
+      return runVPNWizard("account");
+    }
   }
-  if (vpnWizard.step === 1 && !$("vpn-wizard-account-form").hidden &&
-      ($("vpn-wizard-password").value || $("vpn-wizard-user").value !==
-        (vpnWizard.server ? "" : vpnWizard.account.accounts[0]?.username || ""))) {
+  if (vpnWizard.step === 1 && wizardCredentialsPending()) {
     vpnWizardResult(() => t("请先保存输入的 VPN 凭据，或清除未保存的修改。"), true);
     return;
   }
@@ -3635,7 +3766,9 @@ async function api(path, options = {}) {
     clearTimeout(timer);
   }
 }
+let vpnNoticeLive = false, vpnOperationVersion = 0;
 function notice(text, bad = false) {
+  vpnNoticeLive = false;
   $("notice").hidden = false;
   localText($("notice"), () => t(typeof text === "function" ? text() : text));
   $("notice").classList.toggle("bad", bad);
@@ -3693,6 +3826,8 @@ async function refreshAuth() {
 }
 
 function renderSignedOut() {
+  vpnNoticeLive = false;
+  vpnControlHealth = null;
   profileRevision = "";
   clearProfileForm();
   $("profile-list").replaceChildren();
@@ -3710,6 +3845,9 @@ function renderSignedOut() {
   $("vpn-wizard-user").value = $("vpn-wizard-password").value = "";
   setVPNWizardPasswordVisible(false);
   $("vpn-wizard-fields").replaceChildren();
+  $("vpn-wizard-server-fields").replaceChildren();
+  $("wizard-profile").replaceChildren();
+  $("wizard-profile-details").textContent = "";
   $("vpn-wizard-p2p").replaceChildren();
   $("vpn-wizard-optional-summary").replaceChildren();
   $("vpn-wizard-account-form").hidden = true;
@@ -4133,8 +4271,14 @@ function renderVPNClients(v) {
 async function poll(run) {
   if (run !== epoch || !state.authenticated) return;
   try {
+    const version = vpnOperationVersion;
     const data = await api("stats");
     if (run !== epoch) return;
+    if (version !== vpnOperationVersion) {
+      // An older snapshot must not undo an acknowledged operation.
+      setTimeout(() => poll(run), 1000);
+      return;
+    }
     if (!previous) $("traffic-source").value = data.health?.vpn?.mode === "only" ? "vpn" : "proxy";
     const rates = trafficRates(data, previous);
     if (rates) {
@@ -4748,7 +4892,29 @@ $("login-form").addEventListener("submit", async (e) => {
 });
 $("logout").addEventListener("click", logoutAdmin);
 let profileRevision = "", profileBusy = false;
+let editingProfile = null;
+function setProfileEditor(item) {
+  editingProfile = item;
+  $("profile-cancel").hidden = !item;
+  $("profile-key").required = !item;
+  localText($("profile-title"), () => t(item ? "编辑 VPN 服务器" : "添加 VPN 服务器"));
+  localText($("profile-add"), () => t(item ? "保存修改" : "添加服务器"));
+  localText($("profile-hint"), () => t(item ? "密钥和密码留空时保留原值。测试连接不会保存修改。" : "仅使用共享密钥时，账号和密码都留空。添加后不会自动切换。"));
+  localAttr($("profile-key"), "placeholder", () => item ? t("留空保留原密钥") : "");
+  localAttr($("profile-password"), "placeholder", () => item?.account ? t("留空保留原密码") : "");
+}
+function editVPNProfile(item) {
+  clearProfileForm();
+  setProfileEditor({...item,revision:profileRevision});
+  $("profile-name").value = item.name;
+  $("profile-server").value = item.server;
+  $("profile-network").value = item.network;
+  $("profile-user").value = item.username || "";
+  $("profile-form").scrollIntoView?.({block:"nearest"});
+  $("profile-server").focus();
+}
 function clearProfileForm() {
+  setProfileEditor(null);
   $("profile-test-result").hidden = true;
   for (const key of ["name","server","network","key","file","user","password"]) $("profile-" + key).value = "";
 }
@@ -4756,7 +4922,13 @@ function profileStatus(text, bad = false) {
   $("profile-status").classList.toggle("bad", bad);
   localText($("profile-status"), () => text);
 }
+$("profile-cancel").addEventListener("click", () => {
+  clearProfileForm();
+  $("profile-network").value = $("profile-network").defaultValue;
+});
+setProfileEditor(null);
 function renderVPNProfiles(data) {
+  if (editingProfile && editingProfile.revision !== data.revision) clearProfileForm();
   profileRevision = data.revision;
   const network = $("profile-network");
   if (!network.value || (network.value === network.defaultValue && !$("profile-server").value)) {
@@ -4773,36 +4945,58 @@ function renderVPNProfiles(data) {
     localText(auth, () => t("VPN 子网") + " " + item.network + " · " + t(item.account ? "共享密钥和账号" : "仅共享密钥"));
     info.append(name, server, auth);
     row.append(info);
+    const actions = document.createElement("section"), testResult = document.createElement("small");
+    actions.className = "profile-actions";
+    testResult.hidden = true;
+    testResult.className = "profile-probe";
+    testResult.setAttribute("role","status");
+    info.append(testResult);
     if (item.active) {
       const selected = document.createElement("strong");
       localText(selected, () => t("当前配置"));
-      row.append(selected);
-    } else {
-      for (const action of ["select","remove"]) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = action === "remove" ? "secondary" : "primary";
-        localText(button, () => t(action === "select" ? "切换" : "移除"));
-        button.addEventListener("click", () => runVPNProfiles(action, item));
-        row.append(button);
-      }
+      actions.append(selected);
     }
+    const button = (label, handler, primary = false) => {
+      const control = document.createElement("button");
+      control.type = "button";
+      control.className = primary ? "primary" : "secondary";
+      localText(control, () => t(label));
+      control.addEventListener("click", handler);
+      actions.append(control);
+    };
+    button("编辑", () => editVPNProfile(item));
+    button("测试连接", () => runVPNProfiles("test", item, testResult));
+    if (!item.active) {
+      button("切换", () => runVPNProfiles("select", item), true);
+      button("移除", () => runVPNProfiles("remove", item));
+    }
+    row.append(actions);
     list.append(row);
   }
 }
-async function runVPNProfiles(action, item) {
+async function runVPNProfiles(action, item, rowResult) {
+  if (action === "select" && item?.active) return;
   if (state.role !== "client" || profileBusy || configSaving || serviceRestarting || vpnControlBusy) return;
-  const run = epoch, body = {action, revision:profileRevision};
-  const testing = action === "test", result = $("profile-test-result");
-  if (action === "add" || testing) {
+  const wizard = vpnWizard?.addingProfile && (action === "add" || action === "test") ? vpnWizard : null;
+  const run = epoch, body = {action, revision:wizard ? wizard.profiles.revision : profileRevision};
+  const status = wizard ? (message,bad) => vpnWizardResult(() => message,bad) : profileStatus;
+  const testing = action === "test", result = rowResult || $("profile-test-result");
+  const editing = !rowResult && (testing || action === "edit") && editingProfile;
+  const applying = action === "select" || (action === "edit" && editing?.active);
+  if (applying && configInputs.some(entry => entry.dirty)) return status(t("请先保存或撤销参数页的未保存修改。"), true);
+  if (action === "edit" && editing?.active && !window.confirm(t("保存当前服务器将应用配置，运行中的 VPN 将重新连接。继续吗？"))) return;
+  if (rowResult) {
+    body.id = item.id;
+  } else if (action === "add" || action === "edit" || testing) {
+    if (editing) {
+      body.id = editing.id;
+      body.revision = editing.revision;
+    }
     result.hidden = true;
     Object.assign(body, {network:$("profile-network").value.trim(),name:$("profile-name").value.trim(), server:$("profile-server").value.trim(),
       key:$("profile-key").value.trim(), username:$("profile-user").value.trim(), password:$("profile-password").value});
-    if (!!body.username !== !!body.password) return profileStatus(t("请填写有效的用户名和密码，或将两项都留空"), true);
+    if (!editing?.account && !!body.username !== !!body.password) return status(t("请填写有效的用户名和密码，或将两项都留空"), true);
   } else if (item) {
-    if (action === "select" && configInputs.some(entry => entry.dirty)) {
-      return profileStatus(t("请先保存或撤销参数页的未保存修改。"), true);
-    }
     const prompt = action === "select"
       ? "切换会应用已保存的 VPN 参数，运行中的 VPN 将重新连接，已停止的 VPN 保持停止。确认切换？"
       : "仅从列表移除，保留磁盘上的密钥和凭据文件。确认移除？";
@@ -4810,10 +5004,17 @@ async function runVPNProfiles(action, item) {
     body.id = item.id;
   }
   profileBusy = true;
-  const controls = Array.from($("vpn-profiles").querySelectorAll("input,button"));
+  const controls = Array.from($(wizard ? "vpn-wizard" : "vpn-profiles").querySelectorAll("input,button,select")).filter(control => !control.disabled);
+  if (wizard) wizard.busy = true;
+  let added;
   controls.forEach(control => control.disabled = true);
-  if (action === "select") { configSaving = true; setConfigBusy(true); }
-  profileStatus("");
+  if (applying) { configSaving = true; setConfigBusy(true); }
+  status("");
+  if (action === "select") {
+    vpnOperationVersion++;
+    renderVPNControls(vpnControlHealth);
+    notice("正在切换 VPN 服务器…");
+  }
   try {
     if (testing) {
       result.hidden = false;
@@ -4830,11 +5031,34 @@ async function runVPNProfiles(action, item) {
       }
       return;
     }
-    if (action !== "load") {
-      await api("vpn-profiles", {method:"POST",body:JSON.stringify(body)});
+    if (action === "select") {
+      const sync = async () => {
+        const data = await api("vpn-profiles");
+        if (run !== epoch) return false;
+        renderVPNProfiles(data);
+        if (!data.items.some(row => row.active && row.id === item.id)) return false;
+        vpnAccountsView = null;
+        $("vpn-account-password").value = "";
+        await loadConfig();
+        return run === epoch;
+      };
+      try {
+        await api("vpn-profiles", {method:"POST",body:JSON.stringify(body)});
+        if (run !== epoch) return;
+        if (!await sync()) throw new Error(t("尚未确认 VPN 操作结果，请检查当前状态。"));
+      } catch (error) {
+        await reconcileVPN(run, error, sync);
+      }
       if (run !== epoch) return;
-      if (action === "add") clearProfileForm();
-      if (action === "select") {
+      status(t("已切换服务器配置，请在实时概览查看连接状态。"));
+      showVPNState(vpnControlHealth);
+      return;
+    }
+    if (action !== "load") {
+      added = await api("vpn-profiles", {method:"POST",body:JSON.stringify(body)});
+      if (run !== epoch) return;
+      if (action === "add" || action === "edit") clearProfileForm();
+      if (applying) {
         vpnAccountsView = null;
         $("vpn-account-password").value = "";
         await loadConfig();
@@ -4844,17 +5068,27 @@ async function runVPNProfiles(action, item) {
     const data = await api("vpn-profiles");
     if (run !== epoch) return;
     renderVPNProfiles(data);
-    if (action === "select") profileStatus(t("已切换服务器配置，请在实时概览查看连接状态。"));
-    else if (!data.items.length) profileStatus(t("尚未添加 VPN 服务器。"));
+    if (wizard && wizard === vpnWizard && added?.id) {
+      renderWizardProfiles(data,added.id);
+      status(t("服务器已添加并选中，保存并应用后生效。"));
+    } else if (action === "edit") status(t("VPN 服务器已更新。"));
+    else if (!data.items.length) status(t("尚未添加 VPN 服务器。"));
   } catch (error) {
+    if (action === "select" && run === epoch) notice(() => errorText(error),true);
     if (run === epoch && testing) {
       result.classList.toggle("bad", true);
       localText(result, () => errorText(error));
-    } else if (run === epoch) profileStatus(errorText(error),true);
+    } else if (run === epoch) status(errorText(error),true);
   } finally {
     profileBusy = false;
+    if (action === "select") {
+      vpnOperationVersion++;
+      if (run === epoch) renderVPNControls(vpnControlHealth);
+    }
+    if (wizard) wizard.busy = false;
     controls.forEach(control => control.disabled = false);
-    if (action === "select") { configSaving = false; setConfigBusy(serviceRestarting); }
+    if (wizard === vpnWizard && wizard) { updateVPNWizardNavigation(); updateVPNWizardAddressTest(); }
+    if (applying) { configSaving = false; setConfigBusy(serviceRestarting); }
   }
 }
 $("profile-form").addEventListener("input", () => { $("profile-test-result").hidden = true; });
@@ -4862,10 +5096,11 @@ $("profile-test").addEventListener("click", () => runVPNProfiles("test"));
 $("profile-refresh").addEventListener("click", () => runVPNProfiles("load"));
 $("profile-form").addEventListener("submit", event => {
   event.preventDefault();
-  return runVPNProfiles("add");
+  return runVPNProfiles(editingProfile ? "edit" : "add");
 });
 $("profile-file").addEventListener("change", async () => {
   const run = epoch, file = $("profile-file").files[0];
+  const status = (text, bad) => vpnWizard?.addingProfile ? vpnWizardResult(() => text,bad) : profileStatus(text,bad);
   if (!file) return;
   $("profile-key").value = "";
   try {
@@ -4873,14 +5108,16 @@ $("profile-file").addEventListener("change", async () => {
     if (run !== epoch || file !== $("profile-file").files[0]) return;
     if (!/^[0-9a-f]{64}$/i.test(key)) throw new Error(t("共享密钥必须是 64 个十六进制字符"));
     $("profile-key").value = key;
-    profileStatus("");
+    status("");
   } catch (error) {
-    if (run === epoch) profileStatus(errorText(error),true);
+    if (run === epoch && file === $("profile-file").files[0]) status(errorText(error),true);
   }
 });
 
 function showAdminTab(tab, section = "") {
-  if (tab !== "vpn-profiles") clearProfileForm();
+  if (tab === "vpn-profiles") $("vpn-profiles").append($("profile-form"));
+  if (tab !== "vpn-profiles" || vpnWizard?.addingProfile) clearProfileForm();
+  if (tab !== "vpn-wizard" && vpnWizard?.addingProfile) vpnWizard.addingProfile = false;
   if (tab !== "vpn-wizard") setVPNWizardPasswordVisible(false);
   if (tab !== "vpn-accounts") hideVPNAccountPasswords();
   document.querySelectorAll("[data-tab]").forEach(button => {
@@ -5569,8 +5806,37 @@ function renderVPNWizardConnection(v) {
   status.classList.toggle("bad", v.state === "failed" || !!v.last_error);
 }
 
-function renderVPNControls(v) {
+// A network change can interrupt the POST response after it committed.
+// Only retry reads, and never infer success from transport failure.
+async function reconcileVPN(run, error, read) {
+  if (error.status || run !== epoch) throw error;
+  notice("正在确认 VPN 操作结果…");
+  for (const delay of [350, 1000, 2000]) {
+    await new Promise(resolve => setTimeout(resolve, delay));
+    if (run !== epoch) return;
+    try {
+      if (await read()) return;
+    } catch (e) {
+      if (e.status) throw e;
+    }
+  }
+  throw Object.assign(new Error(t("尚未确认 VPN 操作结果，请检查当前状态。")), {unconfirmed:true});
+}
+
+function showVPNState(v) {
+  const names = {starting:"启动中", connecting:"连接中", connected:"已连接",
+    reconnecting:"重连中", listening:"监听中", failed:"启动失败", stopped:"已停止", disabled:"已关闭"};
+  notice(() => v?.state === "stopped" && !v.recovery_pending && !v.last_error
+    ? t(v.role === "server" ? "VPN 已停止，客户端连接已断开并清理网络设置。" : "VPN 已停止，已执行路由和 DNS 清理。")
+    : ["VPN", t(names[v?.state] || v?.state || "采样中"), v?.address,
+    v?.state === "connected" && v.client_ip, v?.last_error].filter(Boolean).join(" · "),
+    v?.state === "failed" || !!v?.recovery_pending);
+  vpnNoticeLive = true;
+}
+
+function renderVPNControls(v, fresh = true) {
   vpnControlHealth = v;
+  if (fresh && vpnNoticeLive && v) showVPNState(v);
   renderVPNWizardConnection(v);
   const group = $("vpn-controls");
   if (!group) return;
@@ -5578,7 +5844,8 @@ function renderVPNControls(v) {
   const server = v?.role === "server";
   const recovery = v?.role === "client" && !!v.recovery_pending;
   const running = vpnIsRunning(v);
-  $("vpn-start").disabled = vpnControlBusy || !v?.enabled || running || recovery || (server && v.can_start !== true);
+  const busy = vpnControlBusy || (profileBusy && configSaving);
+  $("vpn-start").disabled = busy || !v?.enabled || running || recovery || (server && v.can_start !== true);
   const reason = server && !running ? v.start_error || "" : "";
   $("vpn-start-warning").hidden = !reason;
   localText($("vpn-start-warning"), () => t(reason));
@@ -5586,30 +5853,54 @@ function renderVPNControls(v) {
   localText($("vpn-control-help"), () => t(server
     ? "使用已应用的 VPN 配置启动监听；停止时断开 VPN 客户端并清理网络设置。"
     : "客户端启动后需手动启动 VPN；停止时恢复路由和 DNS。"));
-  $("vpn-stop").disabled = vpnControlBusy || (!running && !recovery);
+  $("vpn-stop").disabled = busy || (!running && !recovery);
   localText($("vpn-stop"), () => t(recovery ? "清理上次 VPN" : "停止 VPN"));
   $("vpn-recovery-warning").hidden = !recovery;
   if (!recovery) vpnRecoveryPrompted = false;
-  if (recovery && !vpnRecoveryPrompted && !vpnControlBusy) {
+  if (recovery && !vpnRecoveryPrompted && !busy) {
     vpnRecoveryPrompted = true;
     void controlVPN(false);
   }
 }
 async function controlVPN(start) {
-  if (vpnControlBusy || (start && vpnControlHealth?.role === "server" && vpnControlHealth.can_start !== true)) return;
-  const server = vpnControlHealth?.role === "server";
-  if (vpnControlHealth?.recovery_pending) {
-    if (start || !window.confirm(t("检测到上次由 sgate-client 启动的 VPN 可能遗留了网络设置。是否清理这些设置？"))) return;
-  }
-  vpnControlBusy = true; renderVPNControls(vpnControlHealth);
+  const before = vpnControlHealth, run = epoch;
+  if (vpnControlBusy || profileBusy || !before) return;
+  if (start && (!before.enabled || vpnIsRunning(before) || (before.role === "server" && before.can_start !== true))) return;
+  if (!start && !vpnIsRunning(before) && !before.recovery_pending) return;
+  if (before.recovery_pending && (start || !window.confirm(t("检测到上次由 sgate-client 启动的 VPN 可能遗留了网络设置。是否清理这些设置？")))) return;
+  vpnControlBusy = true;
+  vpnOperationVersion++;
+  notice(start ? "正在启动 VPN…" : "正在停止 VPN…");
+  renderVPNControls(before);
   try {
-    const result = await api(start ? "vpn-start" : "vpn-stop", {method:"POST",body:"{}"});
-    if (result.runtime) renderRuntime(result.runtime);
-    notice(() => t(server
-      ? start ? "VPN 正在启动，请查看监听状态。" : "VPN 已停止，客户端连接已断开并清理网络设置。"
-      : start ? "VPN 正在启动，请查看连接状态。" : "VPN 已停止，已执行路由和 DNS 清理。"));
-  } catch (error) { if(Object.keys(error.fieldErrors||{}).length)showConfigSaveError(error);else notice(() => errorText(error), true); }
-  finally { vpnControlBusy = false; renderVPNControls(vpnControlHealth); }
+    let result;
+    try {
+      result = await api(start ? "vpn-start" : "vpn-stop", {method:"POST",body:"{}"});
+    } catch (error) {
+      await reconcileVPN(run, error, async () => {
+        const v = (await api("stats")).health?.vpn;
+        if (run !== epoch || !v || v.role !== before.role) return false;
+        renderVPNControls(v);
+        return start ? vpnIsRunning(v) || (v.state === "failed" && v.generation !== before.generation)
+          : ["stopped","disabled"].includes(v.state) && !v.recovery_pending;
+      });
+    }
+    if (run !== epoch) return;
+    if (result?.runtime) renderRuntime(result.runtime);
+    showVPNState(vpnControlHealth);
+  } catch (error) {
+    if (run !== epoch) return;
+    if (Object.keys(error.fieldErrors || {}).length) showConfigSaveError(error);
+    else {
+      notice(() => errorText(error), true);
+      // Subsequent successful polling can still settle a delayed transition.
+      if (error.unconfirmed) vpnNoticeLive = true;
+    }
+  } finally {
+    vpnOperationVersion++;
+    vpnControlBusy = false;
+    if (run === epoch) renderVPNControls(vpnControlHealth, false);
+  }
 }
 
 $("vpn-start").addEventListener("click", () => controlVPN(true));
