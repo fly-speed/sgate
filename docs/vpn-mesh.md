@@ -263,9 +263,9 @@ vpn-peer-listen = 0.0.0.0:8446
 
 B、C 换成各自 ID、证书、本节点地址段和 VPN IP。成员表维护身份、端点、对端签发的 KEY 和中继授权。`vpn-mesh-*` 文件的相对路径按主配置目录解析。组网证书与客户端接入的 `vpn-tls-*` 是两套独立配置。
 
-`vpn-peer-listen` 缺省为 `0.0.0.0:8446`，显式设为空字符串可关闭；已有配置中显式留空的值继续保留。启用该监听需要 VPN TLS 证书。
+`vpn-peer-listen` 缺省为 `0.0.0.0:8446`，显式设为空字符串可关闭；已有配置中显式留空的值继续保留。启用该监听需要 VPN TLS 证书。若网关将公网 UDP 9446 转发到本机 UDP 8446，可配置 `vpn-peer-advertise = p2p.example.com:9446`，详见 [P2P 公网端口映射](vpn.md#p2p-公网端口映射)。
 
-放行组网 UDP 8447、P2P 地址发现 UDP 8446 及原有 VPN 接入端口。QUIC VPN、原生 UDP VPN、mesh、P2P rendezvous 不能共用 UDP 端口。服务端按主动连接列表发起连接，每对节点一条加密连接；无客户端时也会主动组网。四种传输均验证专用 CA、唯一节点 DNS SAN 和接入授权。
+放行组网 UDP 8447、P2P 地址发现端口（默认 UDP 8446） 及原有 VPN 接入端口。QUIC VPN、原生 UDP VPN、mesh、P2P rendezvous 不能共用 UDP 端口。服务端按主动连接列表发起连接，每对节点一条加密连接；无客户端时也会主动组网。四种传输均验证专用 CA、唯一节点 DNS SAN 和接入授权。
 
 可同时启用多个独立监听：
 

@@ -358,6 +358,10 @@ const sgateI18n = (() => {
     "客户端互联网出口": "Client internet egress",
     "允许客户端互访": "Allow client communication",
     "P2P 地址发现监听": "P2P rendezvous listener",
+    "P2P 公网通告地址（可选）": "Public P2P endpoint (optional)",
+    "例如 p2p.example.com:9446，需将公网 UDP 端口转发到 vpn-peer-listen。": "For example, p2p.example.com:9446. Forward the public UDP port to vpn-peer-listen.",
+    "vpn-peer-advertise 需要启用服务端 vpn-peer-listen。": "vpn-peer-advertise requires vpn-peer-listen on the server.",
+    "请填写有效的 IPv4 或域名和 UDP 端口（1～65535）。": "Enter a valid IPv4 address or hostname and UDP port (1–65535).",
 
     "返回上个参数": "Previous parameter",
     "为客户端 P2P 提供 TURN 中继、账号与端口配置。": "TURN relay, accounts, and ports for client P2P connections.",
@@ -1608,6 +1612,7 @@ const sgateI18n = (() => {
     "vpn-mesh-key": ["组网节点证书私钥；缺省测试私钥公开，正式部署请替换。", "Mesh private key. The bundled test key is public; replace it for production."],
     "vpn-internet-egress": ["组网时是否同时启用客户端互联网出口 NAT；不改变服务器默认路由。", "enable client internet egress NAT in mesh mode"],
     "vpn-peer-listen": ["P2P QUIC 地址发现监听，默认 0.0.0.0:8446；显式留空关闭，需要 VPN TLS 证书。", "P2P QUIC rendezvous listener; default 0.0.0.0:8446; explicitly empty disables it; requires VPN server certificate"],
+    "vpn-peer-advertise": ["P2P 公网通告地址，可填 IPv4 或域名及 UDP 端口。留空沿用 VPN 服务端地址和实际监听端口。", "Public P2P IPv4 address or hostname and UDP port. Leave empty to use the VPN server host and actual listener port."],
     "vpn-peer-skip-verify": ["仅在 P2P 启用时跳过 VPN 主连接和 P2P 控制连接的服务端证书校验，无法确认服务端身份，存在中间人攻击风险。仅限测试。", "Skip server verification for VPN and P2P control connections in P2P mode. The server cannot be authenticated. Risk of interception. For testing only."],
     "vpn-peer-mode": ["relay 保持中转，auto 尝试 P2P，默认校验服务端证书。", "relay or auto; P2P verifies server certificates by default"],
     "vpn-turn-listen": ["内置 TURN UDP 监听；留空关闭。", "optional built-in TURN UDP listener"],

@@ -13,6 +13,7 @@ import (
 )
 
 var meshConfigExamples = map[string]string{
+	"vpn-peer-advertise":     "p2p.example.com:9446",
 	"vpn-mesh-network":       "10.77.0.64/26",
 	"vpn-mesh-ip":            "10.77.0.65",
 	"vpn-mesh-node-id":       "server-a",
@@ -43,7 +44,7 @@ func vpnConfigFields(fields []configField, role string) []configField {
 			value := s.Default
 			fields = append(fields, configField{Key: s.Key, Value: value, Description: s.Description, Group: "独立 VPN", Validation: ruleForConfig(s.Key)})
 		}
-		if strings.HasPrefix(s.Key, "vpn-mesh-") || strings.HasPrefix(s.Key, "vpn-turn-") || s.Key == "vpn-peer-listen" {
+		if strings.HasPrefix(s.Key, "vpn-mesh-") || strings.HasPrefix(s.Key, "vpn-turn-") || s.Key == "vpn-peer-listen" || s.Key == "vpn-peer-advertise" {
 			for i := range fields {
 				if fields[i].Key == s.Key {
 					value := s.Default

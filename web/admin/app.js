@@ -61,7 +61,7 @@ const vpnParameterSections = [
   {id:"routing", title:"路由与 DNS", keys:["vpn-routes","vpn-ip-whitelist","vpn-dns","vpn-dns-service","vpn-block-ipv6"]},
   {id:"access", title:"访问控制与出口", keys:["vpn-max-clients","vpn-egress-interface","vpn-allow-private","vpn-allow-client-to-client","vpn-internet-egress"]},
   {id:"host-services", title:"VPN 内网访问本机服务", keys:["vpn-host-services-enabled","vpn-host-services-sources","vpn-host-services-ports"]},
-  {id:"peers", title:"P2P 与 ICE", keys:["vpn-peer-mode","vpn-peer-skip-verify","vpn-peer-interface","vpn-peer-listen","vpn-ice-policy","vpn-ice-servers-file"]},
+  {id:"peers", title:"P2P 与 ICE", keys:["vpn-peer-mode","vpn-peer-skip-verify","vpn-peer-interface","vpn-peer-listen","vpn-peer-advertise","vpn-ice-policy","vpn-ice-servers-file"]},
   {id:"mesh", title:"组网开关与成员", keys:["vpn-mesh-enabled","vpn-mesh-node-id","vpn-mesh-members-file","vpn-mesh-access-file"]},
   {id:"mesh-addresses", title:"节点地址与通告", keys:["vpn-mesh-network","vpn-mesh-ip","vpn-mesh-relay"]},
   {id:"mesh-listeners", title:"组网监听", keys:["vpn-mesh-listen","vpn-mesh-udp-listen","vpn-mesh-tcp-listen"]},
@@ -146,6 +146,7 @@ $("vpn-ice-help-close").addEventListener("click", () => $("vpn-ice-help").close(
 
 // Documentation uses metadata only; never read editable values or secret contents.
 const parameterHelpTopics = [
+  ["vpn-peer-advertise", "例如将公网 UDP 9446 转发到本机 UDP 8446，填写 p2p.example.com:9446。客户端重连后将使用该地址进行 QUIC 地址发现和 STUN 探测。端口转发需在网关另行配置。", "For public UDP 9446 forwarded to local UDP 8446, enter p2p.example.com:9446. Reconnecting clients use this endpoint for QUIC rendezvous and STUN. Configure forwarding separately on the gateway."],
   ["vpn-mesh-access-file vpn-mesh-members-file", "本节点接入授权文件登记对端节点 ID、实际来源外网 IPv4 和独立 KEY；成员文件中的 key 则填写由目标节点签发的 KEY。接收方签发 KEY，主动方使用它建立双向会话，无需反向 KEY；独立反向连接仍需授权。不能用 VPN IP 代替外网来源 IP。KEY 为安全随机的 64 个十六进制字符，在线生成后可复制；保存后默认隐藏，可点击“显示 KEY”查看，已有条目留空保留。正在使用的授权文件保存后立即在线生效；修改或删除授权会断开使用旧授权的会话。成员配置或文件路径变更仍需应用；空授权数组拒绝所有独立入站接入。探测也校验来源 IP 和 KEY。", "Local access grants register each incoming node ID, actual external source IPv4 and unique KEY. Membership key values are issued by the destination node. The receiver issues the KEY and the initiator uses it for a bidirectional session, without a reverse KEY. Independent reverse connections still need authorization; VPN addresses are not external source addresses. Generate random 64-character hexadecimal keys. Saved keys are hidden by default; click Show KEY to reveal them, or leave existing keys blank to retain them. Saving the active grant file updates admission immediately. Changing or removing grants disconnects sessions using the old grant. Membership or path changes still require applying; an empty grants array rejects all independent inbound access. Probes also verify source IP and KEY."],
   ["vpn-mode vpn-network vpn-tun-name vpn-manage-network vpn-client-ip", "先确定运行模式和不与物理网络重叠的 VPN 子网，再配置设备与网络管理。服务端和客户端子网必须一致，客户端地址由服务端分配。自动管理网络需要管理员权限；应用网络设置会重建 VPN，可能中断连接。", "Choose the mode and a VPN subnet that does not overlap physical networks, then configure the device and network management. Both endpoints must use the same subnet; the server assigns client addresses. Automatic network management requires administrator privileges. Applying network changes rebuilds VPN and may interrupt connections."],
   ["vpn-server vpn-quic-listen vpn-udp-listen vpn-tcp-listen vpn-key-file key-file vpn-tls-cert vpn-tls-key", "客户端 URL 的协议、地址和端口必须对应服务端监听。纯 UDP 与 QUIC 使用不同 UDP 端口；TCP/WSS 共用 TLS 监听。共享密钥须两端一致，VPN 密钥或证书留空时按参数说明复用代理设置。只开放实际启用的监听，并同步放行防火墙。", "The client URL scheme, address and port must match a server listener. Raw UDP and QUIC need different UDP ports; TCP/WSS share a TLS listener. Shared keys must match. Empty VPN key or certificate paths reuse proxy settings as described above. Open the enabled listeners in the firewall."],
@@ -646,7 +647,7 @@ function renderConfigFields(fields, runtime, role) {
     const description = document.createElement("small");
     description.id = id + "-help";
     localText(description, () => (configDescription(field, configRole) +
-      ((field.key.startsWith("vpn-mesh-") || field.key.startsWith("vpn-turn-") || field.key === "vpn-peer-listen") && field.default !== undefined
+      ((field.key.startsWith("vpn-mesh-") || field.key.startsWith("vpn-turn-") || field.key === "vpn-peer-listen" || field.key === "vpn-peer-advertise") && field.default !== undefined
         ? " · " + t("默认值：") + (field.default === "" ? t("未设置") : field.default) + (field.example ? " · " + t("示例：") + field.example : "") : "") +
       (field.validation?.hint ? " · " + t(field.validation.hint) : "") +
       (["noise-min-bytes", "noise-max-bytes"].includes(field.key)
@@ -2666,6 +2667,7 @@ const vpnServerMeshWizardLabels = {
 };
 const vpnServerP2PWizardLabels = {
   "vpn-allow-client-to-client": "允许客户端互访", "vpn-peer-listen": "P2P 地址发现监听",
+  "vpn-peer-advertise": "P2P 公网通告地址（可选）",
   "vpn-turn-listen": "TURN UDP 监听", "vpn-turn-tcp-listen": "TURN TCP 监听", "vpn-turn-tls-listen": "TURN TLS 监听",
   "vpn-turn-public-ip": "TURN 中继 IP", "vpn-turn-realm": "TURN 认证域", "vpn-turn-accounts-file": "TURN 账号文件",
   "vpn-turn-min-port": "TURN 最小中继端口", "vpn-turn-max-port": "TURN 最大中继端口",

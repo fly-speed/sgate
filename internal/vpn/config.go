@@ -41,6 +41,7 @@ type Config struct {
 	iceNet               transport.Net
 	Mesh                 *MeshConfig
 	PeerListen           string
+	PeerAdvertise        string
 	PeerMode             string
 	PeerInterface        string
 	// Injectable socket boundary for deterministic NAT/filter integration tests.
@@ -84,6 +85,14 @@ type Config struct {
 }
 
 func (c Config) normalized(server bool) (Config, error) {
+	if c.PeerAdvertise != "" {
+		if !server || c.PeerListen == "" {
+			return c, invalidFields("vpn-peer-advertise 需要启用服务端 vpn-peer-listen。", "vpn-peer-advertise", "vpn-peer-listen")
+		}
+		if err := ValidatePeerAdvertise(c.PeerAdvertise); err != nil {
+			return c, invalidFields(err.Error(), "vpn-peer-advertise")
+		}
+	}
 	if _, err := iceURLs(c.ICE); err != nil {
 		return c, err
 	}

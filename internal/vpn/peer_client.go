@@ -137,9 +137,8 @@ func (m *peerClient) close() {
 	m.wg.Wait()
 	m.c.Stats.peerPaths.Clear()
 }
-func (m *peerClient) start(token, port string) {
-	host, _, _ := net.SplitHostPort(m.c.Address)
-	m.iceSTUN = "stun:" + net.JoinHostPort(host, port)
+func (m *peerClient) start(token, target, port string) {
+	m.iceSTUN = "stun:" + net.JoinHostPort(target, port)
 	m.wg.Add(5)
 	m.startEndpoint(m.endpoint.Load())
 	go func() {
@@ -151,12 +150,13 @@ func (m *peerClient) start(token, port string) {
 	go func() { defer m.wg.Done(); m.signalWriter() }()
 	go func() { defer m.wg.Done(); m.signalReader() }()
 	go func() { defer m.wg.Done(); m.maintain() }()
-	go func() { defer m.wg.Done(); m.rendezvous(token, port) }()
+	go func() { defer m.wg.Done(); m.rendezvous(token, target, port) }()
 }
-func (m *peerClient) rendezvous(token, port string) {
+func (m *peerClient) rendezvous(token, target, port string) {
+	// NAT changes the dial target, not the VPN server's TLS identity.
 	host, _, _ := net.SplitHostPort(m.c.Address)
-	addr, e := net.ResolveUDPAddr("udp4", net.JoinHostPort(host, port))
-	if e != nil {
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
 		return
 	}
 	for m.ctx.Err() == nil {
@@ -175,7 +175,17 @@ func (m *peerClient) rendezvous(token, port string) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(endpoint.ctx, 8*time.Second)
-		c, e := endpoint.transport.Dial(ctx, addr, t, quicConfig())
+		// Resolve on each attempt so temporary DNS failures and changes to
+		// the advertised address recover without restarting the VPN.
+		ips, e := net.DefaultResolver.LookupNetIP(ctx, "ip4", target)
+		var c *quic.Conn
+		if e == nil && len(ips) == 0 {
+			e = errors.New("no IPv4 address for P2P endpoint")
+		}
+		if e == nil {
+			addr := net.UDPAddrFromAddrPort(netip.AddrPortFrom(ips[0].Unmap(), uint16(n)))
+			c, e = endpoint.transport.Dial(ctx, addr, t, quicConfig())
+		}
 		cancel()
 		if e == nil {
 			e = m.runRendezvous(c, token)
@@ -824,8 +834,8 @@ func (m *peerClient) attachPath(c *quic.Conn, st *quic.Stream, ip netip.Addr, pa
 
 // Keep strconv linked here rather than duplicating port parsing at callers.
 func validPeerPort(port string) bool {
-	n, e := strconv.Atoi(port)
-	return e == nil && n > 0 && n < 65536
+	n, e := strconv.ParseUint(port, 10, 16)
+	return e == nil && n > 0
 }
 
 func peerQUICConfig() *quic.Config {

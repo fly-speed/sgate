@@ -27,6 +27,7 @@ import (
 )
 
 type options struct {
+	peerAdvertise                                                                                         string
 	meshAccess                                                                                            string
 	meshNetwork, meshIP                                                                                   string
 	meshRelay                                                                                             bool
@@ -76,6 +77,7 @@ func parse(args []string) (options, error) {
 	fs.StringVar(&o.meshKey, "mesh-key", "", "mesh node private key PEM")
 	fs.BoolVar(&o.internetEgress, "internet-egress", false, "enable client internet NAT in mesh mode")
 	fs.StringVar(&o.peerListen, "peer-listen", "", "server P2P QUIC rendezvous listener")
+	fs.StringVar(&o.peerAdvertise, "peer-advertise", "", "public P2P UDP host:port advertised to clients")
 	fs.StringVar(&o.peerMode, "peer-mode", "relay", "client peer mode: auto or relay")
 	fs.StringVar(&o.peerInterface, "peer-interface", "", "P2P physical interface; auto-select and reconnect after network changes")
 	fs.BoolVar(&o.requireAccount, "require-account", false, "require VPN account authentication")
@@ -150,7 +152,7 @@ func run(args []string) error {
 		return err
 	}
 	stats := &vpn.Stats{}
-	config := vpn.Config{PeerListen: o.peerListen, PeerMode: o.peerMode, PeerInterface: o.peerInterface, RequireAccount: o.requireAccount, QueueMaxAge: o.queueMaxAge, UDPSendInterval: o.udpSendInterval, Noise: o.noise, Key: key, Network: network, ClientIP: clientIP, MTU: o.mtu, MaxClients: o.maxClients, AllowPrivate: o.private, AllowClientToClient: o.clientToClient, Stats: stats, Logf: log.Printf}
+	config := vpn.Config{PeerListen: o.peerListen, PeerAdvertise: o.peerAdvertise, PeerMode: o.peerMode, PeerInterface: o.peerInterface, RequireAccount: o.requireAccount, QueueMaxAge: o.queueMaxAge, UDPSendInterval: o.udpSendInterval, Noise: o.noise, Key: key, Network: network, ClientIP: clientIP, MTU: o.mtu, MaxClients: o.maxClients, AllowPrivate: o.private, AllowClientToClient: o.clientToClient, Stats: stats, Logf: log.Printf}
 	if o.role == "client" {
 		config.ICE.Policy = o.icePolicy
 		config.ICE.Servers, err = vpn.LoadICEServers(o.iceFile)
@@ -194,7 +196,7 @@ func run(args []string) error {
 		config.TCPNotSentLowat = o.tcpNotSentLowat
 		config.UDPListen = o.udpListen
 		config.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
-		if o.listen != "" || o.tcpListen != "" || o.peerListen != "" || o.turnTLS != "" {
+		if o.listen != "" || o.tcpListen != "" || o.peerListen != "" || o.peerAdvertise != "" || o.turnTLS != "" {
 			cert, err := tls.LoadX509KeyPair(o.cert, o.key)
 			if err != nil {
 				return err

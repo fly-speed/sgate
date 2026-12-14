@@ -101,7 +101,12 @@ func TestICETURNTransportsAndRelayFallback(t *testing.T) {
 
 func TestStandardSTUNBinding(t *testing.T) {
 	s, _, _ := fixtureWire(t, 2, NoiseConfig{}, "quic", func(c *Config) { c.PeerListen = "127.0.0.1:0" })
-	socket, e := net.Dial("udp", s.peerListener.Addr().String())
+	checkSTUNBinding(t, s.peerListener.Addr().String(), nil)
+}
+
+func checkSTUNBinding(t *testing.T, address string, forwarded *net.UDPAddr) {
+	t.Helper()
+	socket, e := net.Dial("udp4", address)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -131,6 +136,9 @@ func TestStandardSTUNBinding(t *testing.T) {
 		t.Fatal(e)
 	}
 	local := socket.LocalAddr().(*net.UDPAddr)
+	if forwarded != nil {
+		local = forwarded
+	}
 	if mapped.Port != local.Port || !mapped.IP.Equal(local.IP) {
 		t.Fatal("wrong reflexive address")
 	}

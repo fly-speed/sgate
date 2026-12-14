@@ -72,6 +72,7 @@ func configurationRules() map[string]configRule {
 	add("vpn-turn-min-port vpn-turn-max-port", configRule{Type: "integer", Min: "1", Max: "65535", Hint: "TURN 中继 UDP 端口范围。"})
 	add("vpn-peer-mode", configRule{Type: "enum", Choices: []string{"relay", "auto"}, Hint: "relay 中转；auto 尝试客户端直连，默认校验服务端证书。"})
 	add("vpn-mesh-listen vpn-peer-listen", configRule{Type: "listen", Hint: "独立 QUIC UDP 监听，不得与其他 UDP 监听共用端口。"})
+	add("vpn-peer-advertise", configRule{Type: "address", Hint: "例如 p2p.example.com:9446，需将公网 UDP 端口转发到 vpn-peer-listen。"})
 	add("vpn-mesh-udp-listen", configRule{Type: "listen", Hint: "组网 UDP/DTLS 独立监听，使用节点双向证书认证。"})
 	add("vpn-mesh-tcp-listen", configRule{Type: "listen", Hint: "组网 TCP/WSS 共用 TLS 监听，不得与其他 TCP 监听占用同一地址。"})
 	add("vpn-mesh-network", configRule{Type: "text", Hint: "本节点规范 IPv4 子网（/16～/30）；与整体网段及其它节点的关系在启用或应用时检查。"})
@@ -161,6 +162,9 @@ func ruleForConfig(key string) configRule {
 
 // 前端用于即时反馈；服务端再次校验编辑项，直接调用 API 不能绕过基本类型约束。
 func validateConfigEdit(key, value string) error {
+	if key == "vpn-peer-advertise" {
+		return vpn.ValidatePeerAdvertise(value)
+	}
 	if strings.HasPrefix(key, "vpn-host-services-") && strings.ContainsAny(value, "\x00\r\n#") {
 		return errors.New("不能包含换行或空字符")
 	}
@@ -291,7 +295,7 @@ func validateFormAddress(value string, listen bool) error {
 func argumentOptions(role string) map[string]configRule {
 	options := map[string]configRule{}
 	clientOnly := " vpn-ice-policy vpn-ice-servers-file vpn-peer-mode vpn-peer-skip-verify vpn-peer-interface vpn-credentials-file vpn-server vpn-client-ip vpn-tls-ca vpn-tls-skip-verify vpn-routes vpn-ip-whitelist vpn-dns vpn-dns-service vpn-block-ipv6 quic-mode username proxies proxies-file addr send-addr allow-reverse tls-ca reconnect-min reconnect-max offline-timeout "
-	serverOnly := " vpn-host-services-enabled vpn-host-services-sources vpn-host-services-ports vpn-turn-listen vpn-turn-tcp-listen vpn-turn-tls-listen vpn-turn-public-ip vpn-turn-realm vpn-turn-accounts-file vpn-turn-min-port vpn-turn-max-port vpn-mesh-relay vpn-mesh-network vpn-mesh-ip vpn-mesh-enabled vpn-mesh-node-id vpn-mesh-listen vpn-mesh-udp-listen vpn-mesh-tcp-listen vpn-mesh-access-file vpn-mesh-members-file vpn-mesh-ca vpn-mesh-cert vpn-mesh-key vpn-internet-egress vpn-peer-listen vpn-accounts-file vpn-quic-listen vpn-udp-listen vpn-tcp-listen vpn-tls-cert vpn-tls-key vpn-max-clients vpn-egress-interface vpn-allow-private vpn-allow-client-to-client quic-listen accounts-file target allowed-targets path tls-cert tls-key session-ttl max-sessions "
+	serverOnly := " vpn-host-services-enabled vpn-host-services-sources vpn-host-services-ports vpn-turn-listen vpn-turn-tcp-listen vpn-turn-tls-listen vpn-turn-public-ip vpn-turn-realm vpn-turn-accounts-file vpn-turn-min-port vpn-turn-max-port vpn-mesh-relay vpn-mesh-network vpn-mesh-ip vpn-mesh-enabled vpn-mesh-node-id vpn-mesh-listen vpn-mesh-udp-listen vpn-mesh-tcp-listen vpn-mesh-access-file vpn-mesh-members-file vpn-mesh-ca vpn-mesh-cert vpn-mesh-key vpn-internet-egress vpn-peer-listen vpn-peer-advertise vpn-accounts-file vpn-quic-listen vpn-udp-listen vpn-tcp-listen vpn-tls-cert vpn-tls-key vpn-max-clients vpn-egress-interface vpn-allow-private vpn-allow-client-to-client quic-listen accounts-file target allowed-targets path tls-cert tls-key session-ttl max-sessions "
 	for key, rule := range configRules {
 		if (strings.Contains(key, "_") && key != "master_service") || key == "master_args" || strings.HasPrefix(key, "app_") {
 			continue

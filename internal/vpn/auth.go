@@ -20,6 +20,7 @@ const accountChallengePrefix = assignmentChallengePrefix + "account-v1:"
 type hello struct {
 	PeerICE      bool   `json:"peer_ice,omitempty"`
 	PeerAux      bool   `json:"peer_aux,omitempty"`
+	PeerHost     bool   `json:"peer_host,omitempty"`
 	PeerKey      string `json:"peer_key,omitempty"`
 	Username     string `json:"username,omitempty"`
 	AccountProof string `json:"account_proof,omitempty"`
@@ -36,6 +37,7 @@ type welcome struct {
 	PeerAux            bool   `json:"peer_aux,omitempty"`
 	PeerToken          string `json:"peer_token,omitempty"`
 	PeerPort           string `json:"peer_port,omitempty"`
+	PeerHost           string `json:"peer_host,omitempty"`
 	Padding            bool   `json:"padding,omitempty"`
 	Probe              bool   `json:"probe,omitempty"`
 	AddressInUse       bool   `json:"address_in_use,omitempty"`
@@ -61,6 +63,9 @@ func proof(key []byte, challenge string, h hello) string {
 	parts := []any{Protocol, challenge, h.ID, h.IP, h.Network, h.MTU}
 	if h.PeerKey != "" {
 		parts = append(parts, "peer-v1", h.PeerKey)
+	}
+	if h.PeerHost {
+		parts = append(parts, "peer-host-v1")
 	}
 	if h.PeerAux {
 		parts = append(parts, "peer-aux-v1")
@@ -146,6 +151,9 @@ func welcomeProof(key []byte, challenge string, h hello, w welcome) string {
 	parts := []any{Protocol, "server", challenge, h.ID, w.IP, w.Gateway, w.Network, w.MTU}
 	if h.PeerKey != "" {
 		parts = append(parts, "peer-v1", h.PeerKey, w.PeerToken, w.PeerPort)
+	}
+	if h.PeerHost {
+		parts = append(parts, "peer-host-v1", w.PeerHost)
 	}
 	if h.PeerAux {
 		parts = append(parts, "peer-aux-v1", w.PeerAux)

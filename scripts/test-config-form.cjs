@@ -3729,6 +3729,7 @@ async function optionalServerWizardPage(existing = false) {
     {key:"vpn-mesh-key",value:"mesh-default/server-a.key"},
     {key:"vpn-allow-client-to-client",value:"false",validation:{type:"boolean",choices:["true","false"]}},
     {key:"vpn-peer-listen",value:"",validation:{type:"listen"}},
+    {key:"vpn-peer-advertise",value:"",validation:{type:"address"}},
     {key:"vpn-turn-listen",value:"",validation:{type:"listen"}},
     {key:"vpn-turn-accounts-file",value:""},
   ].map(field=>({...field,group:"独立 VPN"}));
@@ -3758,7 +3759,7 @@ test("server wizard skips optional mesh and P2P without saving their drafts or c
   const next=elements.get("vpn-wizard-next").listeners.click;
   await next();await next();
   assert.equal(vm.runInContext('vpnWizard.step',context),2);
-  vm.runInContext('vpnWizard.fields.get("vpn-mesh-listen").input.value="invalid ignored draft";vpnWizard.fields.get("vpn-peer-listen").input.value="invalid ignored draft"',context);
+  vm.runInContext('vpnWizard.fields.get("vpn-mesh-listen").input.value="invalid ignored draft";vpnWizard.fields.get("vpn-peer-listen").input.value="invalid ignored draft";vpnWizard.fields.get("vpn-peer-advertise").input.value="invalid ignored draft"',context);
   await elements.get("vpn-wizard-skip").listeners.click();
   assert.equal(vm.runInContext('vpnWizard.step',context),3);
   await elements.get("vpn-wizard-skip").listeners.click();
@@ -3783,10 +3784,11 @@ test("server wizard configures mesh and P2P, locates optional errors and retains
   vm.runInContext('showVPNWizardStep(2);vpnWizard.optional[2].value="configure";vpnWizard.optional[2].listeners.change();vpnWizard.fields.get("vpn-mesh-node-id").input.value="node-a"',context);
   await elements.get("vpn-wizard-next").listeners.click();
   assert.equal(vm.runInContext('vpnWizard.step',context),3);
-  vm.runInContext('vpnWizard.optional[3].value="configure";vpnWizard.optional[3].listeners.change()',context);
+  vm.runInContext('vpnWizard.optional[3].value="configure";vpnWizard.optional[3].listeners.change();vpnWizard.fields.get("vpn-peer-advertise").input.value="p2p.example.com:9446"',context);
   let edits=JSON.parse(vm.runInContext('JSON.stringify(vpnWizardEdits())',context));
   assert.equal(edits["vpn-mesh-enabled"],undefined);assert.equal(edits["vpn-mesh-node-id"],"node-a");
   assert.equal(edits["vpn-allow-client-to-client"],"true");assert.equal(edits["vpn-peer-listen"],"0.0.0.0:8446");
+  assert.equal(edits["vpn-peer-advertise"],"p2p.example.com:9446");
   const fail=new Error("invalid member identity");fail.fieldErrors={"vpn-mesh-node-id":"identity mismatch"};context.failure=fail;
   vm.runInContext('showVPNWizardFieldErrors(failure)',context);
   assert.equal(vm.runInContext('vpnWizard.step',context),2);

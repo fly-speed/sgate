@@ -795,6 +795,9 @@ func (s *Server) accept(ctx context.Context, conn connection) {
 		challenge = assignmentChallengePrefix + challenge
 	}
 	if s.peerListener != nil {
+		if s.cfg.PeerAdvertise != "" {
+			challenge += ":peer-host-v1"
+		}
 		challenge += ":ice-v1:peer-aux-v1:peer-v1"
 	}
 	if writeJSON(control, challenge) != nil {
@@ -1238,6 +1241,7 @@ func clientConnection(ctx context.Context, c Config, id string, active *atomic.P
 		}
 	}
 	h := hello{PeerICE: peerKey != "" && strings.Contains(challenge, ":ice-v1:") && c.ICE.Policy != "legacy", PeerAux: peerAux && peerKey != "", PeerKey: peerKey, Padding: strings.HasPrefix(challenge, paddingChallengePrefix), ID: id, IP: requested, Network: c.Network.String(), MTU: c.MTU}
+	h.PeerHost = peerKey != "" && strings.Contains(challenge, ":peer-host-v1:")
 	if err = signHello(c, challenge, &h); err != nil {
 		return err
 	}
@@ -1331,7 +1335,11 @@ func clientConnection(ctx context.Context, c Config, id string, active *atomic.P
 		*cleanup = undo
 	}
 	if p.direct != nil {
-		p.direct.start(reply.PeerToken, reply.PeerPort)
+		host, _, _ := net.SplitHostPort(c.Address)
+		if h.PeerHost && reply.PeerHost != "" {
+			host = reply.PeerHost
+		}
+		p.direct.start(reply.PeerToken, host, reply.PeerPort)
 	}
 	active.Store(p)
 	if c.mobility != nil {

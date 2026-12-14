@@ -189,6 +189,8 @@ service vpn-server {
     vpn-mesh-relay = false
     # P2P QUIC rendezvous UDP listener; explicitly empty disables it; requires VPN TLS.
     vpn-peer-listen = 0.0.0.0:8446
+    # 公网 UDP 映射示例 p2p.example.com:9446，留空使用 VPN 主机和实际监听端口
+    vpn-peer-advertise =
     # Dedicated VPN server accounts JSON. Setting the path enables account authentication.
     vpn-accounts-file = ''
     # IPv4 VPN subnet; must match on both ends and must not overlap existing networks.

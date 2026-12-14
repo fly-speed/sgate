@@ -96,7 +96,19 @@ func listenPeerRendezvous(c Config) (*overlayListener, error) {
 	// clients must prove possession of the exact key bound by the VPN hello.
 	t.ClientAuth = tls.RequestClientCert
 	t.ClientCAs = nil
-	return listenOverlay(c.PeerListen, t, quicConfig())
+	listener, err := listenOverlay(c.PeerListen, t, quicConfig())
+	if err != nil {
+		return nil, err
+	}
+	// quic-go drops non-QUIC datagrams until the first ReadNonQUICPacket.
+	// Arm its queue before publishing the port, without waiting for traffic.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := listener.transport.ReadNonQUICPacket(ctx, nil); err != nil && !errors.Is(err, context.Canceled) {
+		listener.Close()
+		return nil, err
+	}
+	return listener, nil
 }
 func (s *Server) preparePeerSession(p *peer, h hello, w *welcome) error {
 	if s.peerListener == nil || h.PeerKey == "" {
@@ -118,6 +130,14 @@ func (s *Server) preparePeerSession(p *peer, h hello, w *welcome) error {
 		return e
 	}
 	_, port, _ := net.SplitHostPort(s.peerListener.Addr().String())
+	// Legacy clients can still use a remapped port on the VPN server host.
+	if s.cfg.PeerAdvertise != "" {
+		host, mappedPort, _ := net.SplitHostPort(s.cfg.PeerAdvertise)
+		port = mappedPort
+		if h.PeerHost {
+			w.PeerHost = host
+		}
+	}
 	w.PeerPort = port
 	w.PeerToken = token
 	w.PeerAux = h.PeerAux
