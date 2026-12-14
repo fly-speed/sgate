@@ -2365,6 +2365,8 @@ test("client VPN wizard tests and applies its own settings after saving optional
   assert.equal(elements.get("vpn-wizard-password").value, "");
   assert.equal(elements.get("vpn-wizard-password").type, "password");
   await next();
+  await elements.get("vpn-wizard-skip").listeners.click();
+  assert.equal(elements.get("vpn-wizard-finish").hidden, false);
   await elements.get("vpn-wizard-test").listeners.click();
   await elements.get("vpn-wizard-apply").listeners.click();
   const fields = {"vpn-mode":"only", "vpn-server":"quic://vpn.example.com:8444/vpn"};
@@ -2548,7 +2550,7 @@ test("VPN wizard imports pasted and uploaded keys and adapts CA guidance to UDP"
     address.listeners.input();
   `, context);
   assert.equal(imports.get("ca").panel.hidden, true);
-  assert.match(elements.get("vpn-wizard-fields").children[2].children[0].children[2].textContent, /无需 CA/);
+  assert.match(vm.runInContext('vpnWizard.fields.get("vpn-tls-ca").help.textContent',context), /无需 CA/);
 });
 
 test("UDP P2P wizard keeps verified-control CA import available", async () => {
@@ -2595,7 +2597,7 @@ test("VPN wizard applies before starting or restarting and displays connection f
       renderConfigFields(wizardFields, {}, "client");
       renderVPNControls({role:"client", enabled:true, state:running ? "connected" : "stopped"});
       openVPNWizard();
-      showVPNWizardStep(2);
+      showVPNWizardStep(3);
       const skip = vpnWizard.fields.get("vpn-tls-skip-verify").input;
       const ca = vpnWizard.fields.get("vpn-tls-ca");
       ca.input.value = "/client/custom-ca.pem";
@@ -4670,4 +4672,72 @@ test("multi-hop topology does not guess missing remote protocols or cyclic paths
  assert.deepEqual(hops.map(h=>[h.transport,h.state]),[['tcp','connected'],['','unknown'],['','unknown']]);
  vm.runInContext("node.path=['d','c','d','a']",context);
  assert.equal(vm.runInContext('meshRouteText(node,self)',context),'d → c → … → a');
+});
+
+test("client P2P is a separate step and skip disables saved auto without saving ICE drafts", async () => {
+  for (const transport of ["udp", "quic"]) {
+    const {context, elements} = await page();
+    context.wizardFields = [
+      {key:"vpn-mode",value:"only",validation:{choices:["disabled","both","only"]}},
+      {key:"vpn-server",value:transport + "://vpn.example.com:8444/vpn"},
+      {key:"vpn-peer-mode",value:"auto",validation:{type:"enum",choices:["relay","auto"]}},
+      {key:"vpn-ice-servers-file",value:"ice.json"},
+      {key:"vpn-tls-skip-verify",value:"false",validation:{type:"boolean",choices:["true","false"]}},
+      {key:"vpn-tls-ca",value:"trusted.pem"},
+    ];
+    context.document.getElementById("vpn-wizard").querySelectorAll = () => [];
+    vm.runInContext(`
+      state = {authenticated:true,role:"client"}; revision="cfg";
+      renderConfigFields(wizardFields, {}, "client"); openVPNWizard();
+    `, context);
+    const calls = [];
+    context.api = async (path, options) => {
+      calls.push([path,options ? JSON.parse(options.body) : null]);
+      if (path === "vpn-accounts") return {accounts:[]};
+      if (path === "vpn-test") return {ok:true,stage:"datagram",elapsed_ms:10};
+      return {revision:"next",applied:true};
+    };
+    const click = id => elements.get("vpn-wizard-" + id).listeners.click();
+    assert.equal(elements.get("vpn-wizard-p2p").hidden,true);
+    assert.equal(vm.runInContext('vpnWizardFieldStep("vpn-tls-ca")',context),transport === "udp" ? 2 : 0);
+    await click("next");
+    await click("next");
+    assert.equal(elements.get("vpn-wizard-p2p").hidden,false);
+    assert.equal(elements.get("vpn-wizard-skip").hidden,false);
+    vm.runInContext('vpnWizard.fields.get("vpn-ice-servers-file").input.value="draft.json"',context);
+    if (transport === "udp") vm.runInContext('vpnWizard.imports.get("ca").file.value="pending.pem"',context);
+    await click("skip");
+    assert.equal(elements.get("vpn-wizard-finish").hidden,false);
+    assert.equal(calls.length,1);
+    await click("test");
+    await click("apply");
+    const fields = {"vpn-peer-mode":"relay"};
+    assert.deepEqual(calls,[["vpn-accounts",null],["vpn-test",{fields}],["config",{fields,revision:"cfg",apply:true}]]);
+  }
+});
+
+test("client P2P auto requires verified TLS only while selected", async () => {
+  const {context, elements} = await page();
+  context.wizardFields = [
+    {key:"vpn-mode",value:"only",validation:{choices:["disabled","both","only"]}},
+    {key:"vpn-server",value:"tcp://vpn.example.com:8444/vpn"},
+    {key:"vpn-peer-mode",value:"relay",validation:{type:"enum",choices:["relay","auto"]}},
+    {key:"vpn-tls-skip-verify",value:"true",validation:{type:"boolean",choices:["true","false"]}},
+    {key:"vpn-tls-ca",value:""},
+  ];
+  context.document.getElementById("vpn-wizard").querySelectorAll = () => [];
+  vm.runInContext(`
+    state = {authenticated:true,role:"client"};
+    renderConfigFields(wizardFields, {}, "client"); openVPNWizard(); showVPNWizardStep(2);
+    const mode = vpnWizard.fields.get("vpn-peer-mode").input;
+    mode.value="auto"; mode.listeners.change();
+  `,context);
+  const edits = () => JSON.parse(vm.runInContext("JSON.stringify(vpnWizardEdits())",context));
+  assert.deepEqual(edits(),{"vpn-peer-mode":"auto","vpn-tls-skip-verify":"false"});
+  assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-tls-ca").row.hidden',context),false);
+  await elements.get("vpn-wizard-next").listeners.click();
+  assert.equal(elements.get("vpn-wizard-finish").hidden,false);
+  elements.get("vpn-wizard-back").listeners.click();
+  elements.get("vpn-wizard-skip").listeners.click();
+  assert.deepEqual(edits(),{});
 });

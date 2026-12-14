@@ -3,6 +3,15 @@
 // UI translations only: editable values and protocol/configuration keys are never translated.
 const sgateI18n = (() => {
   const messages = {
+    "命令行已指定 P2P 模式，向导无法更改。": "The command line sets the P2P mode. The wizard cannot change it.",
+    "跳过此步骤将关闭 P2P，客户端互访通过 VPN 服务端中转。保存并应用后生效。": "Skipping this step turns off P2P and routes client traffic through the VPN server once you save and apply.",
+    "启用 P2P 将同时开启 VPN 服务端证书校验。系统已信任服务端证书时无需上传 CA。": "Enabling P2P also enables VPN server certificate verification. No CA upload is needed if the system already trusts the certificate.",
+    "P2P 使用经过证书校验的控制连接。系统已信任服务端证书时无需上传 CA。": "P2P verifies the control connection certificate. No CA upload is needed if the system already trusts it.",
+    "P2P 已选择启用，直连失败时回退服务端中转。": "P2P selected. Failed direct connections fall back to the VPN server.",
+    "P2P 已选择关闭，仅通过服务端中转。": "P2P off. Use the VPN server only.",
+    "启用 P2P，优先直连": "Enable P2P, prefer direct connections",
+    "关闭 P2P，仅通过服务端中转": "Disable P2P, use the VPN server only",
+    "命令行禁止证书校验，无法启用 P2P。": "The command line disables certificate verification. P2P cannot be enabled.",
     "VPN 内网访问本机服务": "VPN access to local services",
     "允许 VPN 内网访问本机服务": "Allow VPN access to local services",
     "允许的来源节点": "Allowed source nodes",

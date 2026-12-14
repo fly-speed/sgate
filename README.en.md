@@ -131,16 +131,17 @@ Configure the server first. Sign in to each web interface and select **VPN setup
 
 1. **Connection settings.** Choose the operating mode and enter the server URL, for example `udp://vpn.example.com:8445/vpn`. Use the same shared key, subnet, and MTU as the server. Server certificate verification is skipped by default. Set `vpn-tls-skip-verify = false` to verify; supply a trusted PEM certificate for a self-signed certificate or private CA.
 2. **VPN accounts.** If the server requires an account, enter its username and password and click **Save VPN credentials** before continuing. Skip this step for shared-key-only access.
-3. **Test and apply.** Use **Test VPN connection** to check connectivity, authentication, and echo with the current settings and saved credentials. Then choose **Save and apply VPN settings** and start the VPN from **Overview**, or choose **Save, apply, and start VPN** to start it from the wizard and see the connection status there.
+3. **P2P NAT traversal (optional).** Clients default to server relay. Skipping turns P2P off when you save and apply, even if it was previously enabled. Enable P2P to configure the interface and ICE. This also enables server verification for QUIC, TCP and WSS. UDP verifies a separate control connection. No CA upload is needed for certificates the system already trusts.
+4. **Test and apply.** Use **Test VPN connection** to check connectivity, authentication, and echo with the current settings and saved credentials. Then choose **Save and apply VPN settings** and start the VPN from **Overview**, or choose **Save, apply, and start VPN** to start it from the wizard and see the connection status there.
 
 ![Client wizard step 1, with the VPN server URL and shared key controls](docs/images/vpn-wizard-client-1.en.png)
 
 <details>
-<summary>View client wizard steps 2 and 3</summary>
+<summary>View account and apply screens from the previous client wizard</summary>
 
 ![Client wizard step 2, VPN account](docs/images/vpn-wizard-client-2.en.png)
 
-![Client wizard step 3, test and apply](docs/images/vpn-wizard-client-3.en.png)
+![Previous client wizard, test and apply](docs/images/vpn-wizard-client-3.en.png)
 
 </details>
 

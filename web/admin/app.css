@@ -1834,3 +1834,5 @@ main:has(> #overview:not([hidden])) > footer {
 .mesh-connection-cards .config-row .vpn-config-server-file { grid-template-columns: repeat(auto-fit,minmax(min(100%,140px),1fr)); }
 .mesh-connection-cards .vpn-config-server-file > input { grid-column: 1/-1; }
 .mesh-connection-cards .config-row > :last-child { justify-content: flex-end; }
+#vpn-wizard-p2p .vpn-wizard-file-field { grid-column: 1 / -1; }
+#vpn-wizard-p2p .vpn-wizard-file-field input { width: 100%; max-width: 100%; }

@@ -238,7 +238,8 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 		}
 		return v
 	}
-	if p.Role == "client" {
+	if p.Role == "client" && get("vpn-peer-mode") == "auto" {
+		p.Config.PeerInterface = get("vpn-peer-interface")
 		p.Config.ICE.Policy = get("vpn-ice-policy")
 		p.Config.ICE.Servers, noiseErr = LoadICEServers(path("vpn-ice-servers-file"))
 		if noiseErr != nil {
@@ -361,9 +362,8 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 			return nil, err
 		}
 		p.Config.PeerMode = get("vpn-peer-mode")
-		p.Config.PeerInterface = get("vpn-peer-interface")
 		p.Config.skipCertificateVerification = get("vpn-tls-skip-verify") == "true"
-		if !p.Config.skipCertificateVerification || p.Config.PeerMode == "auto" {
+		if p.Config.PeerMode == "auto" || (p.Config.Transport != "udp" && !p.Config.skipCertificateVerification) {
 			roots, err := x509.SystemCertPool()
 			if err != nil {
 				roots = x509.NewCertPool()
@@ -374,10 +374,10 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 			}
 			if ca != "" {
 				b, e := os.ReadFile(ca)
-				if e != nil && (p.Config.Transport != "udp" || p.Config.PeerMode == "auto") {
+				if e != nil {
 					return nil, invalidFields("VPN CA 文件无法读取："+e.Error(), "vpn-mode", "vpn-tls-ca")
 				}
-				if !roots.AppendCertsFromPEM(b) && (p.Config.Transport != "udp" || p.Config.PeerMode == "auto") {
+				if !roots.AppendCertsFromPEM(b) {
 					return nil, invalidFields("VPN CA 文件中没有有效的 PEM 证书。", "vpn-mode", "vpn-tls-ca")
 				}
 			}

@@ -2664,13 +2664,64 @@ const vpnServerP2PWizardLabels = {
   "vpn-turn-public-ip": "TURN 中继 IP", "vpn-turn-realm": "TURN 认证域", "vpn-turn-accounts-file": "TURN 账号文件",
   "vpn-turn-min-port": "TURN 最小中继端口", "vpn-turn-max-port": "TURN 最大中继端口",
 };
+const clientPeerKeys = ["vpn-peer-mode", "vpn-peer-interface", "vpn-ice-policy", "vpn-ice-servers-file"];
+function clientPeerEnabled() {
+  return vpnWizard.fields.get("vpn-peer-mode")?.input.value === "auto";
+}
+function renderClientPeerStep() {
+  const intro = document.createElement("p"), fields = document.createElement("div"), note = document.createElement("p");
+  fields.className = "vpn-wizard-optional-fields";
+  const locked = vpnWizard.fields.get("vpn-peer-mode")?.entry.overridden;
+  localText(intro, () => t(locked ? "命令行已指定 P2P 模式，向导无法更改。" :
+    "跳过此步骤将关闭 P2P，客户端互访通过 VPN 服务端中转。保存并应用后生效。"));
+  $("vpn-wizard-p2p").replaceChildren(intro, fields, note);
+  const address = vpnWizard.fields.get("vpn-server"), verification = vpnWizard.fields.get("vpn-tls-skip-verify");
+  const ca = vpnWizard.fields.get("vpn-tls-ca"), caImport = vpnWizard.imports.get("ca");
+  const mode = vpnWizard.fields.get("vpn-peer-mode");
+  for (const key of clientPeerKeys) {
+    const field = vpnWizard.fields.get(key);
+    if (field) fields.append(field.row);
+  }
+  const update = () => {
+    const udp = address?.input.value.trim().toLowerCase().startsWith("udp://");
+    const auto = clientPeerEnabled();
+    vpnWizard.peerOnlyCA = !!(udp || verification?.input.checked);
+    vpnWizard.requirePeerTLS = !udp && auto && verification?.input.checked;
+    if (verification) verification.row.hidden = !!udp;
+    for (const key of clientPeerKeys.slice(1)) {
+      const field = vpnWizard.fields.get(key);
+      if (field) field.row.hidden = !auto;
+    }
+    note.hidden = !auto;
+    localText(note, () => t(vpnWizard.requirePeerTLS
+      ? "启用 P2P 将同时开启 VPN 服务端证书校验。系统已信任服务端证书时无需上传 CA。"
+      : "P2P 使用经过证书校验的控制连接。系统已信任服务端证书时无需上传 CA。"));
+    if (!ca) return;
+    const target = vpnWizard.peerOnlyCA ? fields : $("vpn-wizard-fields");
+    if (ca.row.parentNode !== target) target.append(ca.row);
+    ca.row.hidden = vpnWizard.peerOnlyCA && !auto;
+    $("vpn-wizard-fields").classList.toggle("vpn-wizard-ca-hidden", vpnWizard.peerOnlyCA);
+    localText(ca.help, () => t(udp
+      ? (auto ? "UDP P2P 的独立控制连接始终校验证书；私有 CA 或自签名证书需要可信 CA，验证失败时继续通过 UDP 中转。" : "纯 UDP 使用共享密钥认证，无需 CA 证书。")
+      : "QUIC、TCP 和 WSS 使用 TLS。系统已信任服务端证书时无需上传；使用自签名或私有 CA 时，须提供可信的 PEM 证书，可上传、填写现有路径或复用已配置的 tls-ca。"));
+    if (caImport) {
+      caImport.panel.hidden = ca.row.hidden;
+      if (ca.row.hidden) caImport.file.value = "";
+    }
+  };
+  for (const field of [address, verification, mode]) field?.input.addEventListener("input", update);
+  mode?.input.addEventListener("change", update);
+  vpnWizard.updatePeer = update;
+  update();
+}
 function vpnWizardFieldStep(key) {
-  if (!vpnWizard?.server) return 0;
+  if (!vpnWizard?.server) return clientPeerKeys.includes(key) || (key === "vpn-tls-ca" && vpnWizard.peerOnlyCA) ? 2 : 0;
   return key in vpnServerMeshWizardLabels ? 2 : key in vpnServerP2PWizardLabels ? 3 : 0;
 }
-function vpnWizardFinishStep() { return vpnWizard.server ? 4 : 2; }
+function vpnWizardFinishStep() { return vpnWizard.server ? 4 : 3; }
 function vpnWizardFieldActive(key, throughStep = Infinity) {
   const step = vpnWizardFieldStep(key);
+  if (!vpnWizard.server) return !step || (step <= throughStep && (key === "vpn-peer-mode" || clientPeerEnabled()));
   return !step || (step <= throughStep && vpnWizard.optional[step].value === "configure");
 }
 function renderVPNWizardOptionalSteps() {
@@ -2726,16 +2777,16 @@ function showVPNWizardStep(step) {
   const finish = vpnWizardFinishStep(), done = finish + 1;
   const titles = vpnWizard.server
     ? ["监听参数", "VPN 账号（可选）", "服务节点内网组网（可选）", "P2P NAT 穿透（可选）", "保存与应用", "配置完成"]
-    : ["连接参数", "VPN 账号", "测试与应用", "配置完成"];
+    : ["连接参数", "VPN 账号", "P2P NAT 穿透（可选）", "测试与应用", "配置完成"];
   localText($("vpn-wizard-step"), () => Math.min(step + 1, done) + " / " + done + " · " + t(titles[step]));
   $("vpn-wizard-parameters").hidden = step !== 0;
   $("vpn-wizard-credentials").hidden = step !== 1;
   $("vpn-wizard-mesh").hidden = !vpnWizard.server || step !== 2;
-  $("vpn-wizard-p2p").hidden = !vpnWizard.server || step !== 3;
+  $("vpn-wizard-p2p").hidden = step !== (vpnWizard.server ? 3 : 2);
   $("vpn-wizard-finish").hidden = step !== finish;
   $("vpn-wizard-back").hidden = step === 0 || step === done;
   $("vpn-wizard-next").hidden = step >= finish;
-  $("vpn-wizard-skip").hidden = !vpnWizard.server || ![1, 2, 3].includes(step);
+  $("vpn-wizard-skip").hidden = vpnWizard.server ? ![1, 2, 3].includes(step) : step !== 2 || !!vpnWizard.fields.get("vpn-peer-mode")?.entry.overridden;
   $("vpn-wizard-test").hidden = $("vpn-wizard-apply-start").hidden = vpnWizard.server || step !== finish;
   $("vpn-wizard-apply").hidden = step !== finish;
   $("vpn-wizard-connection").hidden = !vpnWizard.watchConnection || step < finish;
@@ -2743,7 +2794,12 @@ function showVPNWizardStep(step) {
   $("vpn-wizard-mesh-reminder").hidden = !vpnWizard.server || step !== done;
   $("vpn-wizard-mesh-settings").hidden = !vpnWizard.server || step !== done;
   $("vpn-wizard-result").hidden = true;
-  const summary = $("vpn-wizard-optional-summary"); summary.replaceChildren(); summary.hidden = !vpnWizard.server;
+  const summary = $("vpn-wizard-optional-summary"); summary.replaceChildren(); summary.hidden = false;
+  if (!vpnWizard.server) {
+    const item = document.createElement("p");
+    localText(item, () => t(clientPeerEnabled() ? "P2P 已选择启用，直连失败时回退服务端中转。" : "P2P 已选择关闭，仅通过服务端中转。"));
+    summary.append(item);
+  }
   if (vpnWizard.server) for (const [stage, title] of [[2, "服务节点内网组网（可选）"], [3, "P2P NAT 穿透（可选）"]]) {
     const item = document.createElement("p");
     localText(item, () => t(title) + " · " + t(vpnWizard.optional[stage].value === "configure" ? "配置此功能" : "跳过，保留已有配置")); summary.append(item);
@@ -2794,7 +2850,7 @@ function showVPNWizardFieldErrors(error, fallbackKey) {
   if (first) {
     const key = Object.keys(errors).find(key => vpnWizard.fields.get(key)?.input === first);
     const step = vpnWizardFieldStep(key);
-    if (step) { const choice = vpnWizard.optional[step]; choice.value = "configure"; choice.fields.hidden = false; if (key.startsWith("vpn-turn-")) choice.fields.turn.open = true; }
+    if (step && vpnWizard.server) { const choice = vpnWizard.optional[step]; choice.value = "configure"; choice.fields.hidden = false; if (key.startsWith("vpn-turn-")) choice.fields.turn.open = true; }
     showVPNWizardStep(step);
     if (first.disabled) vpnWizard.errorFocus = first;
     else first.focus();
@@ -3046,7 +3102,9 @@ function openVPNWizard() {
         if (key === "vpn-mode" && value === "disabled" && !entry.overridden) continue;
         const option = document.createElement("option");
         option.value = value;
-        localText(option, () => t(({disabled: "关闭", both: "代理与 VPN 共存", only: "仅 VPN",auto:"优先直连",relay:"通过服务端中转"})[value] || value));
+        localText(option, () => t(key === "vpn-peer-mode"
+          ? (value === "auto" ? "启用 P2P，优先直连" : "关闭 P2P，仅通过服务端中转")
+          : ({disabled: "关闭", both: "代理与 VPN 共存", only: "仅 VPN"})[value] || value));
         input.append(option);
       }
     } else {
@@ -3076,7 +3134,7 @@ function openVPNWizard() {
       if (vpnWizard.addressTest) vpnWizard.addressTest.result.hidden = true;
       updateVPNWizardAddressTest();
     });
-    vpnWizard.fields.set(key, {input, entry, row});
+    vpnWizard.fields.set(key, {input, entry, row, help});
     if (!server && key === "vpn-server") {
       input.id = "vpn-wizard-input-vpn-server";
       const titleLabel = document.createElement("label");
@@ -3109,7 +3167,7 @@ function openVPNWizard() {
     } else if (server && vpnWizardFieldStep(key)) {
       const fields = vpnWizard.optional[vpnWizardFieldStep(key)].fields;
       (key.startsWith("vpn-turn-") ? fields.turn : fields).append(row);
-    } else {
+    } else if (server || (!clientPeerKeys.includes(key) && key !== "vpn-tls-ca")) {
       container.append(row);
     }
     if (key === "vpn-server") {
@@ -3140,34 +3198,7 @@ function openVPNWizard() {
       localText(help, () => t("共享密钥须与服务端一致。") + " " + configDescription(entry, state.role));
       if (keyImport && (server || !entry.overridden)) row.append(renderVPNWizardImport("key", label));
     }
-    if (key === "vpn-tls-ca") {
-      const address = vpnWizard.fields.get("vpn-server");
-      const verification = vpnWizard.fields.get("vpn-tls-skip-verify");
-      const peerMode=vpnWizard.fields.get("vpn-peer-mode");
-      const updateCAHelp = () => {
-        const udp = !address?.entry.overridden && address?.input.value.trim().toLowerCase().startsWith("udp://");
-        const skip = !verification?.entry.overridden && verification?.input.checked;
-        const peerAuto=peerMode?.input.value==="auto";
-        const peerInterface=vpnWizard.fields.get("vpn-peer-interface");if(peerInterface)peerInterface.row.hidden=!peerAuto;for(const key of ["vpn-ice-policy","vpn-ice-servers-file"]){const field=vpnWizard.fields.get(key);if(field)field.row.hidden=!peerAuto;}
-        if (verification) verification.row.hidden = udp;
-        row.hidden = !udp && !!skip && !peerAuto;
-        container.classList.toggle("vpn-wizard-ca-hidden", row.hidden);
-        localText(help, () => t(udp
-          ? (peerAuto ? "UDP P2P 的独立控制连接始终校验证书；私有 CA 或自签名证书需要可信 CA，验证失败时继续通过 UDP 中转。" : "纯 UDP 使用共享密钥认证，无需 CA 证书。")
-          : "QUIC、TCP 和 WSS 使用 TLS。系统已信任服务端证书时无需上传；使用自签名或私有 CA 时，须提供可信的 PEM 证书，可上传、填写现有路径或复用已配置的 tls-ca。"));
-        const caImport = vpnWizard.imports.get("ca");
-        if (caImport) {
-          caImport.panel.hidden = (udp || skip) && !peerAuto;
-          if (caImport.panel.hidden) caImport.file.value = "";
-        }
-      };
-      if (!entry.overridden) row.append(renderVPNWizardImport("ca"));
-      address?.input.addEventListener("input", updateCAHelp);
-      verification?.input.addEventListener("input", updateCAHelp);
-      peerMode?.input.addEventListener("input",updateCAHelp);
-      peerMode?.input.addEventListener("change",updateCAHelp);
-      updateCAHelp();
-    }
+    if (key === "vpn-tls-ca" && !entry.overridden) row.append(renderVPNWizardImport("ca"));
     if (fileField) row.append(help);
     if (key === "vpn-ice-policy") row.append(vpnICEHelpLink());
     const error = document.createElement("small");
@@ -3182,6 +3213,7 @@ function openVPNWizard() {
       control.addEventListener("input", () => clearVPNWizardFieldError(key));
     }
   }
+  if (!server) renderClientPeerStep();
   if(server)vpnWizard.addressPlanner = renderMeshAddressPlanner(vpnWizard.optional[2].fields,vpnWizard.fields,true);
   if (server) { const fields = vpnWizard.optional[3].fields; fields.append(fields.turn); }
   showVPNWizardStep(0);
@@ -3223,6 +3255,11 @@ function vpnWizardEdits(throughStep = Infinity) {
   for (const [key, {input}] of vpnWizard.fields) {
     if (!vpnWizardFieldActive(key, throughStep)) continue;
     values[key] = input.type === "checkbox" ? String(input.checked) : input.value;
+  }
+  if (!vpnWizard.server && throughStep >= 2 && vpnWizard.requirePeerTLS) {
+    if (vpnWizard.fields.get("vpn-tls-skip-verify").entry.overridden) {
+      errors["vpn-peer-mode"] = t("命令行禁止证书校验，无法启用 P2P。");
+    } else values["vpn-tls-skip-verify"] = "false";
   }
   for (const [key, {input, entry, displayedPath}] of vpnWizard.fields) {
     if (entry.overridden || !vpnWizardFieldActive(key, throughStep)) continue;
@@ -3388,9 +3425,13 @@ async function runVPNWizard(action, details) {
       vpnWizardResult(() => t(deleting ? "VPN 账号已删除。" : data.live_applied ? "VPN 账号变更已立即生效。" :
         wizard.server ? "VPN 账号已保存，下次启动 VPN 时生效。" : "VPN 账号已保存，重启 VPN 后生效"));
     } else {
-      const fields = vpnWizardEdits();
+      const throughStep = action === "address-test" ? 0 : Infinity;
+      const fields = vpnWizardEdits(throughStep);
       if (testing) {
+        const peer = wizard.fields.get("vpn-peer-mode");
+        if (throughStep === 0 && peer && !peer.entry.overridden) fields["vpn-peer-mode"] = "relay";
         for (const [kind, imported] of wizard.imports) {
+          if (kind === "ca" && !vpnWizardFieldActive("vpn-tls-ca", throughStep)) continue;
           if (imported.file.value || imported.secret?.value.trim()) {
             const error = new Error(t("请先导入所选文件或输入的密钥，或清除输入。"));
             error.fieldErrors = {[kind === "key" ? "vpn-key-file" : "vpn-tls-ca"]:error.message};
@@ -3460,7 +3501,8 @@ async function runVPNWizard(action, details) {
 function nextVPNWizardStep() {
   if (!vpnWizard || vpnWizard.busy || configSaving || serviceRestarting || vpnWizard.server && vpnWizard.serverFilesState !== "ready") return;
   if (vpnWizard.step === 0) {
-    for (const {file, secret} of vpnWizard.imports.values()) {
+    for (const [kind, {file, secret}] of vpnWizard.imports) {
+      if (kind === "ca" && !vpnWizardFieldActive("vpn-tls-ca", 0)) continue;
       if (file.value || secret?.value.trim()) {
         vpnWizardResult(() => t("请先导入所选文件或输入的密钥，或清除输入。"), true);
         return;
@@ -3491,11 +3533,24 @@ function nextVPNWizardStep() {
     if (vpnWizard.step === 2) return showVPNWizardStep(3);
     return runVPNWizard("review");
   }
-  showVPNWizardStep(2);
+  if (vpnWizard.step === 1) return showVPNWizardStep(2);
+  if (vpnWizard.imports.get("ca")?.file.value && vpnWizardFieldActive("vpn-tls-ca")) {
+    return vpnWizardResult(() => t("请先导入所选文件或输入的密钥，或清除输入。"), true);
+  }
+  try { vpnWizardEdits(); }
+  catch (error) { showVPNWizardFieldErrors(error); vpnWizardResult(() => errorText(error), true); return; }
+  showVPNWizardStep(vpnWizardFinishStep());
 }
 $("vpn-wizard-next").addEventListener("click", nextVPNWizardStep);
 $("vpn-wizard-skip").addEventListener("click", () => {
-  if (!vpnWizard?.server || vpnWizard.busy || configSaving || serviceRestarting || ![1, 2, 3].includes(vpnWizard.step)) return;
+  if (!vpnWizard || vpnWizard.busy || configSaving || serviceRestarting || ![1, 2, 3].includes(vpnWizard.step)) return;
+  if (!vpnWizard.server) {
+    const peer = vpnWizard.fields.get("vpn-peer-mode");
+    if (vpnWizard.step !== 2 || peer?.entry.overridden) return;
+    if (peer) peer.input.value = "relay";
+    vpnWizard.updatePeer();
+    return nextVPNWizardStep();
+  }
   if (vpnWizard.step === 1) {
     $("vpn-wizard-user").value = $("vpn-wizard-password").value = "";
     setConfigError($("vpn-wizard-user"), "");
@@ -3650,6 +3705,8 @@ function renderSignedOut() {
   $("vpn-wizard-user").value = $("vpn-wizard-password").value = "";
   setVPNWizardPasswordVisible(false);
   $("vpn-wizard-fields").replaceChildren();
+  $("vpn-wizard-p2p").replaceChildren();
+  $("vpn-wizard-optional-summary").replaceChildren();
   $("vpn-wizard-account-form").hidden = true;
   $("vpn-wizard-account-list").replaceChildren();
   $("vpn-wizard-account-list").hidden = true;

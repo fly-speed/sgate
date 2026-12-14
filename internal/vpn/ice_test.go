@@ -226,6 +226,8 @@ func TestQualitySelectionHysteresisAndLoss(t *testing.T) {
 func TestICECredentialFilesAndReloadFingerprint(t *testing.T) {
 	fs := integratedSettings(t)
 	fs.Set("vpn-mode", "only")
+	fs.Set("vpn-peer-mode", "auto")
+	fs.Set("vpn-tls-skip-verify", "false")
 	fs.Set("vpn-ice-policy", "relay")
 	p := filepath.Join(t.TempDir(), "ice.json")
 	fs.Set("vpn-ice-servers-file", p)

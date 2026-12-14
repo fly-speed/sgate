@@ -365,3 +365,34 @@ func TestMeshSwitchConfigFileAndCommandLinePrecedence(t *testing.T) {
 		}
 	}
 }
+
+func TestClientRelayIgnoresPeerFilesButRetainsTLSVerification(t *testing.T) {
+	fs := integratedSettings(t)
+	fs.Set("vpn-mode", "only")
+	fs.Set("vpn-server", "quic://vpn.invalid:8444/vpn")
+	fs.Set("vpn-tls-skip-verify", "false")
+	missing := filepath.Join(t.TempDir(), "missing")
+	fs.Set("vpn-ice-servers-file", missing)
+	fs.Set("vpn-peer-interface", "absent")
+	fs.Set("vpn-ice-policy", "relay")
+	p, err := Prepare("client", fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Config.PeerMode != "relay" || p.Config.PeerInterface != "" || p.Config.skipCertificateVerification {
+		t.Fatal("unexpected relay settings")
+	}
+	fs.Set("vpn-peer-mode", "auto")
+	if _, err := Prepare("client", fs); err == nil {
+		t.Fatal("auto accepted missing ICE settings")
+	}
+	fs.Set("vpn-peer-mode", "relay")
+	fs.Set("vpn-tls-ca", missing)
+	if _, err := Prepare("client", fs); err == nil {
+		t.Fatal("verified QUIC ignored missing CA")
+	}
+	fs.Set("vpn-server", "udp://vpn.invalid:8445/vpn")
+	if _, err := Prepare("client", fs); err != nil {
+		t.Fatal(err)
+	}
+}
