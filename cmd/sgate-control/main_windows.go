@@ -94,20 +94,28 @@ func control(class, text string, style uintptr, x, y, w, h, id int) uintptr {
 func refresh() {
 	refreshClientVersion()
 	s := controller.Snapshot()
-	labels := map[string]string{"stopped": "客户端已停止", "running": "客户端正在运行", "stopping": "正在停止客户端，等待 VPN 路由与 DNS 清理…", "failed": "客户端未能正常运行"}
-	text := labels[s.State]
-	if s.PID > 0 {
-		text += fmt.Sprintf("\r\n进程 PID：%d", s.PID)
+	title, text := "客户端已停止", "点击「启动客户端」开始运行。"
+	switch s.State {
+	case "running":
+		title, text = "客户端正在运行", fmt.Sprintf("进程 PID  %d", s.PID)
+	case "stopping":
+		title, text = "正在停止客户端", "正在清理 VPN 路由与 DNS 设置…"
+		if s.PID > 0 {
+			text += fmt.Sprintf("  ·  PID %d", s.PID)
+		}
+	case "failed":
+		title, text = "客户端运行异常", "请查看日志了解详情。"
 	}
 	if s.Error != "" {
-		text += "\r\n" + s.Error
+		text = s.Error
 	}
 	if closing {
-		text += "\r\n清理完成后窗口将自动关闭。"
+		text += "  清理完成后窗口将自动关闭。"
 	}
-	if text != lastStatus {
+	if status := title + "\n" + text; status != lastStatus {
+		setText.Call(statusTitle, uintptr(unsafe.Pointer(wide(title))))
 		setText.Call(statusWindow, uintptr(unsafe.Pointer(wide(text))))
-		lastStatus = text
+		lastStatus = status
 	}
 	active := s.State == "running" || s.State == "stopping"
 	startEnabled := uintptr(0)

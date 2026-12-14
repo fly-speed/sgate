@@ -8,15 +8,16 @@ const (
 	idCancelExit = 113
 
 	// COLORREF values are stored as 0x00BBGGRR.
-	colorCanvas  = 0xf7f6f2
-	colorHeader  = 0x3d3f10
+	colorCanvas  = 0xf9f6f3
+	colorHeader  = 0x393811
 	colorSurface = 0xffffff
-	colorText    = 0x342a17
-	colorMuted   = 0x625549
-	colorMint    = 0xd3f4a3
-	colorRunning = 0x4e6612
-	colorWaiting = 0x215b82
-	colorError   = 0x2e319c
+	colorText    = 0x352b17
+	colorMuted   = 0x756554
+	colorMint    = 0xdeeab0
+	colorRunning = 0x637b06
+	colorWaiting = 0x0d5292
+	colorError   = 0x3736b1
+	colorBorder  = 0xebe5de
 )
 
 type labelStyle struct {
@@ -29,25 +30,26 @@ type rectangle struct {
 }
 
 var (
-	canvasBrush, headerBrush, cardBrush uintptr
-	titleFont, sectionFont, detailFont  uintptr
-	setupFont                           uintptr
-	labels                              = make(map[uintptr]labelStyle)
-	dashboard, exitChoice               []uintptr
-	confirmMinimize                     uintptr
-	versionLabel                        uintptr
-	versionResult                       = make(chan string, 1)
-	buttonText                          = make(map[uint32]string)
+	canvasBrush, headerBrush, cardBrush           uintptr
+	titleFont, sectionFont, detailFont            uintptr
+	setupFont, symbolFont, statusDot, statusTitle uintptr
+	labels                                        = make(map[uintptr]labelStyle)
+	dashboard, exitChoice                         []uintptr
+	confirmMinimize                               uintptr
+	versionLabel                                  uintptr
+	versionResult                                 = make(chan string, 1)
+	buttonText                                    = make(map[uint32]string)
 )
 
 func initializeAppearance() {
 	canvasBrush, _, _ = gdi32.NewProc("CreateSolidBrush").Call(colorCanvas)
 	headerBrush, _, _ = gdi32.NewProc("CreateSolidBrush").Call(colorHeader)
 	cardBrush, _, _ = gdi32.NewProc("CreateSolidBrush").Call(colorSurface)
-	font = createFont(16, 400, "Microsoft YaHei UI")
-	titleFont = createFont(30, 700, "Microsoft YaHei UI")
-	sectionFont = createFont(19, 600, "Microsoft YaHei UI")
+	font = createFont(15, 400, "Microsoft YaHei UI")
+	titleFont = createFont(29, 700, "Segoe UI")
+	sectionFont = createFont(17, 600, "Microsoft YaHei UI")
 	detailFont = createFont(14, 400, "Microsoft YaHei UI")
+	symbolFont = createFont(16, 400, "Segoe MDL2 Assets")
 	setupFont = createFont(12, 400, "Consolas")
 }
 
@@ -59,7 +61,7 @@ func createFont(size int, weight uintptr, face string) uintptr {
 }
 
 func releaseAppearance() {
-	for _, object := range []uintptr{canvasBrush, headerBrush, cardBrush, font, titleFont, sectionFont, detailFont, setupFont} {
+	for _, object := range []uintptr{canvasBrush, headerBrush, cardBrush, font, titleFont, sectionFont, detailFont, setupFont, symbolFont} {
 		if object != 0 {
 			gdi32.NewProc("DeleteObject").Call(object)
 		}
@@ -86,41 +88,75 @@ type buttonDrawItem struct {
 	data                                          uintptr
 }
 
+func roundedBox(dc uintptr, r rectangle, radius int, background, border uintptr) {
+	brush, _, _ := gdi32.NewProc("CreateSolidBrush").Call(background)
+	pen, _, _ := gdi32.NewProc("CreatePen").Call(0, px(1), border)
+	selectObject := gdi32.NewProc("SelectObject")
+	oldBrush, _, _ := selectObject.Call(dc, brush)
+	oldPen, _, _ := selectObject.Call(dc, pen)
+	gdi32.NewProc("RoundRect").Call(dc, uintptr(r.left), uintptr(r.top), uintptr(r.right), uintptr(r.bottom), px(2*radius), px(2*radius))
+	selectObject.Call(dc, oldPen)
+	selectObject.Call(dc, oldBrush)
+	gdi32.NewProc("DeleteObject").Call(pen)
+	gdi32.NewProc("DeleteObject").Call(brush)
+}
+
+// Icons are visual only. Keep the native button titles for keyboard and screen reader users.
+var buttonIcons = map[uint32]string{
+	101: "\ue768", 102: "\ue71a", 103: "\ue8a7", 104: "\ue70f", 105: "\ue8a5",
+}
+
 func drawButton(item *buttonDrawItem) bool {
 	text, ok := buttonText[item.controlID]
 	if item.controlType != 4 || !ok { // ODT_BUTTON
 		return false
 	}
-	foreground, background, border := uintptr(colorText), uintptr(0xf8f7f3), uintptr(0xe4ded4)
+	foreground, background, border := uintptr(colorText), uintptr(0xfbfaf8), uintptr(0xe9e1d8)
 	switch {
 	case item.state&0x4 != 0: // ODS_DISABLED
-		foreground, background, border = 0x766e65, 0xf5f3f0, 0xece9e4
+		foreground, background, border = 0x9d9085, 0xf6f4f2, 0xf6f4f2
 	case item.state&0x1 != 0: // ODS_SELECTED
 		foreground, background, border = colorSurface, colorHeader, colorHeader
 	case item.controlID == 101 || item.controlID == idKeepInTray:
-		foreground, background, border = colorSurface, 0x625817, 0x625817
+		foreground, background, border = colorSurface, colorRunning, colorRunning
+	case item.controlID == 102 || item.controlID == idExit:
+		foreground, background, border = colorError, 0xf4f4ff, 0xd6d6f4
 	}
-	brush, _, _ := gdi32.NewProc("CreateSolidBrush").Call(background)
-	pen, _, _ := gdi32.NewProc("CreatePen").Call(0, 1, border)
+	dc, r := item.dc, item.bounds
+	user32.NewProc("FillRect").Call(dc, uintptr(unsafe.Pointer(&r)), cardBrush)
+	roundedBox(dc, r, 7, background, border)
+	saved, _, _ := gdi32.NewProc("SaveDC").Call(dc)
 	selectObject := gdi32.NewProc("SelectObject")
-	oldBrush, _, _ := selectObject.Call(item.dc, brush)
-	oldPen, _, _ := selectObject.Call(item.dc, pen)
-	r := item.bounds
-	gdi32.NewProc("RoundRect").Call(item.dc, uintptr(r.left), uintptr(r.top), uintptr(r.right), uintptr(r.bottom), px(12), px(12))
-	selectObject.Call(item.dc, oldPen)
-	selectObject.Call(item.dc, oldBrush)
-	deleteObject := gdi32.NewProc("DeleteObject")
-	deleteObject.Call(pen)
-	deleteObject.Call(brush)
-	oldFont, _, _ := selectObject.Call(item.dc, font)
-	gdi32.NewProc("SetBkMode").Call(item.dc, 1) // TRANSPARENT
-	gdi32.NewProc("SetTextColor").Call(item.dc, foreground)
-	user32.NewProc("DrawTextW").Call(item.dc, address(text), ^uintptr(0), uintptr(unsafe.Pointer(&r)), 0x825) // CENTER | VCENTER | SINGLELINE | NOPREFIX
-	selectObject.Call(item.dc, oldFont)
-	if item.state&0x210 == 0x10 { // ODS_FOCUS without ODS_NOFOCUSRECT
+	selectObject.Call(dc, font)
+	gdi32.NewProc("SetBkMode").Call(dc, 1)
+	setColor := gdi32.NewProc("SetTextColor")
+	draw := user32.NewProc("DrawTextW")
+	const centered = 0x825 // CENTER | VCENTER | SINGLELINE | NOPREFIX
+	if glyph := buttonIcons[item.controlID]; glyph != "" && symbolFont != 0 {
+		var measure rectangle
+		draw.Call(dc, address(text), ^uintptr(0), uintptr(unsafe.Pointer(&measure)), 0xC20) // DT_CALCRECT
+		offset := int32(px(24))
+		icon := r
+		icon.left = (r.right - measure.right - offset) / 2
+		icon.right = icon.left + int32(px(16))
+		selectObject.Call(dc, symbolFont)
+		iconColor := foreground
+		if foreground == colorText {
+			iconColor = colorRunning
+		}
+		setColor.Call(dc, iconColor)
+		draw.Call(dc, address(glyph), ^uintptr(0), uintptr(unsafe.Pointer(&icon)), centered)
+		selectObject.Call(dc, font)
+		r.left += offset
+	}
+	setColor.Call(dc, foreground)
+	draw.Call(dc, address(text), ^uintptr(0), uintptr(unsafe.Pointer(&r)), centered)
+	gdi32.NewProc("RestoreDC").Call(dc, saved)
+	if item.state&0x210 == 0x10 {
+		r = item.bounds
 		inset := int32(px(4))
 		r = rectangle{r.left + inset, r.top + inset, r.right - inset, r.bottom - inset}
-		user32.NewProc("DrawFocusRect").Call(item.dc, uintptr(unsafe.Pointer(&r)))
+		user32.NewProc("DrawFocusRect").Call(dc, uintptr(unsafe.Pointer(&r)))
 	}
 	return true
 }
@@ -136,28 +172,30 @@ func showControls(controls []uintptr, visible bool) {
 }
 
 func buildDashboard(icon uintptr) {
-	iconControl := control("STATIC", "", 3, 24, 25, 46, 46, 0)                                                // SS_ICON
-	sendMessage.Call(iconControl, 0x0170, icon, 0)                                                            // STM_SETICON
-	versionLabel = label("sgate-client  ·  正在读取版本…", 370, 28, 280, 26, detailFont, colorMint, headerBrush, 2) // SS_RIGHT
+	iconControl := control("STATIC", "", 3, 26, 18, 48, 48, 0)
+	sendMessage.Call(iconControl, 0x0170, icon, 0)
+	versionLabel = label("正在读取版本…", 390, 33, 258, 24, detailFont, colorMint, headerBrush, 2)
 	go func() { versionResult <- controller.Version() }()
 	showControls([]uintptr{
 		iconControl,
-		label("sgate", 80, 19, 280, 39, titleFont, colorSurface, headerBrush, 0),
-		label("代理与 VPN  ·  Windows 客户端", 82, 60, 560, 26, font, colorMint, headerBrush, 0),
+		label("sgate", 88, 8, 270, 36, titleFont, colorSurface, headerBrush, 0),
+		label("Windows 客户端  ·  代理与 VPN", 90, 47, 290, 24, detailFont, colorMint, headerBrush, 0),
 		versionLabel,
 	}, true)
 
-	statusWindow = label("", 44, 152, 590, 72, font, colorMuted, cardBrush, 0)
-	startButton = button("启动客户端", 44, 264, 112, 101)
-	stopButton = button("停止客户端", 166, 264, 112, 102)
+	statusDot = label("●", 42, 122, 20, 24, font, colorMuted, cardBrush, 0)
+	statusTitle = label("", 64, 119, 285, 28, sectionFont, colorText, cardBrush, 0)
+	statusWindow = label("", 43, 154, 590, 40, detailFont, colorMuted, cardBrush, 0x80) // SS_NOPREFIX
+	startButton = button("启动客户端", 358, 111, 132, 101)
+	stopButton = button("停止客户端", 502, 111, 132, 102)
 	dashboard = []uintptr{
-		label("运行状态", 44, 121, 560, 29, sectionFont, colorText, cardBrush, 0),
-		label("快捷操作", 44, 232, 560, 29, sectionFont, colorText, cardBrush, 0),
-		statusWindow, startButton, stopButton,
-		button("打开管理页面", 288, 264, 138, 103),
-		button("编辑配置", 436, 264, 94, 104),
-		button("查看日志", 540, 264, 94, 105),
-		label("配置  "+controller.Config, 24, 326, 630, 24, detailFont, colorMuted, canvasBrush, 0x8000), // SS_ENDELLIPSIS
+		statusDot, statusTitle, statusWindow, startButton, stopButton,
+		label("快捷操作", 42, 222, 300, 26, sectionFont, colorText, cardBrush, 0),
+		button("打开管理页面", 42, 256, 190, 103),
+		button("编辑配置", 243, 256, 190, 104),
+		button("查看日志", 444, 256, 190, 105),
+		label("配置文件", 26, 325, 68, 23, detailFont, colorText, canvasBrush, 0),
+		label(controller.Config, 101, 325, 550, 23, detailFont, colorMuted, canvasBrush, 0x8080), // SS_NOPREFIX | SS_ENDELLIPSIS
 	}
 	showControls(dashboard, true)
 
@@ -203,17 +241,20 @@ func paintBackground(hwnd, dc uintptr) {
 	user32.NewProc("GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&client)))
 	fill := user32.NewProc("FillRect")
 	fill.Call(dc, uintptr(unsafe.Pointer(&client)), canvasBrush)
-	header := rectangle{right: client.right, bottom: int32(px(96))}
+	header := rectangle{right: client.right, bottom: int32(px(84))}
 	fill.Call(dc, uintptr(unsafe.Pointer(&header)), headerBrush)
-	card := rectangle{left: int32(px(24)), top: int32(px(108)), right: client.right - int32(px(24)), bottom: int32(px(315))}
-	fill.Call(dc, uintptr(unsafe.Pointer(&card)), cardBrush)
-	if !choosingExit {
-		divider := rectangle{left: int32(px(44)), top: int32(px(225)), right: card.right - int32(px(20)), bottom: int32(px(226))}
-		fill.Call(dc, uintptr(unsafe.Pointer(&divider)), canvasBrush)
+	card := func(top, bottom int) {
+		bounds := rectangle{int32(px(20)), int32(px(top)), client.right - int32(px(20)), int32(px(bottom))}
+		roundedBox(dc, bounds, 12, colorSurface, colorBorder)
+	}
+	if choosingExit {
+		card(98, 312)
+	} else {
+		card(98, 196)
+		card(208, 312)
 	}
 	if shownToken != "" {
-		card.top, card.bottom = int32(px(352)), int32(px(452))
-		fill.Call(dc, uintptr(unsafe.Pointer(&card)), cardBrush)
+		card(352, 452)
 	}
 }
 
@@ -240,11 +281,20 @@ func updateStatusColor(state string) {
 	case "failed":
 		foreground = colorError
 	}
-	style := labels[statusWindow]
-	if style.text != foreground {
-		style.text = foreground
-		labels[statusWindow] = style
-		user32.NewProc("InvalidateRect").Call(statusWindow, 0, 1)
+	for _, handle := range []uintptr{statusDot, statusTitle, statusWindow} {
+		style := labels[handle]
+		color := foreground
+		if handle == statusTitle && state != "failed" {
+			color = colorText
+		}
+		if handle == statusWindow && state != "failed" {
+			color = colorMuted
+		}
+		if style.text != color {
+			style.text = color
+			labels[handle] = style
+			user32.NewProc("InvalidateRect").Call(handle, 0, 1)
+		}
 	}
 }
 
