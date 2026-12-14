@@ -1,7 +1,7 @@
 {
   "RT_GROUP_ICON": {
     "#1": {
-      "0000": ["sgate.png"]
+      "0000": "sgate-taiji.ico"
     }
   },
   "RT_MANIFEST": {
