@@ -245,6 +245,7 @@ function updateNavigationRole(role) {
   $("proxy-nav").hidden = !configured;
   $("vpn-nav").hidden = !configured;
   $("vpn-wizard-nav").hidden = !configured;
+  $("vpn-profiles-nav").hidden = role !== "client";
   $("vpn-certificates-nav").hidden = role !== "server";
   $("tunnel-accounts-nav").hidden = role !== "server";
 }
@@ -3692,6 +3693,10 @@ async function refreshAuth() {
 }
 
 function renderSignedOut() {
+  profileRevision = "";
+  clearProfileForm();
+  $("profile-list").replaceChildren();
+  $("profile-status").textContent = "";
   clearCertificateManager();
   vpnRecoveryPrompted = false;
  vpnProbeState=null;
@@ -4742,7 +4747,113 @@ $("login-form").addEventListener("submit", async (e) => {
   }
 });
 $("logout").addEventListener("click", logoutAdmin);
+let profileRevision = "", profileBusy = false;
+function clearProfileForm() {
+  for (const key of ["name","server","key","file","user","password"]) $("profile-" + key).value = "";
+}
+function profileStatus(text, bad = false) {
+  $("profile-status").classList.toggle("bad", bad);
+  localText($("profile-status"), () => text);
+}
+function renderVPNProfiles(data) {
+  profileRevision = data.revision;
+  const list = $("profile-list");
+  list.replaceChildren();
+  for (const item of data.items) {
+    const row = document.createElement("div"), info = document.createElement("div");
+    row.className = "info-card profile-row" + (item.active ? " profile-selected" : "");
+    const name = document.createElement("strong"), server = document.createElement("code"), auth = document.createElement("small");
+    name.textContent = item.name;
+    server.textContent = item.server;
+    localText(auth, () => t(item.account ? "共享密钥和账号" : "仅共享密钥"));
+    info.append(name, server, auth);
+    row.append(info);
+    if (item.active) {
+      const selected = document.createElement("strong");
+      localText(selected, () => t("当前配置"));
+      row.append(selected);
+    } else {
+      for (const action of ["select","remove"]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        if (action === "remove") button.className = "secondary";
+        localText(button, () => t(action === "select" ? "切换" : "移除"));
+        button.addEventListener("click", () => runVPNProfiles(action, item));
+        row.append(button);
+      }
+    }
+    list.append(row);
+  }
+}
+async function runVPNProfiles(action, item) {
+  if (state.role !== "client" || profileBusy || configSaving || serviceRestarting || vpnControlBusy) return;
+  const run = epoch, body = {action, revision:profileRevision};
+  if (action === "add") {
+    Object.assign(body, {name:$("profile-name").value.trim(), server:$("profile-server").value.trim(),
+      key:$("profile-key").value.trim(), username:$("profile-user").value.trim(), password:$("profile-password").value});
+    if (!!body.username !== !!body.password) return profileStatus(t("请填写有效的用户名和密码，或将两项都留空"), true);
+  } else if (item) {
+    if (action === "select" && configInputs.some(entry => entry.dirty)) {
+      return profileStatus(t("请先保存或撤销参数页的未保存修改。"), true);
+    }
+    const prompt = action === "select"
+      ? "切换会应用已保存的 VPN 参数，运行中的 VPN 将重新连接，已停止的 VPN 保持停止。确认切换？"
+      : "仅从列表移除，保留磁盘上的密钥和凭据文件。确认移除？";
+    if (!window.confirm(t(prompt) + "\n" + item.name + "\n" + item.server)) return;
+    body.id = item.id;
+  }
+  profileBusy = true;
+  const controls = Array.from($("vpn-profiles").querySelectorAll("input,button"));
+  controls.forEach(control => control.disabled = true);
+  if (action === "select") { configSaving = true; setConfigBusy(true); }
+  profileStatus("");
+  try {
+    if (action !== "load") {
+      await api("vpn-profiles", {method:"POST",body:JSON.stringify(body)});
+      if (run !== epoch) return;
+      if (action === "add") clearProfileForm();
+      if (action === "select") {
+        vpnAccountsView = null;
+        $("vpn-account-password").value = "";
+        await loadConfig();
+        if (run !== epoch) return;
+      }
+    }
+    const data = await api("vpn-profiles");
+    if (run !== epoch) return;
+    renderVPNProfiles(data);
+    if (action === "select") profileStatus(t("已切换服务器配置，请在实时概览查看连接状态。"));
+    else if (!data.items.length) profileStatus(t("尚未添加 VPN 服务器。"));
+  } catch (error) {
+    if (run === epoch) profileStatus(errorText(error),true);
+  } finally {
+    profileBusy = false;
+    controls.forEach(control => control.disabled = false);
+    if (action === "select") { configSaving = false; setConfigBusy(serviceRestarting); }
+  }
+}
+$("profile-refresh").addEventListener("click", () => runVPNProfiles("load"));
+$("profile-form").addEventListener("submit", event => {
+  event.preventDefault();
+  return runVPNProfiles("add");
+});
+$("profile-file").addEventListener("change", async () => {
+  const run = epoch, file = $("profile-file").files[0];
+  if (!file) return;
+  $("profile-key").value = "";
+  try {
+    const key = file.size <= 1024 ? (await file.text()).trim() : "";
+    if (run !== epoch || file !== $("profile-file").files[0]) return;
+    if (!/^[0-9a-f]{64}$/i.test(key)) throw new Error(t("共享密钥必须是 64 个十六进制字符"));
+    $("profile-key").value = key;
+    profileStatus("");
+  } catch (error) {
+    if (run === epoch) profileStatus(errorText(error),true);
+  }
+});
+
 function showAdminTab(tab, section = "") {
+  if (tab !== "vpn-profiles") clearProfileForm();
   if (tab !== "vpn-wizard") setVPNWizardPasswordVisible(false);
   if (tab !== "vpn-accounts") hideVPNAccountPasswords();
   document.querySelectorAll("[data-tab]").forEach(button => {
@@ -4760,6 +4871,7 @@ function showAdminTab(tab, section = "") {
     configuration: configSections[section] || "代理配置",
     account: "账号与会话",
     "tunnel-accounts": "客户端账号",
+    "vpn-profiles": "VPN 服务器",
     "vpn-accounts": "VPN 账号",
     "vpn-certificates": "证书管理",
     "vpn-wizard": "VPN 配置向导",
@@ -4778,6 +4890,7 @@ document.querySelectorAll("[data-tab]").forEach(button => button.addEventListene
   const tab = button.dataset.tab;
   showAdminTab(tab, button.dataset.configSection);
   if (tab === "tunnel-accounts") loadTunnelAccounts().catch(e => notice(() => errorText(e), true));
+  if (tab === "vpn-profiles") runVPNProfiles("load");
   if (tab === "vpn-accounts") runVPNAccountAction("load");
   if (tab === "vpn-certificates") loadCertificateManager();
   if (tab === "vpn-wizard") openVPNWizard();

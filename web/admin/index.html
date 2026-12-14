@@ -83,6 +83,7 @@
             <summary><span class="nav-icon" aria-hidden="true">◇</span><span data-i18n="VPN 配置">VPN 配置</span></summary>
             <div class="nav-children">
               <button data-tab="configuration" data-config-section="vpn" hidden><span data-i18n="VPN 参数">VPN 参数</span></button>
+              <button id="vpn-profiles-nav" data-tab="vpn-profiles" hidden><span data-i18n="VPN 服务器">VPN 服务器</span></button>
               <button data-tab="vpn-accounts"><span data-i18n="VPN 账号">VPN 账号</span></button>
               <button id="vpn-certificates-nav" data-tab="vpn-certificates" hidden><span data-i18n="证书管理">证书管理</span></button>
               <button id="vpn-wizard-nav" data-tab="vpn-wizard" hidden><span data-i18n="VPN 配置向导">VPN 配置向导</span></button>
@@ -290,6 +291,27 @@
           <div id="certificate-ca-list" class="certificate-list"></div>
           <div class="certificate-section-heading"><h3 data-i18n="节点证书列表">节点证书列表</h3><span id="certificate-node-count" class="muted"></span></div>
           <div id="certificate-node-list" class="certificate-list"></div>
+        </section>
+        <section id="vpn-profiles" class="tab" hidden>
+          <div class="section-heading">
+            <div><h2 data-i18n="VPN 服务器">VPN 服务器</h2>
+              <p class="muted" data-i18n="每台服务器独立保存地址、共享密钥和账号。其他 VPN 参数共用，同时只连接一台服务器。">每台服务器独立保存地址、共享密钥和账号。其他 VPN 参数共用，同时只连接一台服务器。</p>
+            </div>
+            <button type="button" class="secondary" id="profile-refresh" data-i18n="刷新列表">刷新列表</button>
+          </div>
+          <div id="profile-list"></div>
+          <p id="profile-status" role="status" aria-live="polite"></p>
+          <form class="info-card" id="profile-form" autocomplete="off">
+            <h3 data-i18n="添加 VPN 服务器">添加 VPN 服务器</h3>
+            <label><span data-i18n="服务器名称">服务器名称</span><input id="profile-name" maxlength="80" required></label>
+            <label><span data-i18n="VPN 服务端地址">VPN 服务端地址</span><input id="profile-server" placeholder="quic://vpn.example.com:8444/vpn" required spellcheck="false"></label>
+            <label><span data-i18n="共享密钥">共享密钥</span><input id="profile-key" type="password" autocomplete="new-password" required pattern="[a-fA-F0-9]{64}" maxlength="64"></label>
+            <label><span data-i18n="从文件填入共享密钥">从文件填入共享密钥</span><input id="profile-file" type="file"></label>
+            <label><span data-i18n="用户名（可选）">用户名（可选）</span><input id="profile-user" maxlength="128"></label>
+            <label><span data-i18n="密码（可选）">密码（可选）</span><input id="profile-password" type="password" autocomplete="new-password" maxlength="1024"></label>
+            <small class="muted" data-i18n="仅使用共享密钥时，账号和密码都留空。添加后不会自动切换。">仅使用共享密钥时，账号和密码都留空。添加后不会自动切换。</small>
+            <button id="profile-add" type="submit" data-i18n="添加服务器">添加服务器</button>
+          </form>
         </section>
         <section id="vpn-accounts" class="tab" hidden>
           <div class="section-heading"><div><h2 data-i18n="VPN 账号">VPN 账号</h2>

@@ -4741,3 +4741,33 @@ test("client P2P auto requires verified TLS only while selected", async () => {
   elements.get("vpn-wizard-skip").listeners.click();
   assert.deepEqual(edits(),{});
 });
+
+test("client server list saves independent credentials and switches by ID only", async () => {
+  const {context, elements} = await page();
+  const el = id => context.document.getElementById("profile-" + id);
+  context.document.getElementById("vpn-profiles").querySelectorAll = () => [];
+  const calls = [];
+  context.api = async (path, options) => {
+    if (options) { calls.push(JSON.parse(options.body)); return {ok:true}; }
+    return {revision:"v1", items:[{name:"B",id:"id-b",server:"quic://b:8444/vpn",account:true}]};
+  };
+  context.window.confirm = () => true;
+  vm.runInContext('state={role:"client",authenticated:true};updateNavigationRole("client");loadConfig=async()=>{}',context);
+  assert.equal(elements.get("vpn-profiles-nav").hidden,false);
+  await vm.runInContext('runVPNProfiles("load")',context);
+  el("name").value="B"; el("server").value="quic://b:8444/vpn";
+  el("file").files=[{size:65,text:async()=>"ab".repeat(32)+"\n"}];
+  await el("file").listeners.change();
+  el("user").value="alice";el("password").value="test-private";
+  await el("form").listeners.submit({preventDefault(){}});
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].action,"add");
+  assert.equal(calls[0].key,"ab".repeat(32));
+  assert.equal(calls[0].username,"alice");
+  assert.equal(el("password").value,"");
+  assert.equal(el("key").value,"");
+  await el("list").children[0].children[1].listeners.click();
+  assert.deepEqual(calls[1],{action:"select",revision:"v1",id:"id-b"});
+  vm.runInContext('updateNavigationRole("server")',context);
+  assert.equal(elements.get("vpn-profiles-nav").hidden,true);
+});
