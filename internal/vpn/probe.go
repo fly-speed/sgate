@@ -165,6 +165,10 @@ func Probe(parent context.Context, config Config) (result ProbeResult) {
 	if c.Transport == "udp" {
 		result.Detail = "UDP、DTLS-PSK、共享密钥认证及数据报回显通过；未测试 TUN、NAT 或互联网转发。"
 	}
+	if c.TLS.InsecureSkipVerify {
+		result.Detail = strings.Replace(result.Detail, "QUIC、证书、", "QUIC、", 1)
+		result.Detail = "已跳过服务端证书校验。" + result.Detail
+	}
 	if h.Username != "" {
 		result.Detail = strings.Replace(result.Detail, "共享密钥认证", "共享密钥及账号认证", 1)
 	}

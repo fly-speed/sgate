@@ -161,7 +161,7 @@ func (m *peerClient) rendezvous(token, port string) {
 	}
 	for m.ctx.Err() == nil {
 		t := m.c.TLS.Clone()
-		t.InsecureSkipVerify = false
+		t.InsecureSkipVerify = m.c.skipPeerServerVerification
 		t.NextProtos = []string{rendezvousProtocol}
 		if t.ServerName == "" {
 			t.ServerName = host
@@ -230,7 +230,7 @@ func (m *peerClient) runRendezvous(c *quic.Conn, token string) error {
 		m.auxMu.Unlock()
 		defer m.detachAux(c)
 	}
-	if err = m.control(peerMessage{Kind: "candidates", Peer: peerDescriptor{Candidates: m.localCandidates()}}); err != nil {
+	if err = m.control(peerMessage{Kind: "candidates", Prewarm: m.iceEnabled && m.c.ICE.Policy != "relay", Peer: peerDescriptor{Candidates: m.localCandidates()}}); err != nil {
 		return err
 	}
 	if m.aux {
@@ -335,6 +335,9 @@ func (m *peerClient) send(packet []byte) bool {
 		}
 		if deadline != nil && now.Before(*deadline) && !useRelay {
 			if l := r.link.Load(); l != nil {
+				if r.retryHandshake(packet, now) {
+					return false
+				}
 				return l.send(packet)
 			}
 		}
@@ -708,14 +711,35 @@ func (m *peerClient) attachPath(c *quic.Conn, st *quic.Stream, ip netip.Addr, pa
 	m.mu.Lock()
 	p := m.peers[ip]
 	certs := c.ConnectionState().TLS.PeerCertificates
-	if p == nil || len(certs) == 0 || p.d.Key != fingerprint(certs[0].Raw) || !time.Now().Before(p.expires) || (path == nil && p.link != nil) || (path != nil && (p.ice != path || p.d.Session != path.d.Session || path.ctx.Err() != nil)) {
+	valid := func() bool {
+		if p == nil || m.peers[ip] != p || len(certs) == 0 || p.d.Key != fingerprint(certs[0].Raw) || !time.Now().Before(p.expires) {
+			return false
+		}
+		if path == nil {
+			return p.link == nil
+		}
+		return p.ice == path && p.d.Session == path.d.Session && path.ctx.Err() == nil
+	}
+	if !valid() {
 		m.mu.Unlock()
 		return
+	}
+	// Keep the current route until the ready handshake succeeds. Recheck
+	// authorization after the write because it must not hold the peer lock.
+	if acknowledge != nil {
+		m.mu.Unlock()
+		if acknowledge() != nil {
+			return
+		}
+		m.mu.Lock()
+		if !valid() {
+			m.mu.Unlock()
+			return
+		}
 	}
 	old := p.link
 	p.link = l
 	route := m.ensureRouteLocked(ip, p)
-	route.link.Store(l)
 	route.useRelay.Store(false)
 	tlsState := c.ConnectionState().TLS
 	probeKey, _ := tlsState.ExportKeyingMaterial("sgate-path-probe-v1", nil, 32)
@@ -727,6 +751,7 @@ func (m *peerClient) attachPath(c *quic.Conn, st *quic.Stream, ip netip.Addr, pa
 	route.tcpPolicy.Store(nativeTCP)
 	route.tcpUseRelay.Store(false)
 	p.quality = peerQuality{key: probeKey, nativeTCP: nativeTCP}
+	route.link.Store(l)
 	m.mu.Unlock()
 	if old != nil {
 		old.conn.CloseWithError(0, "ICE path replaced")
@@ -742,9 +767,6 @@ func (m *peerClient) attachPath(c *quic.Conn, st *quic.Stream, ip netip.Addr, pa
 		}
 		m.mu.Unlock()
 	}()
-	if acknowledge != nil && acknowledge() != nil {
-		return
-	}
 	m.c.Stats.peerPaths.Store(ip.String(), PeerPathSnapshot{IP: ip.String(), State: "direct", Endpoint: c.RemoteAddr().String()})
 	m.c.Stats.directActive.Add(1)
 	defer m.c.Stats.directActive.Add(-1)

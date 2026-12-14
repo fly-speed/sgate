@@ -70,6 +70,10 @@ func (c *Client) Configure(service TCPService) error {
 	c.stopAdmin = stop
 	return nil
 }
+
+// StartVPN uses the same lifecycle and recovery checks as the Web start action.
+func (c *Client) StartVPN() error { return c.controller.controlVPN(true) }
+
 func (c *Client) Accept(conn net.Conn) { c.controller.tcp.AcceptConn(conn) }
 
 // Closed 只更新计数，避免大量连接同时关闭时争用全局日志锁。

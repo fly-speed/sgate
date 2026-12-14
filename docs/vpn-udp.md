@@ -25,7 +25,7 @@ sgate-vpn -role client -server udp://vpn.example.com:8445/vpn -key-file /path/to
 
 ## 客户端 P2P
 
-纯 UDP 接入支持 `vpn-peer-mode = auto`：主 VPN 仍使用 DTLS/UDP，P2P 授权使用独立且强制校验证书的 QUIC 控制连接，直连使用 QUIC DATAGRAM。服务端增加 `vpn-peer-listen` 和对应 TLS 证书，客户端配置可信 CA；直连失败或辅助控制连接不可用时保持 UDP 中转。配置及安全边界见 [服务端组网与客户端 P2P](vpn-mesh.md#客户端直连)。
+纯 UDP 接入支持 `vpn-peer-mode = auto`：主 VPN 仍使用 DTLS/UDP，P2P 授权使用独立且默认校验证书的 QUIC 控制连接，直连使用 QUIC DATAGRAM。服务端增加 `vpn-peer-listen` 和对应 TLS 证书，客户端配置可信 CA；直连失败或辅助控制连接不可用时保持 UDP 中转。配置及安全边界见 [服务端组网与客户端 P2P](vpn-mesh.md#客户端直连)。
 
 ## 传输与安全
 

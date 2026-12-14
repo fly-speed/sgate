@@ -2576,7 +2576,7 @@ test("UDP P2P wizard keeps verified-control CA import available", async () => {
   assert.equal(vm.runInContext('vpnWizard.imports.get("ca").panel.hidden',context),false);
   assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-peer-interface").row.hidden',context),false);
   assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-tls-skip-verify").row.hidden',context),true);
-  assert.match(vm.runInContext('ca.row.children[2].textContent',context),/始终校验/);
+  assert.match(vm.runInContext('ca.row.children[2].textContent',context),/默认校验/);
   assert.equal(vm.runInContext('ca.input.value',context),"/client/p2p-ca.pem");
   vm.runInContext('mode.value="relay";mode.listeners.input()',context);
   assert.equal(vm.runInContext('vpnWizard.imports.get("ca").panel.hidden',context),false);
@@ -4727,11 +4727,12 @@ test("client P2P is a separate step and skip disables saved auto without saving 
   }
 });
 
-test("client P2P auto requires verified TLS only while selected", async () => {
+test("client P2P verifies TLS by default and skips it only on explicit opt-in", async () => {
   const {context, elements} = await page();
   context.wizardFields = [
     {key:"vpn-mode",value:"only",validation:{choices:["disabled","both","only"]}},
     {key:"vpn-server",value:"tcp://vpn.example.com:8444/vpn"},
+    {key:"vpn-peer-skip-verify",value:"false",validation:{type:"boolean",choices:["true","false"]}},
     {key:"vpn-peer-mode",value:"relay",validation:{type:"enum",choices:["relay","auto"]}},
     {key:"vpn-tls-skip-verify",value:"true",validation:{type:"boolean",choices:["true","false"]}},
     {key:"vpn-tls-ca",value:""},
@@ -4745,12 +4746,27 @@ test("client P2P auto requires verified TLS only while selected", async () => {
   `,context);
   const edits = () => JSON.parse(vm.runInContext("JSON.stringify(vpnWizardEdits())",context));
   assert.deepEqual(edits(),{"vpn-peer-mode":"auto","vpn-tls-skip-verify":"false"});
+  const skip = vm.runInContext('vpnWizard.fields.get("vpn-peer-skip-verify")',context);
+  assert.equal(skip.row.hidden,false);
+  assert.equal(skip.input.checked,false);
+  skip.input.checked = true;
+  skip.input.listeners.input();
+  assert.deepEqual(edits(),{"vpn-peer-mode":"auto","vpn-peer-skip-verify":"true"});
   assert.equal(vm.runInContext('vpnWizard.fields.get("vpn-tls-ca").row.hidden',context),false);
   await elements.get("vpn-wizard-next").listeners.click();
   assert.equal(elements.get("vpn-wizard-finish").hidden,false);
+  vm.runInContext('vpnWizard.selectedProfile = {id:"pick"}; vpnWizard.profiles = {revision:"p1"}',context);
+  const payload = () => vm.runInContext("wizardProfilePayload({fields:vpnWizardEdits()})",context);
+  assert.equal(payload().fields["vpn-peer-skip-verify"],"true");
+  skip.input.checked = false;
+  skip.input.listeners.input();
+  assert.equal(payload().fields["vpn-peer-skip-verify"],"false");
+  skip.input.checked = true;
+  skip.input.listeners.input();
   elements.get("vpn-wizard-back").listeners.click();
   elements.get("vpn-wizard-skip").listeners.click();
   assert.deepEqual(edits(),{});
+  assert.equal(skip.row.hidden,true);
 });
 
 test("client server list saves independent credentials and switches by ID only", async () => {
@@ -5016,4 +5032,100 @@ test("VPN fingerprint requires confirmation before saving a pin and never sends 
   assert.deepEqual(calls[2], ["vpn-client-file", {kind:"pin",content:"PEM"}]);
   assert.equal(el("ca").value, "pin.pem");
   assert.equal(el("skip").checked, false);
+});
+
+test("client chart separates P2P from tunnel rates and counts each path once", async () => {
+  const {context, elements} = await page();
+  const run = code => vm.runInContext(code, context);
+  const sample = (time_ms, tx, rx) => ({
+    time_ms, tx_bytes: 10, rx_bytes: 20,
+    health: { vpn: { role: "client", generation: "g", transport: "tcp", stats: {
+      tx_ip_bytes: time_ms, rx_ip_bytes: 2*time_ms, noise_tx_bytes: 5, noise_rx_bytes: 10,
+      direct_tx_ip_bytes: tx, direct_rx_ip_bytes: rx,
+    } } },
+  });
+  context.before = sample(1000, 100, 200);
+  context.after = sample(3000, 2148, 4296);
+  run('previous=after; points=[trafficRates(after,before)]; $("traffic-source").value="vpn"; $("traffic-metric").value="total"; renderTrafficPeers(after); renderChartSeries(chartMetric())');
+  assert.equal(run('chartMetric().keys.join()'), "vpnTotalTX,vpnTotalRX,p2pTX,p2pRX");
+  assert.equal(run('points[0].totalTX'), 2024);
+  assert.equal(run('points[0].totalRX'), 4048);
+  assert.equal(run('trafficTotals(after).tx'), 5163);
+  assert.equal(run('trafficTotals(after).rx'), 10326);
+  assert.equal(elements.get("traffic-source-mesh").hidden,true);
+  assert.equal(elements.get("traffic-source-p2p").hidden,false);
+  assert.equal(elements.get("traffic-legend-label-2").textContent,"P2P 发送");
+  assert.equal(elements.get("traffic-tooltip-label-3").textContent,"P2P 接收");
+  assert.match(elements.get("traffic-ip-summary").textContent,/1.00 KiB\/s.*2.00 KiB\/s/);
+  assert.equal(run('new Set(chartMetric().keys.map((_,i)=>chartSeriesColor(chartMetric(),i))).size'),4);
+  run('$("traffic-metric").value="noise"');
+  assert.equal(run("chartMetric().keys.join()"),"vpnNoiseTX,vpnNoiseRX");
+  run('$("traffic-metric").value="business"; $("traffic-vpn-transport").value="tcp"');
+  assert.equal(run('chartMetric().keys.join()'),"vpnTX,vpnRX");
+  run('$("traffic-ip").value="stale"; $("traffic-source").value="p2p"; renderTrafficScope(); renderChartSeries(chartMetric())');
+  assert.equal(run('chartMetric().keys.join()'),"p2pTX,p2pRX");
+  assert.equal(run('chartSamples()[0].p2pRX'),2048);
+  assert.equal(elements.get("traffic-vpn-transport").hidden,true);
+  assert.equal(elements.get("traffic-quic-legend").hidden,true);
+  context.after = sample(3000, 100, 200);
+  assert.equal(run("trafficRates(after,before).p2pRX"),0);
+  context.after = sample(3000, 5, 10);
+  assert.equal(run("trafficRates(after,before).p2pTX"),null);
+  context.after = sample(3000, 8000, 9000);
+  context.after.health.vpn.generation = "new";
+  assert.equal(run("trafficRates(after,before).p2pRX"),null);
+  run('previous.health.vpn.role="server"; $("traffic-source").value="vpn"; $("traffic-vpn-transport").value="all"; renderTrafficScope()');
+  assert.equal(elements.get("traffic-source-p2p").hidden,true);
+  assert.equal(run("chartMetric().keys.join()"),"vpnTX,vpnRX");
+});
+
+test("client summary synchronizes four independent charts and ignores per-source filters", async () => {
+  const {context, elements} = await page();
+  const run = code => vm.runInContext(code, context);
+  const sample = n => ({
+    time_ms: n * 1000, tx_bytes: n * 10, rx_bytes: n * 20,
+    health: {vpn: {role: "client", stats: {
+      tx_ip_bytes: n * 30, rx_ip_bytes: n * 40, noise_tx_bytes: n, noise_rx_bytes: n * 2,
+      direct_tx_ip_bytes: n * 50, direct_rx_ip_bytes: n * 60,
+    }}},
+  });
+  context.before = sample(59);
+  context.after = sample(60);
+  run(`previous=after; points=[trafficRates(after,before)];
+    $("traffic-ip").value="stale"; $("traffic-metric").value="noise"; $("traffic-vpn-transport").value="tcp";
+    $("traffic-source").value="summary"; renderTrafficScope(); drawChart()`);
+  assert.equal(elements.get("traffic-source-summary").hidden, false);
+  assert.equal(elements.get("traffic-metric").hidden, true);
+  const grid = elements.get("traffic-summary-grid");
+  assert.equal(grid.children.length, 4);
+  assert.equal(elements.get("traffic-single").hidden, true);
+  const charts = grid.children.map(card => {
+    const [header, canvas] = card.children, lines = [], labels = [];
+    const drawing = {
+      measureText(value) { return {width:value.length * 6}; }, scale() {}, setLineDash() {},
+      beginPath() {}, moveTo() {}, lineTo() {}, fill() {}, fillText(t) { labels.push(t); }, arc() {},
+      stroke() { if (this.lineWidth === 2) lines.push(this.strokeStyle); },
+      closePath() {}, createLinearGradient() { return {addColorStop() {}}; },
+    };
+    canvas.clientWidth = 414;
+    canvas.clientHeight = 170;
+    canvas.getBoundingClientRect = () => ({width:414,height:170,left:0,top:0});
+    canvas.getContext = () => drawing;
+    return {canvas, header, lines, labels};
+  });
+  run('points.push({...points[0], time_ms:90000, totalTX:0, tx:0, vpnTotalTX:0, p2pTX:0}); drawChart()');
+  assert.equal(grid.children.length, 4);
+  assert.equal(new Set(charts.map(c => c.labels[0])).size, 4);
+  for (const {lines} of charts) assert.deepEqual(lines, ["#5a83d7", "#087e68"]);
+  const rates = () => charts.flatMap(c => c.header.children.slice(1).map(el => el.textContent));
+  assert.equal(rates()[0], "发送 0 B/s");
+  charts[3].canvas.listeners.pointermove({clientX:232,clientY:50});
+  assert.deepEqual(rates(), [91,122,10,20,31,42,50,60].map((n,i) => (i%2 ? "接收 " : "发送 ")+n+" B/s"));
+  charts[3].canvas.listeners.pointerleave();
+  assert.equal(rates()[0], "发送 0 B/s");
+  run('previous.health.vpn.role="server"; $("traffic-source").value="vpn"; renderTrafficScope(); renderChartSeries(chartMetric())');
+  assert.equal(elements.get("traffic-source-summary").hidden, true);
+  assert.equal(elements.get("traffic-legend").hidden, false);
+  assert.equal(grid.hidden, true);
+  assert.equal(elements.get("traffic-single").hidden, false);
 });

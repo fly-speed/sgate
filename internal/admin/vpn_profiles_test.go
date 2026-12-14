@@ -354,3 +354,34 @@ func TestProfileTrustWithP2P(t *testing.T) {
 		t.Fatal("P2P trust leaked into relay mode")
 	}
 }
+
+func TestPeerSkipVerifyProfileIsolation(t *testing.T) {
+	h, _ := adminFixture(t)
+	config := []byte("vpn-peer-mode = auto\nvpn-server = tcp://a.example:8444/vpn\nvpn-peer-skip-verify = true\n")
+	store, err := h.readVPNProfiles(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := store.list[0]
+	b := vpnProfile{ID: "b", Server: "quic://b.example:8444/vpn"}
+	store.list = append(store.list, b)
+	if err = store.save(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = h.readVPNProfiles(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !store.list[0].PeerSkipVerify || store.list[1].PeerSkipVerify {
+		t.Fatal("profile exception leaked")
+	}
+	for _, tc := range []struct {
+		p     vpnProfile
+		value string
+	}{{a, "false"}, {b, "true"}} {
+		edits, _, err := h.resolveVPNProfile(config, &vpnProfileRef{ID: tc.p.ID, Revision: store.revision}, map[string]string{"vpn-peer-skip-verify": tc.value})
+		if err != nil || edits["vpn-peer-skip-verify"] != tc.value {
+			t.Fatalf("wizard override failed: %v", err)
+		}
+	}
+}

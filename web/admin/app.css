@@ -585,7 +585,7 @@ header h1 {
 :is(#vpn-wizard-fields, #vpn-wizard-server-fields) input[type="file"] {
   padding: 8px;
 }
-:is(#vpn-wizard-fields, #vpn-wizard-server-fields) .vpn-wizard-checkbox {
+:is(#vpn-wizard-fields, #vpn-wizard-server-fields, #vpn-wizard-p2p) .vpn-wizard-checkbox {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
 }
@@ -1880,3 +1880,44 @@ main:has(> #overview:not([hidden])) > footer {
 }
 #profile-form #profile-verification { grid-column: 1 / -1; display: flex; align-items: center; }
 #profile-form #profile-skip { width: auto; }
+
+#vpn-wizard-p2p .vpn-wizard-checkbox input[type="checkbox"] { width: 18px; min-height: 18px; margin: 0; }
+#vpn-wizard-p2p .vpn-wizard-verification small { line-height: 1.55; }
+
+#traffic-summary-time { font-size: 12px; font-variant-numeric: tabular-nums; }
+#traffic-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(390px, 45%)), 1fr));
+  gap: 12px;
+}
+#traffic-summary-grid section {
+  container-type: inline-size;
+  min-width: 0;
+  padding: 12px 8px 0;
+  border: 1px solid var(--line, #dce5e9);
+  border-radius: 8px;
+}
+#traffic-summary-grid section > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 0 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#traffic-summary-grid strong { margin-right: auto; font-size: 14px; }
+#traffic-summary-grid span { white-space: nowrap; }
+#traffic-summary-grid span::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  border-top: 3px solid;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+#traffic-summary-grid canvas { height: 170px; }
+@container (max-width: 365px) {
+  #traffic-summary-grid strong { flex-basis: 100%; }
+  #traffic-summary-grid section > div { justify-content: space-between; }
+}

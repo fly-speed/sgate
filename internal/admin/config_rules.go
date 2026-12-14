@@ -56,7 +56,7 @@ func configurationRules() map[string]configRule {
 	add("app_cpu_affinity", configRule{Type: "integer", Min: "-1", Max: "1023", Hint: "Linux 进程固定到指定逻辑 CPU；-1 不固定。需重启整个进程；与 app_threads 独立，按实测选择。"})
 	add("app_threads", configRule{Type: "integer", Min: "-1", Max: "2147483647", Hint: "单位为线程数；-1 或 0 保持当前运行设置。"})
 	add("app_idle_limit app_wait_limit", configRule{Type: "integer", Min: "0", Max: "2147483647", Hint: "单位为秒，只填非负整数，不带 s 后缀。"})
-	add("vpn-host-services-enabled vpn-mesh-relay vpn-mesh-enabled vpn-internet-egress vpn-require-account vpn-noise-traffic vpn-noise-idle vpn-manage-network vpn-tls-skip-verify vpn-block-ipv6 vpn-allow-private vpn-allow-client-to-client admin_enabled admin-enabled send-addr allow-reverse noise-traffic noise-idle noise-empty", configRule{Type: "boolean", Choices: []string{"true", "false", "1", "0", "t", "f", "T", "F", "TRUE", "FALSE", "True", "False"}, Hint: "布尔值：true 开启，false 关闭。"})
+	add("vpn-host-services-enabled vpn-mesh-relay vpn-mesh-enabled vpn-internet-egress vpn-require-account vpn-noise-traffic vpn-noise-idle vpn-manage-network vpn-peer-skip-verify vpn-tls-skip-verify vpn-block-ipv6 vpn-allow-private vpn-allow-client-to-client admin_enabled admin-enabled send-addr allow-reverse noise-traffic noise-idle noise-empty", configRule{Type: "boolean", Choices: []string{"true", "false", "1", "0", "t", "f", "T", "F", "TRUE", "FALSE", "True", "False"}, Hint: "布尔值：true 开启，false 关闭。"})
 	add("vpn-host-services-sources vpn-host-services-ports", configRule{Type: "text", Hint: "按配置项原有格式填写；不能包含换行或空字符。"})
 	add("master_disable master_reuseport master_status_notify master_unpriv master_chroot master_stop_kill master_stop_wait master_private master_check_fds master_check_mem master_check_cpu master_check_io master_check_limit app_quick_abort app_reuseport", configRule{Type: "boolean", Choices: []string{"yes", "no", "true", "false", "y", "n", "1", "0"}, Hint: "布尔值：yes/true/y/1 开启，no/false/n/0 关闭。"})
 	for _, key := range strings.Fields("master_reuseport master_status_notify master_unpriv master_chroot") {
@@ -70,7 +70,7 @@ func configurationRules() map[string]configRule {
 	add("vpn-turn-listen vpn-turn-tcp-listen vpn-turn-tls-listen", configRule{Type: "listen", Hint: "TURN 监听；TLS 复用 VPN 证书。"})
 	add("vpn-turn-public-ip vpn-turn-realm", configRule{Type: "text", Hint: "TURN 可达中继 IP 或认证域。"})
 	add("vpn-turn-min-port vpn-turn-max-port", configRule{Type: "integer", Min: "1", Max: "65535", Hint: "TURN 中继 UDP 端口范围。"})
-	add("vpn-peer-mode", configRule{Type: "enum", Choices: []string{"relay", "auto"}, Hint: "relay 中转；auto 尝试客户端直连，需要服务端证书校验。"})
+	add("vpn-peer-mode", configRule{Type: "enum", Choices: []string{"relay", "auto"}, Hint: "relay 中转；auto 尝试客户端直连，默认校验服务端证书。"})
 	add("vpn-mesh-listen vpn-peer-listen", configRule{Type: "listen", Hint: "独立 QUIC UDP 监听，不得与其他 UDP 监听共用端口。"})
 	add("vpn-mesh-udp-listen", configRule{Type: "listen", Hint: "组网 UDP/DTLS 独立监听，使用节点双向证书认证。"})
 	add("vpn-mesh-tcp-listen", configRule{Type: "listen", Hint: "组网 TCP/WSS 共用 TLS 监听，不得与其他 TCP 监听占用同一地址。"})
@@ -290,7 +290,7 @@ func validateFormAddress(value string, listen bool) error {
 // 只发布参数类型，不包含命令行的真实取值或密码。
 func argumentOptions(role string) map[string]configRule {
 	options := map[string]configRule{}
-	clientOnly := " vpn-ice-policy vpn-ice-servers-file vpn-peer-mode vpn-peer-interface vpn-credentials-file vpn-server vpn-client-ip vpn-tls-ca vpn-tls-skip-verify vpn-routes vpn-ip-whitelist vpn-dns vpn-dns-service vpn-block-ipv6 quic-mode username proxies proxies-file addr send-addr allow-reverse tls-ca reconnect-min reconnect-max offline-timeout "
+	clientOnly := " vpn-ice-policy vpn-ice-servers-file vpn-peer-mode vpn-peer-skip-verify vpn-peer-interface vpn-credentials-file vpn-server vpn-client-ip vpn-tls-ca vpn-tls-skip-verify vpn-routes vpn-ip-whitelist vpn-dns vpn-dns-service vpn-block-ipv6 quic-mode username proxies proxies-file addr send-addr allow-reverse tls-ca reconnect-min reconnect-max offline-timeout "
 	serverOnly := " vpn-host-services-enabled vpn-host-services-sources vpn-host-services-ports vpn-turn-listen vpn-turn-tcp-listen vpn-turn-tls-listen vpn-turn-public-ip vpn-turn-realm vpn-turn-accounts-file vpn-turn-min-port vpn-turn-max-port vpn-mesh-relay vpn-mesh-network vpn-mesh-ip vpn-mesh-enabled vpn-mesh-node-id vpn-mesh-listen vpn-mesh-udp-listen vpn-mesh-tcp-listen vpn-mesh-access-file vpn-mesh-members-file vpn-mesh-ca vpn-mesh-cert vpn-mesh-key vpn-internet-egress vpn-peer-listen vpn-accounts-file vpn-quic-listen vpn-udp-listen vpn-tcp-listen vpn-tls-cert vpn-tls-key vpn-max-clients vpn-egress-interface vpn-allow-private vpn-allow-client-to-client quic-listen accounts-file target allowed-targets path tls-cert tls-key session-ttl max-sessions "
 	for key, rule := range configRules {
 		if (strings.Contains(key, "_") && key != "master_service") || key == "master_args" || strings.HasPrefix(key, "app_") {

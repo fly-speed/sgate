@@ -111,3 +111,19 @@ func TestRawVPNValuesRetainDormantValuesForSelectiveLiveUpdates(t *testing.T) {
 		t.Fatal("duplicate accepted")
 	}
 }
+
+func TestVPNStartIsExplicitCLIAction(t *testing.T) {
+	for _, body := range []string{"vpn-start = true\n", "service client {\nvpn-start = true\n}\n"} {
+		for _, want := range []bool{false, true} {
+			fs := flag.NewFlagSet("client", flag.ContinueOnError)
+			start := fs.Bool("vpn-start", false, "")
+			args := []string{"-config", configFile(t, body)}
+			if want {
+				args = append(args, "-vpn-start")
+			}
+			if err := Parse(fs, args); err != nil || *start != want {
+				t.Fatalf("start=%t want=%t err=%v", *start, want, err)
+			}
+		}
+	}
+}

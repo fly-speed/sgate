@@ -235,6 +235,9 @@ func (legacyFileOption) Set(string) error {
 }
 
 func ignoredFileOption(fs *flag.FlagSet, name string) bool {
+	if name == "vpn-start" && fs.Lookup(name) != nil {
+		return true // A one-time command-line action, never a saved VPN option.
+	}
 	if f := fs.Lookup(name); f != nil {
 		_, ok := f.Value.(legacyFileOption)
 		return ok

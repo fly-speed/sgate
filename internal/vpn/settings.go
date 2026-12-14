@@ -83,14 +83,15 @@ func Settings(role string) []Setting {
 			Setting{"vpn-allow-client-to-client", "false", "允许 VPN 客户端通过 VPN IP 相互访问；默认关闭，独立于 vpn-allow-private，保存后立即生效。", "allow VPN clients to communicate using VPN IPs; disabled by default, independent of vpn-allow-private; applies immediately"})
 	}
 	return append(s,
-		Setting{"vpn-peer-mode", "relay", "relay 保持中转；auto 尝试 P2P。UDP 接入使用独立且强制校验证书的控制连接；其他接入需启用服务端证书校验。", "relay or auto; UDP uses a separate certificate-verified P2P control channel; other transports require verified server certificates"},
+		Setting{"vpn-peer-mode", "relay", "relay 保持中转，auto 尝试 P2P，默认校验服务端证书。", "relay or auto; P2P verifies server certificates by default"},
+		Setting{"vpn-peer-skip-verify", "false", "仅在 P2P 启用时跳过 VPN 主连接和 P2P 控制连接的服务端证书校验，无法确认服务端身份，存在中间人攻击风险。仅限测试。", "Skip server verification for VPN and P2P control connections in P2P mode. The server cannot be authenticated. Risk of interception. For testing only."},
 		Setting{"vpn-peer-interface", "", "P2P 物理网卡；留空自动选择，网卡失效后自动换网重连。", "physical interface; empty auto-selects; automatically reconnect after network changes"},
 		Setting{"vpn-ice-policy", "all", "all 使用标准 ICE；relay 仅 TURN；legacy 使用旧打洞协议。", "ICE policy: all, relay (TURN only), or legacy"},
 		Setting{"vpn-ice-servers-file", "", "STUN/TURN 服务 JSON 数组；含 URLs 和独立 TURN 凭据，可选 TLS CA。", "STUN/TURN servers JSON array with URLs, credentials and optional TLS CA"},
 		Setting{"vpn-credentials-file", "", "VPN 客户端专用凭据 JSON 文件，包含一个账号；相对路径按本配置目录解析。", "client VPN credentials JSON file containing one account, relative to this configuration"},
 		Setting{"vpn-server", "", "VPN 服务端 udp://、quic://、tcp:// 或 wss://主机:端口/vpn；UDP 使用共享密钥加密，业务包不重传，其余方式使用 TLS。保存后自动重连，已停止的 VPN 不会自动启动。", "VPN server udp://, quic://, tcp://, or wss://host:port/vpn URL; UDP uses shared-key encryption without payload retransmission; other transports use TLS"},
 		Setting{"vpn-tls-ca", "", "附加信任 CA；UDP P2P 也使用此 CA 校验独立控制连接；留空复用 tls-ca。", "additional trusted CA PEM, also used by UDP P2P control; empty reuses tls-ca"},
-		Setting{"vpn-tls-skip-verify", "true", "默认跳过主 QUIC/TCP/WSS 服务端证书校验；设为 false 启用。UDP P2P 的独立控制连接始终校验。", "skip primary QUIC/TCP/WSS server verification by default; UDP P2P control always verifies certificates"},
+		Setting{"vpn-tls-skip-verify", "true", "默认跳过主 QUIC/TCP/WSS 服务端证书校验；设为 false 启用。P2P 使用单独的校验选项。", "skip primary QUIC/TCP/WSS server verification by default; P2P has a separate verification setting"},
 		Setting{"vpn-routes", "0.0.0.0/1,128.0.0.0/1", "逗号分隔 IPv4 路由；服务端外层地址保留物理出口。", "comma-separated IPv4 VPN routes; the outer server connection retains its physical route"},
 		Setting{"vpn-ip-whitelist", "", "直连 IP 白名单：逗号分隔 IPv4、CIDR 网段或起止范围（如 192.0.2.1-192.0.2.20）；优先于 VPN 和 DNS 路由，禁止与 VPN 子网重叠；需要自动管理网络，应用后重建路由。", "comma-separated IPv4 hosts, CIDRs or inclusive start-end ranges that bypass VPN; requires network management; must not overlap the VPN subnet"},
 		Setting{"vpn-dns", "1.1.1.1", "VPN IPv4 DNS，逗号分隔；留空不改 DNS。", "comma-separated IPv4 VPN DNS servers; empty leaves DNS unchanged"},
@@ -123,7 +124,7 @@ func RegisterFlags(fs *flag.FlagSet, role string) {
 	}
 	for _, s := range Settings(role) {
 		switch s.Key {
-		case "vpn-host-services-enabled", "vpn-mesh-relay", "vpn-mesh-enabled", "vpn-internet-egress", "vpn-require-account", "vpn-manage-network", "vpn-allow-private", "vpn-allow-client-to-client", "vpn-block-ipv6", "vpn-noise-traffic", "vpn-noise-idle", "vpn-tls-skip-verify":
+		case "vpn-host-services-enabled", "vpn-mesh-relay", "vpn-mesh-enabled", "vpn-internet-egress", "vpn-require-account", "vpn-manage-network", "vpn-allow-private", "vpn-allow-client-to-client", "vpn-block-ipv6", "vpn-noise-traffic", "vpn-noise-idle", "vpn-peer-skip-verify", "vpn-tls-skip-verify":
 			fs.Bool(s.Key, s.Default == "true", s.Usage)
 		case "vpn-noise-rate", "vpn-tcp-notsent-lowat":
 			cli.ByteSizeVar(fs, new(int), s.Key, 0, s.Usage)
@@ -386,7 +387,10 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 		}
 		p.Config.PeerMode = get("vpn-peer-mode")
 		p.Config.skipCertificateVerification = get("vpn-tls-skip-verify") == "true"
-		if p.Config.PeerMode == "auto" || (p.Config.Transport != "udp" && !p.Config.skipCertificateVerification) {
+		p.Config.skipPeerServerVerification = p.Config.PeerMode == "auto" && get("vpn-peer-skip-verify") == "true"
+		if p.Config.skipPeerServerVerification {
+			p.Config.skipCertificateVerification = true
+		} else if p.Config.PeerMode == "auto" || (p.Config.Transport != "udp" && !p.Config.skipCertificateVerification) {
 			roots, err := x509.SystemCertPool()
 			if err != nil {
 				roots = x509.NewCertPool()

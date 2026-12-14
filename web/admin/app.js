@@ -61,7 +61,7 @@ const vpnParameterSections = [
   {id:"routing", title:"路由与 DNS", keys:["vpn-routes","vpn-ip-whitelist","vpn-dns","vpn-dns-service","vpn-block-ipv6"]},
   {id:"access", title:"访问控制与出口", keys:["vpn-max-clients","vpn-egress-interface","vpn-allow-private","vpn-allow-client-to-client","vpn-internet-egress"]},
   {id:"host-services", title:"VPN 内网访问本机服务", keys:["vpn-host-services-enabled","vpn-host-services-sources","vpn-host-services-ports"]},
-  {id:"peers", title:"P2P 与 ICE", keys:["vpn-peer-mode","vpn-peer-interface","vpn-peer-listen","vpn-ice-policy","vpn-ice-servers-file"]},
+  {id:"peers", title:"P2P 与 ICE", keys:["vpn-peer-mode","vpn-peer-skip-verify","vpn-peer-interface","vpn-peer-listen","vpn-ice-policy","vpn-ice-servers-file"]},
   {id:"mesh", title:"组网开关与成员", keys:["vpn-mesh-enabled","vpn-mesh-node-id","vpn-mesh-members-file","vpn-mesh-access-file"]},
   {id:"mesh-addresses", title:"节点地址与通告", keys:["vpn-mesh-network","vpn-mesh-ip","vpn-mesh-relay"]},
   {id:"mesh-listeners", title:"组网监听", keys:["vpn-mesh-listen","vpn-mesh-udp-listen","vpn-mesh-tcp-listen"]},
@@ -150,7 +150,7 @@ const parameterHelpTopics = [
   ["vpn-mode vpn-network vpn-tun-name vpn-manage-network vpn-client-ip", "先确定运行模式和不与物理网络重叠的 VPN 子网，再配置设备与网络管理。服务端和客户端子网必须一致，客户端地址由服务端分配。自动管理网络需要管理员权限；应用网络设置会重建 VPN，可能中断连接。", "Choose the mode and a VPN subnet that does not overlap physical networks, then configure the device and network management. Both endpoints must use the same subnet; the server assigns client addresses. Automatic network management requires administrator privileges. Applying network changes rebuilds VPN and may interrupt connections."],
   ["vpn-server vpn-quic-listen vpn-udp-listen vpn-tcp-listen vpn-key-file key-file vpn-tls-cert vpn-tls-key", "客户端 URL 的协议、地址和端口必须对应服务端监听。纯 UDP 与 QUIC 使用不同 UDP 端口；TCP/WSS 共用 TLS 监听。共享密钥须两端一致，VPN 密钥或证书留空时按参数说明复用代理设置。只开放实际启用的监听，并同步放行防火墙。", "The client URL scheme, address and port must match a server listener. Raw UDP and QUIC need different UDP ports; TCP/WSS share a TLS listener. Shared keys must match. Empty VPN key or certificate paths reuse proxy settings as described above. Open the enabled listeners in the firewall."],
   ["vpn-require-account vpn-accounts-file vpn-credentials-file vpn-key-file", "VPN 账号与代理账号、网页管理员账号相互独立。服务端配置账号文件后启用账号认证，客户端凭据文件提供一个对应账号；账号认证不能替代传输所需的共享密钥。可先分别保存文件路径，再在应用配置时检查文件内容。", "VPN accounts are separate from proxy and Web administrator accounts. A server account file enables account authentication; the client credentials file supplies a matching account. Account authentication does not replace the transport shared key. Paths can be saved individually before file contents are checked when applying."],
-  ["vpn-tls-ca vpn-tls-skip-verify vpn-peer-mode vpn-peer-listen tls-ca", "CA 用于信任服务端证书，证书还须匹配实际连接的主机名或 IP。客户端 P2P 需要可信的控制连接；纯 UDP 接入的独立 P2P 控制连接始终校验证书。主连接跳过校验不能让该控制连接跳过校验。", "The CA establishes trust in the server certificate; the certificate must also match the connected hostname or IP. Client P2P needs a trusted control channel. Raw UDP P2P always verifies its separate control connection, regardless of the primary connection's skip-verification setting."],
+  ["vpn-tls-ca vpn-tls-skip-verify vpn-peer-skip-verify vpn-peer-mode vpn-peer-listen tls-ca", "CA 用于信任服务端证书，证书还须匹配实际连接的主机名或 IP。客户端 P2P 需要可信的控制连接；纯 UDP 接入的独立 P2P 控制连接默认校验证书。测试环境可在第三步单独跳过服务端校验。", "The CA establishes trust in the server certificate; the certificate must also match the connected hostname or IP. Client P2P needs a trusted control channel. By default, raw UDP P2P verifies its separate control connection, regardless of the primary connection's skip-verification setting."],
   ["vpn-peer-mode vpn-peer-interface vpn-peer-listen vpn-ice-policy vpn-ice-servers-file vpn-allow-client-to-client", "先允许客户端互访，再由客户端选择 auto 尝试直连。ICE 的 all 探测可用候选，relay 只使用 TURN，legacy 用于兼容旧打洞机制。STUN 发现公网映射，TURN 在不能直连时转发；all 不会自动提供 TURN。直连建立失败或失效时回退 VPN 服务端中转，前提是原会话和转发路径可用。网卡留空可自动选择。", "Enable client communication, then select auto on clients to attempt P2P. ICE all checks available candidates, relay uses TURN only, and legacy supports older hole punching. STUN discovers public mappings; TURN forwards traffic when direct paths fail. all does not supply a TURN service automatically. Failed or lost P2P paths fall back to VPN server forwarding if the original session and path remain available. Leave the interface empty for automatic selection."],
   ["vpn-routes vpn-ip-whitelist vpn-dns vpn-dns-service vpn-block-ipv6 vpn-manage-network vpn-network", "路由决定哪些 IPv4 流量进入 VPN；直连白名单优先于 VPN 和 DNS 路由，不能与 VPN 子网重叠。DNS 地址还需要可达的转发路径。自动配置依赖网络管理开关；IPv6 当前不能通过 VPN 转发，阻断开关用于防止公网 IPv6 绕过。", "Routes select IPv4 traffic for VPN. The bypass whitelist takes priority over VPN and DNS routes and must not overlap the VPN subnet. DNS servers also need a reachable forwarding path. Automatic configuration depends on network management. IPv6 forwarding is unsupported; blocking prevents public IPv6 traffic from bypassing VPN."],
   ["vpn-host-services-enabled vpn-host-services-sources vpn-host-services-ports", "开启后仅对 VPN 网卡上、目标为本节点 VPN IP 的流量增加 INPUT 放行。来源可填 server-b（仅节点 VPN IP，不含其客户端网段）、VPN IP/CIDR，或 *；端口如 tcp:8000,udp:53。节点 ID 随认证地址通告更新，离线或未知时不放行。启用后不匹配来源或端口的 VPN TCP/UDP 入站会被拒绝，ICMP 等其它协议保持原策略，公网规则不会改变。修改需保存并应用；关闭、停止 VPN 或正常退出时清理专属规则。UFW 重载后会自动重建。仅支持 Linux，需 vpn-manage-network=true。", "Adds INPUT permissions only for the VPN interface and local VPN IP. Sources accept node IDs (host IP only), VPN IPv4/CIDRs or *. Ports use tcp:8000,udp:53. Node addresses follow authenticated advertisements; unknown/offline IDs are not allowed. Unmatched VPN TCP/UDP input is rejected. Other protocols retain existing policy. Save and apply changes. Disable or stop removes owned rules; UFW reload is repaired. Requires Linux and automatic network management."],
@@ -2421,10 +2421,14 @@ async function testVPNConnection() {
     p.result.classList.toggle("bad",true);localText(p.result,()=>t("VPN 测试失败")+" · "+errorText(error));
   }finally{p.busy=false;if(p===vpnProbeState)updateVPNProbeButton();}
 }
+function vpnTestDetail(detail) {
+  const skipped = "已跳过服务端证书校验。";
+  return detail?.startsWith(skipped) ? t(skipped) + t(detail.slice(skipped.length)) : t(detail);
+}
 function vpnTestText(result) {
   const stages={config:"客户端配置",resolve:"地址解析",udp:"UDP/DTLS 连接",quic:"QUIC/TLS 连接",tls:"TCP/TLS 连接",auth:"VPN 认证",datagram:"VPN 数据帧回显"};
   return (result.ok?t("VPN 测试成功"):t("VPN 测试失败"))+" · "+t(stages[result.stage]||result.stage)+
-    (result.detail?" · "+t(result.detail):"")+(result.error?" · "+t(result.error):"")+
+    (result.detail?" · "+vpnTestDetail(result.detail):"")+(result.error?" · "+t(result.error):"")+
     (result.target?" · "+t("目标：")+result.target:"")+" · "+result.elapsed_ms+" ms"+
     (result.address_in_use?" · "+t("虚拟 IP 已有在线连接；本次测试不会中断它。") : "")+
     (result.client_limit_reached?" · "+t("服务端客户端数量已达上限，新连接可能被拒绝。") : "");
@@ -2628,6 +2632,7 @@ const vpnWizardLabels = {
   "vpn-network": "VPN 子网",
   "vpn-ip-whitelist": "IP 直连白名单",
   "vpn-peer-mode": "客户端互访路径",
+  "vpn-peer-skip-verify": "跳过服务端证书校验（仅限测试）",
   "vpn-peer-interface": "P2P 物理网卡",
  "vpn-ice-policy":"ICE 策略","vpn-ice-servers-file":"STUN/TURN 配置文件",
  "vpn-turn-listen":"TURN UDP 监听","vpn-turn-tcp-listen":"TURN TCP 监听","vpn-turn-tls-listen":"TURN TLS 监听",
@@ -2665,9 +2670,12 @@ const vpnServerP2PWizardLabels = {
   "vpn-turn-public-ip": "TURN 中继 IP", "vpn-turn-realm": "TURN 认证域", "vpn-turn-accounts-file": "TURN 账号文件",
   "vpn-turn-min-port": "TURN 最小中继端口", "vpn-turn-max-port": "TURN 最大中继端口",
 };
-const clientPeerKeys = ["vpn-peer-mode", "vpn-peer-interface", "vpn-ice-policy", "vpn-ice-servers-file"];
+const clientPeerKeys = ["vpn-peer-mode", "vpn-peer-skip-verify", "vpn-peer-interface", "vpn-ice-policy", "vpn-ice-servers-file"];
 function clientPeerEnabled() {
   return vpnWizard.fields.get("vpn-peer-mode")?.input.value === "auto";
+}
+function clientPeerSkipsVerification() {
+  return clientPeerEnabled() && !!vpnWizard.fields.get("vpn-peer-skip-verify")?.input.checked;
 }
 function renderClientPeerStep() {
   const intro = document.createElement("p"), fields = document.createElement("div"), note = document.createElement("p");
@@ -2687,7 +2695,8 @@ function renderClientPeerStep() {
     const udp = address?.input.value.trim().toLowerCase().startsWith("udp://");
     const auto = clientPeerEnabled();
 
-    vpnWizard.requirePeerTLS = !udp && auto && verification?.input.checked;
+    const skip = clientPeerSkipsVerification();
+    vpnWizard.requirePeerTLS = !udp && auto && !skip && verification?.input.checked;
     if (verification) {
       verification.row.hidden = !!udp;
       if (vpnWizard.selectedProfile) verification.input.disabled = true;
@@ -2697,21 +2706,26 @@ function renderClientPeerStep() {
       if (field) field.row.hidden = !auto;
     }
     note.hidden = !auto;
-    localText(note, () => t(vpnWizard.requirePeerTLS
+    note.classList.toggle("bad", skip);
+    localText(note, () => skip ? t("服务端身份未验证。请勿在不可信网络中使用此设置。") : t(vpnWizard.requirePeerTLS
       ? "启用 P2P 将同时开启 VPN 服务端证书校验。系统已信任服务端证书时无需上传 CA。"
       : "P2P 使用经过证书校验的控制连接。系统已信任服务端证书时无需上传 CA。") + " " + t("如需配置信任，请返回第二步。"));
     if (!ca) return;
     ca.row.hidden = !!(!udp && verification?.input.checked && !auto);
     if (ca.pin) ca.pin.hidden = !!(udp || vpnWizard.selectedProfile || verification?.entry.overridden);
     localText(ca.help, () => t(udp
-      ? (auto ? "UDP P2P 的独立控制连接始终校验证书；私有 CA 或自签名证书需要可信 CA，验证失败时继续通过 UDP 中转。" : "纯 UDP 使用共享密钥认证，无需 CA 证书。")
+      ? (auto ? "UDP P2P 的独立控制连接默认校验证书；私有 CA 或自签名证书需要可信 CA，验证失败时继续通过 UDP 中转。" : "纯 UDP 使用共享密钥认证，无需 CA 证书。")
       : "QUIC、TCP 和 WSS 使用 TLS。系统已信任服务端证书时无需上传；使用自签名或私有 CA 时，须提供可信的 PEM 证书，可上传、填写现有路径或复用已配置的 tls-ca。"));
     if (caImport) {
       caImport.panel.hidden = ca.row.hidden || !!vpnWizard.selectedProfile;
       if (caImport.panel.hidden) caImport.file.value = "";
     }
   };
-  for (const field of [address, verification, mode]) field?.input.addEventListener("input", update);
+  const peerSkip = vpnWizard.fields.get("vpn-peer-skip-verify");
+  if (peerSkip && !peerSkip.entry.overridden) address?.input.addEventListener("input", () => {
+    peerSkip.input.checked = false;
+  });
+  for (const field of [address, verification, mode, peerSkip]) field?.input.addEventListener("input", update);
   mode?.input.addEventListener("change", update);
   vpnWizard.updatePeer = update;
   update();
@@ -2734,7 +2748,7 @@ function renderVPNWizardOptionalSteps() {
   vpnWizard.optional = {};
   for (const [step, id, title, help] of [
     [2, "mesh", "服务节点内网组网（可选）", "服务节点可通过虚拟内网 IP 互通，不改变服务器自身默认出网路由。配置本节点身份、独立地址段、VPN IP 及双向认证证书。成员表只配置身份和端点；远端地址通过签名通告自动学习，各节点地址段不可重叠。安装包证书仅供测试，正式部署请替换。"],
-    [3, "p2p", "P2P NAT 穿透（可选）", "允许客户端互访并配置独立 QUIC 地址发现监听。客户端还需选择 vpn-peer-mode = auto、配置可信 CA 和 ICE 服务；纯 UDP 接入也使用独立且强制校验证书的控制连接。可选配置 TURN，在无法直连时提供中继；P2P 失败仍自动回退原 VPN 服务端中转。"],
+    [3, "p2p", "P2P NAT 穿透（可选）", "允许客户端互访并配置独立 QUIC 地址发现监听。客户端还需选择 vpn-peer-mode = auto、配置可信 CA 和 ICE 服务；纯 UDP 接入也使用独立且默认校验证书的控制连接。可选配置 TURN，在无法直连时提供中继；P2P 失败仍自动回退原 VPN 服务端中转。"],
   ]) {
     const panel = $("vpn-wizard-" + id); panel.replaceChildren();
     const heading = document.createElement("h4"), intro = document.createElement("p"), label = document.createElement("label"), choice = document.createElement("select"), note = document.createElement("p"), fields = document.createElement("div");
@@ -2810,6 +2824,12 @@ function showVPNWizardStep(step) {
     }
     localText(item, () => t(clientPeerEnabled() ? "P2P 已选择启用，直连失败时回退服务端中转。" : "P2P 已选择关闭，仅通过服务端中转。"));
     summary.append(item);
+    if (clientPeerSkipsVerification()) {
+      const warning = document.createElement("p");
+      warning.className = "bad";
+      localText(warning, () => t("服务端身份未验证。请勿在不可信网络中使用此设置。"));
+      summary.append(warning);
+    }
   }
   if (vpnWizard.server) for (const [stage, title] of [[2, "服务节点内网组网（可选）"], [3, "P2P NAT 穿透（可选）"]]) {
     const item = document.createElement("p");
@@ -3074,11 +3094,14 @@ function chooseWizardProfile() {
   const address = wizard.fields.get("vpn-server"), network = wizard.fields.get("vpn-network");
   if (!wizard.selectedProfile && !wizard.addingProfile) {
     wizard.manualServer = {server:address.input.value, network:network?.input.value,
+      peer_skip_verify:wizard.fields.get("vpn-peer-skip-verify")?.input.checked,
       ca:wizard.fields.get("vpn-tls-ca")?.input.value, skip_verify:wizard.fields.get("vpn-tls-skip-verify")?.input.checked};
   }
   wizard.selectedProfile = selected;
   wizard.addingProfile = adding;
   const source = selected || wizard.manualServer;
+  const peerSkip = wizard.fields.get("vpn-peer-skip-verify");
+  if (peerSkip && !peerSkip.entry.overridden) peerSkip.input.checked = !!source.peer_skip_verify;
   const ca = wizard.fields.get("vpn-tls-ca"), skip = wizard.fields.get("vpn-tls-skip-verify");
   if (ca) {
     ca.input.value = source.ca || "";
@@ -3129,6 +3152,10 @@ function wizardProfilePayload(payload) {
   if (!vpnWizard.selectedProfile) return payload;
   // Bind the endpoint and both credentials to one server-side record.
   for (const key of ["vpn-server","vpn-network","vpn-key-file","vpn-credentials-file","vpn-require-account","vpn-tls-ca","vpn-tls-skip-verify"]) delete payload.fields[key];
+  const peerSkip = vpnWizard.fields.get("vpn-peer-skip-verify");
+  if (peerSkip && !peerSkip.entry.overridden && clientPeerEnabled() && payload.fields["vpn-peer-mode"] !== "relay") {
+    payload.fields["vpn-peer-skip-verify"] = String(peerSkip.input.checked);
+  }
   payload.profile = {id:vpnWizard.selectedProfile.id, revision:vpnWizard.profiles.revision};
   return payload;
 }
@@ -3184,7 +3211,7 @@ function openVPNWizard() {
     const label = document.createElement(keyImport ? "div" : "label");
     const name = document.createElement("strong");
     const help = document.createElement("small");
-    const checkbox = key === "vpn-tls-skip-verify";
+    const checkbox = key === "vpn-tls-skip-verify" || key === "vpn-peer-skip-verify";
     const fileField = keyImport || key === "vpn-tls-ca";
     const input = document.createElement(entry.rule.choices && !checkbox ? "select" : "input");
     localText(name, () => t(title) + (entry.overridden ? " · " + t("命令行优先") : ""));
@@ -3493,6 +3520,8 @@ async function runVPNWizard(action, details) {
       if (!path || run !== epoch || wizard !== vpnWizard) return;
       wizard.fields.get("vpn-tls-ca").input.value = path;
       wizard.fields.get("vpn-tls-skip-verify").input.checked = false;
+      const peerSkip = wizard.fields.get("vpn-peer-skip-verify");
+      if (peerSkip && !peerSkip.entry.overridden) peerSkip.input.checked = false;
       wizard.imports.get("ca").file.value = "";
       clearVPNWizardFieldError("vpn-tls-ca");
       wizard.updatePeer();
@@ -4426,18 +4455,38 @@ function renderTrafficPeers(data) {
   renderTrafficScope(data);
 }
 function renderTrafficScope(data = previous) {
+  const client = (data?.health?.vpn?.role || state.role) === "client";
+  $("traffic-source-summary").hidden = !client;
+  $("traffic-source-p2p").hidden = !client;
+  $("traffic-source-mesh").hidden = client;
   const isMesh = $("traffic-source").value === "mesh";
+  const isP2P = $("traffic-source").value === "p2p";
+  const isSummary = $("traffic-source").value === "summary";
+  const dedicated = isMesh || isP2P || isSummary;
   $("traffic-mesh-node").hidden = !isMesh;
-  $("traffic-metric").hidden = isMesh;
-  $("noise-observation").hidden = isMesh;
-  $("noise-activity").hidden = isMesh;
-  $("traffic-filter-help").hidden = isMesh;
+  $("traffic-metric").hidden = dedicated;
+  $("noise-observation").hidden = dedicated;
+  $("noise-activity").hidden = dedicated;
+  $("traffic-filter-help").hidden = dedicated;
   const isVPN = $("traffic-source").value === "vpn";
   $("traffic-vpn-transport").hidden = !isVPN;
   $("traffic-vpn-ip").hidden = !isVPN || data?.health?.vpn?.role !== "server";
-  $("traffic-ip").hidden = isVPN || isMesh;
-  $("traffic-ip").disabled = isVPN || isMesh;
-  $("traffic-transport").hidden = isMesh || isVPN || ["noise", "business"].includes($("traffic-metric").value);
+  $("traffic-ip").hidden = isVPN || dedicated;
+  $("traffic-ip").disabled = isVPN || dedicated;
+  $("traffic-transport").hidden = dedicated || isVPN || ["noise", "business"].includes($("traffic-metric").value);
+  if (isSummary) {
+    localText($("traffic-ip-summary"), () => t("总计包含代理、VPN 隧道和 P2P。各图纵轴独立缩放，悬停可对照同一时刻的速率。"));
+    return;
+  }
+  if (isP2P || (isVPN && chartMetric().keys.includes("p2pTX"))) {
+    const stats = data?.health?.vpn?.stats;
+    const sample = points.at(-1);
+    const value = (n, rate = false) => Number.isFinite(n) ? units(n, rate) : t("采样中/未提供");
+    localText($("traffic-ip-summary"), () =>
+      t("P2P 发送") + " " + value(sample?.p2pTX, true) + " · " + t("P2P 接收") + " " + value(sample?.p2pRX, true) +
+      t(" · 累计发送 ") + value(stats?.direct_tx_ip_bytes) + t(" · 累计接收 ") + value(stats?.direct_rx_ip_bytes));
+    return;
+  }
   if(isMesh){
     const id=$("traffic-mesh-node").value,node=data?.health?.vpn?.mesh_nodes?.find(n=>n.id===id);
     const stats=id?node?.traffic:data?.health?.vpn?.stats;
@@ -4465,6 +4514,7 @@ function renderTrafficScope(data = previous) {
     : t("全部连接 IP"));
 }
 function chartSamples() {
+  if (["summary", "p2p"].includes($("traffic-source").value)) return points;
   if($("traffic-source").value==="mesh"){
     const id=$("traffic-mesh-node").value;
     return id?points.map(p=>p.byMeshNode?.[id]||{time_ms:p.time_ms}):points;
@@ -4495,8 +4545,8 @@ function vpnChartSample(point, ip, transport) {
 function trafficTotals(data) {
   const vpn = data.health?.vpn?.stats;
   return {
-    tx: data.tx_bytes + (vpn?.tx_ip_bytes ?? 0) + (vpn?.noise_tx_bytes ?? 0) + (vpn?.overlay_tx_ip_bytes ?? 0),
-    rx: data.rx_bytes + (vpn?.rx_ip_bytes ?? 0) + (vpn?.noise_rx_bytes ?? 0) + (vpn?.overlay_rx_ip_bytes ?? 0),
+    tx: data.tx_bytes + (vpn?.tx_ip_bytes ?? 0) + (vpn?.noise_tx_bytes ?? 0) + (vpn?.overlay_tx_ip_bytes ?? 0) + (vpn?.direct_tx_ip_bytes ?? 0),
+    rx: data.rx_bytes + (vpn?.rx_ip_bytes ?? 0) + (vpn?.noise_rx_bytes ?? 0) + (vpn?.overlay_rx_ip_bytes ?? 0) + (vpn?.direct_rx_ip_bytes ?? 0),
   };
 }
 // 独立计算细分负载速率，不能从总流量曲线的高度推断噪音有无。
@@ -4525,7 +4575,7 @@ function trafficRates(data, last) {
     }
   }
   const vpnRates = {};
-  for (const [key, field] of [["vpnTX", "tx_ip_bytes"], ["vpnRX", "rx_ip_bytes"], ["vpnNoiseTX", "noise_tx_bytes"], ["vpnNoiseRX", "noise_rx_bytes"], ["meshTX", "overlay_tx_ip_bytes"], ["meshRX", "overlay_rx_ip_bytes"]]) {
+  for (const [key, field] of [["vpnTX", "tx_ip_bytes"], ["vpnRX", "rx_ip_bytes"], ["vpnNoiseTX", "noise_tx_bytes"], ["vpnNoiseRX", "noise_rx_bytes"], ["meshTX", "overlay_tx_ip_bytes"], ["meshRX", "overlay_rx_ip_bytes"], ["p2pTX", "direct_tx_ip_bytes"], ["p2pRX", "direct_rx_ip_bytes"]]) {
     const next = data.health?.vpn?.stats?.[field], before = last.health?.vpn?.stats?.[field];
     vpnRates[key] = Number.isFinite(next) && Number.isFinite(before) && next >= before && data.health?.vpn?.generation === last.health?.vpn?.generation ? (next - before) / seconds : null;
   }
@@ -4540,8 +4590,8 @@ function trafficRates(data, last) {
     vpnTotalRX,
     vpnRole: data.health?.vpn?.role,
     vpnTransport: data.health?.vpn?.transport,
-    totalTX: (tx ?? 0) + (vpnTotalTX ?? 0) + (vpnRates.meshTX ?? 0),
-    totalRX: (rx ?? 0) + (vpnTotalRX ?? 0) + (vpnRates.meshRX ?? 0),
+    totalTX: (tx ?? 0) + (vpnTotalTX ?? 0) + (vpnRates.meshTX ?? 0) + (vpnRates.p2pTX ?? 0),
+    totalRX: (rx ?? 0) + (vpnTotalRX ?? 0) + (vpnRates.meshRX ?? 0) + (vpnRates.p2pRX ?? 0),
     time_ms: data.time_ms,
     tx,
     rx,
@@ -4617,10 +4667,32 @@ function noiseActivityText(activity) {
     (activity.suppressed_traffic ? t("少量后台业务数据也会刷新空闲阈值。") : "")
   );
 }
+const summaryPanels = [
+  { title: "总计", keys: ["totalTX", "totalRX"] },
+  { title: "代理", keys: ["tx", "rx"] },
+  { title: "VPN 隧道", keys: ["vpnTotalTX", "vpnTotalRX"] },
+  { title: "P2P", keys: ["p2pTX", "p2pRX"] },
+];
 function chartMetric() {
+  if ($("traffic-source").value === "summary") {
+    return { panels: summaryPanels, title: t("汇总流量") };
+  }
+  if ($("traffic-source").value === "p2p") {
+    return { keys: ["p2pTX", "p2pRX"], labels: ["P2P 发送", "P2P 接收"], title: t("P2P 流量带宽") };
+  }
   if($("traffic-source").value==="mesh")return {keys:["meshTX","meshRX"],labels:["组网发送","组网接收"],title:t("服务节点组网带宽")};
   const metric = $("traffic-metric").value;
   if ($("traffic-source").value === "vpn") {
+    // Peer links have their own transport and never carry VPN padding.
+    if (previous?.health?.vpn?.role === "client" && metric !== "noise" &&
+        ($("traffic-vpn-transport").value || "all") === "all") {
+      const payload = metric === "business";
+      return {
+        keys: [...(payload ? ["vpnTX", "vpnRX"] : ["vpnTotalTX", "vpnTotalRX"]), "p2pTX", "p2pRX"],
+        labels: ["隧道发送", "隧道接收", "P2P 发送", "P2P 接收"],
+        title: payload ? t("VPN IP 负载带宽") : t("VPN 流量带宽"),
+      };
+    }
     switch (metric) {
       case "noise":
         return { keys: ["vpnNoiseTX", "vpnNoiseRX"], labels: ["VPN 噪音发送", "VPN 噪音接收"], title: t("VPN 白噪音负载带宽") };
@@ -4649,10 +4721,39 @@ function chartMetric() {
   }
 }
 const chartSeriesColors = ["#087e68", "#5a83d7", "#d07818", "#9455c8"];
+function secondarySeries(key) {
+  return key.startsWith("quic") || key.startsWith("p2p");
+}
 function chartSeriesColor(metric, index) {
-  return chartSeriesColors[metric.keys[index].startsWith("quic") ? 2 + index % 2 : index % 2];
+  if (metric.canvas) return chartSeriesColors[index];
+  return chartSeriesColors[secondarySeries(metric.keys[index]) ? 2 + index % 2 : index % 2];
+}
+function buildSummaryPanel(panel) {
+  const card = document.createElement("section");
+  const header = document.createElement("div");
+  const title = document.createElement("strong");
+  localText(title, () => t(panel.title));
+  header.append(title);
+  panel.rates = ["发送", "接收"].map((direction, i) => {
+    const rate = document.createElement("span");
+    rate.style.color = chartSeriesColors[i];
+    header.append(rate);
+    return (point) => localText(rate, () => t(direction) + " " + chartHoverRate(point?.[panel.keys[i]]));
+  });
+  panel.canvas = document.createElement("canvas");
+  localAttr(panel.canvas, "aria-label", () => t(panel.title) + " · " + t("发送") + " / " + t("接收"));
+  bindChartPointer(panel.canvas, panel);
+  card.append(header, panel.canvas);
+  $("traffic-summary-grid").append(card);
 }
 function renderChartSeries(metric) {
+  $("traffic-legend").hidden = $("traffic-single").hidden = !!metric.panels;
+  $("traffic-summary-grid").hidden = $("traffic-summary-time").hidden = !metric.panels;
+  if (metric.panels) {
+    $("traffic-tooltip").hidden = true;
+    for (const panel of metric.panels) if (!panel.canvas) buildSummaryPanel(panel);
+    return;
+  }
   const labels = metric.labels || ["发送", "接收"];
   labels.forEach((label, i) => {
     for (const prefix of ["traffic-legend-label-", "traffic-tooltip-label-"]) {
@@ -4663,7 +4764,7 @@ function renderChartSeries(metric) {
   for (const i of [0, 1]) {
     for (const prefix of ["traffic-legend-dot-", "traffic-tooltip-dot-"]) {
       const dot = $(prefix + i);
-      if (dot) dot.className = (metric.keys[i].startsWith("quic") ? "quic-" : "") + (i ? "rx-dot" : "tx-dot");
+      if (dot) dot.className = (secondarySeries(metric.keys[i]) ? "quic-" : "") + (i ? "rx-dot" : "tx-dot");
     }
   }
   for (const id of ["traffic-quic-legend", "traffic-tooltip-quic-tx-row", "traffic-tooltip-quic-rx-row"]) {
@@ -4671,8 +4772,7 @@ function renderChartSeries(metric) {
   }
 }
 // 绘制与命中使用同一套 CSS 像素坐标，不受高分屏 canvas 缩放影响。
-function chartGeometry(w, h, c = $("traffic-chart").getContext("2d")) {
-  const metric = chartMetric();
+function chartGeometry(w, h, c = $("traffic-chart").getContext("2d"), metric = chartMetric()) {
   const max = Math.max(
     1,
     ...chartSamples().flatMap((point) => metric.keys.map((key) => point[key]).filter(Number.isFinite)),
@@ -4680,7 +4780,7 @@ function chartGeometry(w, h, c = $("traffic-chart").getContext("2d")) {
   const labels = Array.from({ length: 5 }, (_, i) => units(max * (1 - i / 4), true));
   c.font = "10px -apple-system, sans-serif";
   const labelWidth = Math.max(...labels.map((label) => c.measureText(label).width));
-  const left = Math.max(67, Math.ceil(labelWidth) + 20),
+  const left = metric.canvas ? 82 : Math.max(67, Math.ceil(labelWidth) + 20),
     top = 12,
     right = w - 32,
     bottom = h - 32;
@@ -4744,16 +4844,14 @@ function chartHoverRate(value) {
     ? value.toLocaleString(sgateI18n.language(), { maximumSignificantDigits: 4 }) + " B/s"
     : units(value, true);
 }
-function drawChartHover(c, geometry, metric, max) {
+function drawChartHover(c, geometry, metric, point) {
   const tooltip = $("traffic-tooltip");
-  const index = chartPointIndex(chartPointer, geometry);
-  const point = chartSamples()[index];
   if (!point || !metric.keys.some((key) => Number.isFinite(point[key]))) {
     tooltip.hidden = true;
     return;
   }
   const x = chartPointX(point, geometry);
-  const y = (value) => geometry.bottom - (value / max) * geometry.height;
+  const y = (value) => geometry.bottom - (value / geometry.max) * geometry.height;
   c.beginPath();
   c.setLineDash([3, 3]);
   c.strokeStyle = "#8a98a3";
@@ -4770,10 +4868,8 @@ function drawChartHover(c, geometry, metric, max) {
     c.fillStyle = color;
     c.fill();
   }
-  const time = Number.isFinite(point.time_ms)
-    ? new Date(point.time_ms).toLocaleTimeString(sgateI18n.language(), { hour12: false })
-    : t("时间未提供");
-  localText($("traffic-tooltip-time"), () => t("采样时间 ") + time);
+  if (metric.canvas) return; // The four panels show rates in their headers.
+  localText($("traffic-tooltip-time"), () => chartSampleTime(point));
   localText($("traffic-tooltip-tx"), () => chartHoverRate(point[metric.keys[0]]));
   localText($("traffic-tooltip-rx"), () => chartHoverRate(point[metric.keys[1]]));
   for (const [i, id] of [[2, "traffic-tooltip-quic-tx"], [3, "traffic-tooltip-quic-rx"]]) {
@@ -4793,39 +4889,55 @@ function drawChartHover(c, geometry, metric, max) {
   tooltip.style.left = Math.max(8, Math.min(x + 12, geometry.right + 8 - width - 8)) + "px";
   tooltip.style.top = Math.max(8, Math.min(top, geometry.bottom + 10 - height - 8)) + "px";
 }
+function chartSampleTime(point) {
+  return Number.isFinite(point?.time_ms)
+    ? t("采样时间 ") + new Date(point.time_ms).toLocaleTimeString(sgateI18n.language(), { hour12: false })
+    : t("采样中");
+}
 function clearChartHover() {
   const active = chartPointer !== null;
   chartPointer = null;
   $("traffic-tooltip").hidden = true;
   if (active) drawChart();
 }
-$("traffic-chart").addEventListener("pointermove", (event) => {
-  const canvas = $("traffic-chart"),
-    rect = canvas.getBoundingClientRect();
-  if (!rect.width || !rect.height) {
-    clearChartHover();
-    return;
-  }
-  const next = {
-    x: ((event.clientX - rect.left) * canvas.clientWidth) / rect.width,
-    y: ((event.clientY - rect.top) * canvas.clientHeight) / rect.height,
-  };
-  const geometry = chartGeometry(canvas.clientWidth, canvas.clientHeight);
-  const changed = chartPointIndex(next, geometry) !== chartPointIndex(chartPointer, geometry);
-  chartPointer = next;
-  // 提示框锚定采样点；同一点内移动无需反复重建高分屏画布。
-  if (!changed) return;
-  drawChart();
-});
-$("traffic-chart").addEventListener("pointerleave", clearChartHover);
-$("traffic-chart").addEventListener("pointercancel", clearChartHover);
+function bindChartPointer(canvas, panel) {
+  canvas.addEventListener("pointermove", (event) => {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return clearChartHover();
+    const geometry = chartGeometry(canvas.clientWidth, canvas.clientHeight, canvas.getContext("2d"), panel);
+    const next = {
+      x: ((event.clientX - rect.left) * canvas.clientWidth) / rect.width,
+      y: ((event.clientY - rect.top) * canvas.clientHeight) / rect.height,
+      geometry,
+    };
+    const changed = chartPointIndex(next, geometry) !== chartPointIndex(chartPointer, chartPointer?.geometry || geometry);
+    chartPointer = next;
+    if (changed) drawChart();
+  });
+  canvas.addEventListener("pointerleave", clearChartHover);
+  canvas.addEventListener("pointercancel", clearChartHover);
+}
+bindChartPointer($("traffic-chart"));
 window.addEventListener("blur", clearChartHover);
 function drawChart() {
   const metric = chartMetric();
   renderChartSeries(metric);
   localText($("traffic-chart-title"), () => t(metric.title));
-  const canvas = $("traffic-chart");
-  if (canvas.clientWidth === 0) return;
+  if (metric.panels) {
+    // Resolve the time once using the hovered canvas, even when the grid columns differ by a pixel.
+    const point = chartPointer && points[chartPointIndex(chartPointer, chartPointer.geometry, points)];
+    const selected = point || points.at(-1);
+    localText($("traffic-summary-time"), () => chartSampleTime(selected));
+    for (const panel of metric.panels) {
+      for (const update of panel.rates) update(selected);
+      drawTrafficPlot(panel.canvas, panel, point);
+    }
+    return;
+  }
+  drawTrafficPlot($("traffic-chart"), metric);
+}
+function drawTrafficPlot(canvas, metric, selected) {
+  if (!canvas.clientWidth) return;
   const ratio = window.devicePixelRatio || 1,
     w = canvas.clientWidth,
     h = canvas.clientHeight;
@@ -4833,7 +4945,7 @@ function drawChart() {
   canvas.height = Math.round(h * ratio);
   const c = canvas.getContext("2d");
   c.scale(ratio, ratio);
-  const geometry = chartGeometry(w, h, c);
+  const geometry = chartGeometry(w, h, c, metric);
   const { left, top, right, bottom, height, width, max, labels } = geometry;
   for (let i = 0; i < 5; i++) {
     const y = top + (height * i) / 4;
@@ -4882,11 +4994,12 @@ function drawChart() {
       c.fill();
     }
   }
-  drawChartHover(c, geometry, metric, max);
+  if (!metric.canvas) selected = chartSamples()[chartPointIndex(chartPointer, geometry)];
+  drawChartHover(c, geometry, metric, selected);
 }
 for (const id of ["traffic-source", "traffic-metric", "traffic-transport", "traffic-ip", "traffic-vpn-ip", "traffic-vpn-transport", "traffic-mesh-node"]) {
   $(id).addEventListener("change", () => {
-    if (id === "traffic-ip" || id === "traffic-vpn-ip" || id === "traffic-mesh-node") clearChartHover();
+    if (["traffic-source", "traffic-ip", "traffic-vpn-ip", "traffic-mesh-node"].includes(id)) chartPointer = null;
     renderTrafficScope();
     drawChart();
   });
@@ -4989,7 +5102,7 @@ function renderVPNProfiles(data) {
     server.textContent = item.server;
     localText(auth, () => t("VPN 子网") + " " + item.network + " · " + t(item.account ? "共享密钥和账号" : "仅共享密钥") +
       " · " + t(/^udp:/i.test(item.server) ? "UDP 控制连接校验证书" : item.skip_verify ? "跳过主连接证书校验" : "校验服务端证书") +
-      (item.ca ? " · " + item.ca : ""));
+      (item.ca ? " · " + item.ca : "") + (item.peer_skip_verify ? " · " + t("P2P 已设置跳过服务端证书校验") : ""));
     info.append(name, server, auth);
     row.append(info);
     const actions = document.createElement("section"), testResult = document.createElement("small");

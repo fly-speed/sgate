@@ -24,17 +24,19 @@ type vpnProfile struct {
 	RequireAccount                                  bool
 	CA                                              string
 	SkipVerify                                      *bool
+	PeerSkipVerify                                  bool
 }
 
 func (p vpnProfile) edits() map[string]string {
 	return map[string]string{
-		"vpn-tls-ca": p.CA, "vpn-tls-skip-verify": strconv.FormatBool(p.SkipVerify != nil && *p.SkipVerify),
+		"vpn-peer-skip-verify": strconv.FormatBool(p.PeerSkipVerify),
+		"vpn-tls-ca":           p.CA, "vpn-tls-skip-verify": strconv.FormatBool(p.SkipVerify != nil && *p.SkipVerify),
 		"vpn-server": p.Server, "vpn-network": p.Network, "vpn-key-file": p.KeyFile,
 		"vpn-credentials-file": p.Credentials, "vpn-require-account": strconv.FormatBool(p.RequireAccount),
 	}
 }
 
-// P2P requires verified TLS even when a saved primary connection skips it.
+// The P2P exception is independent of the relay-mode TLS preference.
 func (p vpnProfile) effectiveEdits(config []byte, draft map[string]string) map[string]string {
 	edits := p.edits()
 	mode, ok := draft["vpn-peer-mode"]
@@ -46,7 +48,12 @@ func (p vpnProfile) effectiveEdits(config []byte, draft map[string]string) map[s
 			}
 		}
 	}
-	if mode == "auto" && !strings.HasPrefix(strings.ToLower(p.Server), "udp://") {
+	if mode == "auto" {
+		if value, ok := draft["vpn-peer-skip-verify"]; ok {
+			edits["vpn-peer-skip-verify"] = value
+		}
+	}
+	if mode == "auto" && edits["vpn-peer-skip-verify"] != "true" && !strings.HasPrefix(strings.ToLower(p.Server), "udp://") {
 		edits["vpn-tls-skip-verify"] = "false"
 	}
 	return edits
@@ -67,6 +74,8 @@ func currentProfile(config []byte) (vpnProfile, error) {
 	}
 	for _, f := range fields {
 		switch f.Key {
+		case "vpn-peer-skip-verify":
+			p.PeerSkipVerify, _ = strconv.ParseBool(f.Value)
 		case "vpn-tls-ca":
 			p.CA = f.Value
 		case "vpn-tls-skip-verify":
@@ -127,7 +136,7 @@ func (h *Handler) vpnProfiles(w http.ResponseWriter, r *http.Request) {
 		for i, p := range list {
 			account, _ := store.account(p)
 			username := account.Username
-			items = append(items, map[string]any{"ca": p.CA, "skip_verify": p.SkipVerify, "username": username, "id": p.ID, "name": p.Name, "server": p.Server, "network": p.Network, "active": i == active, "account": p.Credentials != ""})
+			items = append(items, map[string]any{"peer_skip_verify": p.PeerSkipVerify, "ca": p.CA, "skip_verify": p.SkipVerify, "username": username, "id": p.ID, "name": p.Name, "server": p.Server, "network": p.Network, "active": i == active, "account": p.Credentials != ""})
 		}
 		reply(w, 200, map[string]any{"revision": rev, "network": store.network, "items": items})
 		return
@@ -269,7 +278,7 @@ func (h *Handler) selectVPNProfile(w http.ResponseWriter, config []byte, selecte
 	h.startupRevision = h.restartDigest(baseline)
 	h.vpnAccountRestartPending = false
 	h.vpnLiveDeferred = nil
-	h.vpnRestartAttemptFields = []string{"vpn-tls-ca", "vpn-tls-skip-verify", "vpn-server", "vpn-network", "vpn-key-file", "vpn-credentials-file", "vpn-require-account"}
+	h.vpnRestartAttemptFields = []string{"vpn-peer-skip-verify", "vpn-tls-ca", "vpn-tls-skip-verify", "vpn-server", "vpn-network", "vpn-key-file", "vpn-credentials-file", "vpn-require-account"}
 	reply(w, 200, map[string]bool{"ok": true})
 	return true
 }
@@ -325,6 +334,7 @@ func (h *Handler) readVPNProfiles(config []byte) (*vpnProfileStore, error) {
 				active = i
 				list[i].Network = current.Network
 				list[i].RequireAccount = current.RequireAccount
+				list[i].PeerSkipVerify = current.PeerSkipVerify
 				list[i].CA = current.CA
 				list[i].SkipVerify = current.SkipVerify
 				break
@@ -426,6 +436,10 @@ func (s *vpnProfileStore) prepare(p *vpnProfile, in *vpnProfileInput, existing b
 		p.SkipVerify = in.SkipVerify
 	} else if !existing {
 		p.SkipVerify = new(bool)
+	}
+	// Never carry a testing exception to a different endpoint or a newly trusted certificate.
+	if p.Server != strings.TrimSpace(in.Server) || (in.CA != nil && strings.TrimSpace(*in.CA) != p.CA) {
+		p.PeerSkipVerify = false
 	}
 	if in.CA != nil {
 		p.CA = strings.TrimSpace(*in.CA)

@@ -80,6 +80,7 @@ type Config struct {
 
 	// Explicit opt-in from the integrated client settings.
 	skipCertificateVerification bool
+	skipPeerServerVerification  bool
 }
 
 func (c Config) normalized(server bool) (Config, error) {
@@ -97,7 +98,7 @@ func (c Config) normalized(server bool) (Config, error) {
 	if c.PeerMode != "" && c.PeerMode != "auto" && c.PeerMode != "relay" {
 		return c, errors.New("VPN peer mode must be auto or relay")
 	}
-	if !server && c.PeerMode == "auto" && ((c.Transport != "udp" && c.skipCertificateVerification) || (c.TLS != nil && c.TLS.InsecureSkipVerify)) {
+	if !server && c.PeerMode == "auto" && !c.skipPeerServerVerification && ((c.Transport != "udp" && c.skipCertificateVerification) || (c.TLS != nil && c.TLS.InsecureSkipVerify)) {
 		return c, errors.New("VPN P2P requires certificate verification of its server control channel")
 	}
 	if server && c.RequireAccount && c.VerifyAccount == nil {

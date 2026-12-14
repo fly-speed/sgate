@@ -396,3 +396,38 @@ func TestClientRelayIgnoresPeerFilesButRetainsTLSVerification(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPeerSkipVerifyIsExplicitAndScoped(t *testing.T) {
+	for _, transport := range []string{"udp", "quic", "tcp", "wss"} {
+		t.Run(transport, func(t *testing.T) {
+			fs := integratedSettings(t)
+			fs.Set("vpn-mode", "only")
+			fs.Set("vpn-server", transport+"://vpn.invalid:8444/vpn")
+			fs.Set("vpn-peer-mode", "auto")
+			fs.Set("vpn-tls-skip-verify", "false")
+			fs.Set("vpn-tls-ca", filepath.Join(t.TempDir(), "missing.pem"))
+			if _, err := Prepare("client", fs); err == nil {
+				t.Fatal("default did not check trust")
+			}
+			fs.Set("vpn-peer-skip-verify", "true")
+			p, err := Prepare("client", fs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := p.Config.normalized(false)
+			if err != nil || !c.skipPeerServerVerification || c.TLS.InsecureSkipVerify != (transport != "udp") {
+				t.Fatal("incorrect verification policy", err)
+			}
+			fs.Set("vpn-peer-mode", "relay")
+			fs.Set("vpn-tls-ca", "")
+			p, err = Prepare("client", fs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err = p.Config.normalized(false)
+			if err != nil || c.skipPeerServerVerification || c.TLS.InsecureSkipVerify {
+				t.Fatal("P2P exception leaked into relay", err)
+			}
+		})
+	}
+}

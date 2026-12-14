@@ -135,7 +135,7 @@
               ><small><span data-i18n="进程启动后计时">进程启动后计时</span></small></article
             ></div
           ><div class="overview-status">
-            <p id="traffic-total-scope" class="muted" hidden><span data-i18n="总流量包含代理、VPN 客户端负载、VPN 白噪音及服务节点链路负载；跨客户端与组网链路转发时分别计数。VPN 停止或重建时，其累计部分清零。">总流量包含代理、VPN 客户端负载、VPN 白噪音及服务节点链路负载；跨客户端与组网链路转发时分别计数。VPN 停止或重建时，其累计部分清零。</span></p>
+            <p id="traffic-total-scope" class="muted" hidden><span data-i18n="总流量包含代理、VPN 隧道负载、P2P 流量、VPN 白噪音及服务节点链路负载；跨客户端与组网链路转发时分别计数。VPN 停止或重建时，其累计部分清零。">总流量包含代理、VPN 隧道负载、P2P 流量、VPN 白噪音及服务节点链路负载；跨客户端与组网链路转发时分别计数。VPN 停止或重建时，其累计部分清零。</span></p>
             <p id="memory-summary" class="muted"></p>
             <p id="quic-health" class="muted"></p>
             <p id="vpn-summary" class="muted"></p>
@@ -144,9 +144,11 @@
             ><div class="chart-header"
               ><h3 id="traffic-chart-title"><span data-i18n="实时网络带宽">实时网络带宽</span></h3
               ><select id="traffic-source" aria-label="流量来源" data-i18n-aria-label="流量来源">
-                <option value="proxy" data-i18n="代理流量">代理流量</option>
+                <option id="traffic-source-summary" value="summary" hidden data-i18n="汇总流量">汇总流量</option>
+                <option value="proxy" selected data-i18n="代理流量">代理流量</option>
                 <option value="vpn" data-i18n="VPN 流量">VPN 流量</option>
-<option value="mesh" data-i18n="服务节点组网流量">服务节点组网流量</option></select
+                <option id="traffic-source-p2p" value="p2p" hidden data-i18n="P2P 流量">P2P 流量</option>
+                <option id="traffic-source-mesh" value="mesh" data-i18n="服务节点组网流量">服务节点组网流量</option></select
               ><select id="traffic-metric" aria-label="图表流量类型" data-i18n-aria-label="图表流量类型">
                 <option value="total" data-i18n="全部流量">全部流量</option>
                 <option value="noise" data-i18n="白噪音流量">白噪音流量</option>
@@ -164,10 +166,12 @@
               ><select id="traffic-vpn-ip" hidden aria-label="VPN 客户端" data-i18n-aria-label="VPN 客户端"><option value="" data-i18n="全部 VPN 客户端">全部 VPN 客户端</option></select
               ><select id="traffic-mesh-node" hidden aria-label="服务节点" data-i18n-aria-label="服务节点"><option value="" data-i18n="全部相邻服务节点">全部相邻服务节点</option></select
               ><select id="traffic-ip" aria-label="连接 IP" data-i18n-aria-label="连接 IP"><option value="" data-i18n="全部连接 IP">全部连接 IP</option></select
-              ><div class="legend"
+              ><div id="traffic-summary-time" class="muted" hidden></div
+              ><div id="traffic-legend" class="legend"
                 ><span id="traffic-legend-dot-0" class="tx-dot"></span><span id="traffic-legend-label-0" data-i18n="发送">发送</span><span id="traffic-legend-dot-1" class="rx-dot"></span><span id="traffic-legend-label-1" data-i18n="接收">接收</span><span id="traffic-quic-legend" hidden><i class="quic-tx-dot"></i><span id="traffic-legend-label-2">QUIC 发送</span><i class="quic-rx-dot"></i><span id="traffic-legend-label-3">QUIC 接收</span></span></div
               ></div
-            ><div class="traffic-plot">
+            ><div id="traffic-summary-grid" hidden></div>
+            <div id="traffic-single" class="traffic-plot">
               <canvas
                 id="traffic-chart"
                 aria-label="最近六十秒的发送与接收带宽曲线，横轴每五秒一个刻度，移动鼠标查看采样值" data-i18n-aria-label="最近六十秒的发送与接收带宽曲线，横轴每五秒一个刻度，移动鼠标查看采样值"
@@ -313,7 +317,7 @@
             <fieldset class="profile-trust">
               <legend data-i18n="服务端证书">服务端证书</legend>
               <label id="profile-verification"><input id="profile-skip" type="checkbox"><span data-i18n="跳过主连接证书校验">跳过主连接证书校验</span></label>
-              <small class="muted" data-i18n="系统已信任时留空即可。私有证书可上传 CA 或核对指纹。P2P 始终校验控制连接。">系统已信任时留空即可。私有证书可上传 CA 或核对指纹。P2P 始终校验控制连接。</small>
+              <small class="muted" data-i18n="系统已信任时留空即可。私有证书可上传 CA 或核对指纹。P2P 默认校验服务端证书。">系统已信任时留空即可。私有证书可上传 CA 或核对指纹。P2P 默认校验服务端证书。</small>
               <label><span data-i18n="自定义 CA 证书文件">自定义 CA 证书文件</span><input id="profile-ca" spellcheck="false"></label>
               <label><span data-i18n="上传 CA 证书">上传 CA 证书</span><input id="profile-ca-file" type="file" accept=".pem,.crt,.cer"></label>
               <button class="secondary" type="button" id="profile-pin" data-i18n="获取并核对证书指纹">获取并核对证书指纹</button>

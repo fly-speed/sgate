@@ -26,6 +26,7 @@ type peerDescriptor struct {
 	Candidates []string   `json:"candidates"`
 }
 type peerMessage struct {
+	Prewarm         bool                      `json:"prewarm,omitempty"`
 	MeshAddress     *meshAddressAdvertisement `json:"mesh_address,omitempty"`
 	TCPDataLanes    int                       `json:"tcp_data_lanes,omitempty"`
 	TCPDataLaneMask uint8                     `json:"tcp_data_lane_mask,omitempty"`
@@ -57,6 +58,8 @@ type peerMessage struct {
 	LeaseMS         int64                     `json:"lease_ms,omitempty"`
 }
 type peerServerSession struct {
+	prewarm     bool
+	warmed      time.Time
 	ice         bool
 	token       string
 	id          string
@@ -249,8 +252,15 @@ func (s *Server) clientPeerMessage(p *peer, m peerMessage) error {
 		return s.routePeerSignal(p, m)
 	case "candidates":
 		s.mu.Lock()
-		p.peerSession.candidates = peerCandidates(s.cfg.Network, m.Peer.Candidates)
+		ps := p.peerSession
+		ps.candidates = peerCandidates(s.cfg.Network, m.Peer.Candidates)
+		first := !ps.prewarm && ps.ice && m.Prewarm
+		ps.prewarm = ps.prewarm || first
+		d, ok := s.warmDescriptorLocked(p)
 		s.mu.Unlock()
+		if first && ok && s.cfg.Live.Snapshot().AllowClientToClient {
+			s.prewarmPeers(d)
+		}
 		return nil
 	case "request":
 		s.mu.Lock()
@@ -287,6 +297,9 @@ func (s *Server) grantPeer(m peerMessage) error {
 	s.mu.Lock()
 	target := s.peers[m.To]
 	d, ok := s.descriptorLocked(target)
+	if ok && m.Prewarm {
+		ok = warmEligible(target, d) && m.Session == d.Session && samePeerExit(d, m.Peer)
+	}
 	s.mu.Unlock()
 	if !ok {
 		return nil
@@ -345,6 +358,9 @@ func (s *Server) meshPeerMessage(n MeshMember, m peerMessage) error {
 		// Older senders may still request it: ignore that request without
 		// tearing down the authenticated mesh connection carrying host traffic.
 		if m.To == s.cfg.gateway() {
+			if m.Prewarm && m.Peer.IP != n.IP && m.Peer.IP != n.Pool.Addr() && m.Peer.IP != lastIP(n.Pool) {
+				s.matchWarmPeer(m.Peer, n.ID)
+			}
 			return nil
 		}
 		if !s.cfg.clientIPValid(m.To) {

@@ -15,6 +15,7 @@ type clientOptions struct {
 	desktopControlled bool
 	adminEnabled      bool
 	vpnDiagnose       bool
+	vpnStart          bool
 	adminConfig       string
 	proxies           string
 	proxiesFile       string
@@ -44,6 +45,7 @@ func parseClientOptions() (clientOptions, error) {
 	vpn.RegisterFlags(flag.CommandLine, "client")
 	var options clientOptions
 	flag.BoolVar(&options.desktopControlled, "desktop-controlled", false, "internal: require the inherited desktop control channel")
+	flag.BoolVar(&options.vpnStart, "vpn-start", false, "start the configured VPN once after client initialization")
 	flag.BoolVar(&options.vpnDiagnose, "vpn-diagnose", false, "run isolated VPN HTTPS diagnostics and exit; no default route or DNS changes")
 	flag.BoolVar(
 		&options.adminEnabled,

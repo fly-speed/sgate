@@ -243,7 +243,7 @@ func TestPublicCommandLineOptionsHaveFormRules(t *testing.T) {
 			}
 			// Operational diagnostics and the private inherited desktop channel
 			// are CLI actions, not editable public configuration settings.
-			if name == "vpn-diagnose" || name == "desktop-controlled" {
+			if name == "vpn-start" || name == "vpn-diagnose" || name == "desktop-controlled" {
 				return true
 			}
 			if _, exists := configRules[name]; !exists {

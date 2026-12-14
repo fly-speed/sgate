@@ -156,6 +156,18 @@ func applyWindowsNetwork(o NetworkOptions, run commandRunner, interfaces func() 
 			return nil, err
 		}
 	}
+	// ActiveStore writes can return while Windows still considers the address
+	// tentative. Do not publish a connected session until both are usable.
+	if _, err = ps(`$until = [DateTime]::UtcNow.AddSeconds(5)
+do {
+  $ip = Get-NetIPAddress` + address + ` -PolicyStore ActiveStore -ErrorAction SilentlyContinue
+  $route = Get-NetRoute` + iface + ` -DestinationPrefix ` + psQuote(o.Network.Masked().String()) + ` -NextHop '0.0.0.0' -PolicyStore ActiveStore -ErrorAction SilentlyContinue
+  if ($ip.AddressState -eq 'Preferred' -and $route) { return }
+  Start-Sleep -Milliseconds 100
+} while ([DateTime]::UtcNow -lt $until)
+throw 'VPN adapter address or route did not become ready'`); err != nil {
+		return nil, err
+	}
 	return func() {
 		defer pinTx.close()
 		// Mobility reconnects keep the adapter alive and require full rollback.

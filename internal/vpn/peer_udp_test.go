@@ -251,3 +251,38 @@ func TestPeerAuxiliaryCapabilityIsBoundToAuthentication(t *testing.T) {
 		t.Fatal("server auxiliary selection not authenticated")
 	}
 }
+
+func TestPeerSkipServerVerificationDirect(t *testing.T) {
+	for _, transport := range []string{"udp", "quic", "tcp", "wss"} {
+		t.Run(transport, func(t *testing.T) {
+			_, c, _ := fixtureWire(t, 3, NoiseConfig{}, transport, func(c *Config) { c.AllowClientToClient = true; c.PeerListen = "127.0.0.1:0" })
+			c.PeerMode = "auto"
+			ifs, err := net.Interfaces()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, i := range ifs {
+				if i.Flags&net.FlagLoopback != 0 {
+					c.PeerInterface = i.Name
+					break
+				}
+			}
+			c.TLS = c.TLS.Clone()
+			c.TLS.RootCAs = x509.NewCertPool()
+			c.skipCertificateVerification = true
+			c.skipPeerServerVerification = true
+			a, _, _ := startClient(t, c)
+			second := c
+			second.ClientIP = netip.MustParseAddr("10.77.0.3")
+			second.Stats = &Stats{}
+			b, _, _ := startClient(t, second)
+			await(t, "both connected", func() bool { return c.Stats.Snapshot().Active == 1 && second.Stats.Snapshot().Active == 1 })
+			p := ipPacket("10.77.0.2", "10.77.0.3", 1250)
+			a.out <- p
+			receivePacket(t, b, p)
+			await(t, "direct", func() bool { return c.Stats.Snapshot().DirectActive == 1 && second.Stats.Snapshot().DirectActive == 1 })
+			a.out <- p
+			receivePacket(t, b, p)
+		})
+	}
+}

@@ -185,3 +185,27 @@ func TestWindowsCleanupAfterWintunRemoval(t *testing.T) {
 		})
 	}
 }
+
+func TestWindowsReadinessRollback(t *testing.T) {
+	var commands []string
+	fail := errors.New("not ready")
+	run := func(_ string, args ...string) (string, error) {
+		s := decodedPowerShell(t, args)
+		commands = append(commands, s)
+		switch {
+		case strings.Contains(s, "Find-NetRoute"):
+			return `{"InterfaceIndex":4,"InterfaceAlias":"Ethernet","NextHop":"192.168.1.1"}`, nil
+		case strings.Contains(s, "if (Get-NetRoute"):
+			return "created", nil
+		case strings.Contains(s, "Get-NetAdapter"):
+			return "19", nil
+		case strings.Contains(s, "Preferred") && strings.Contains(s, "Get-NetRoute -InterfaceIndex 19") && strings.Contains(s, "Get-NetIPAddress -InterfaceIndex 19"):
+			return "", fail
+		}
+		return "", nil
+	}
+	_, err := applyWindowsNetwork(windowsNetworkFixture(), run, windowsFixtureInterfaces)
+	if !errors.Is(err, fail) || !strings.Contains(strings.Join(commands, " "), "Remove-NetIPAddress") {
+		t.Fatal(err, commands)
+	}
+}

@@ -78,6 +78,11 @@ func run() error {
 	if err = proxy.Configure(frameworkService{service}); err != nil {
 		return err
 	}
+	if options.vpnStart {
+		if err := proxy.StartVPN(); err != nil {
+			log.Printf("VPN start requested but unavailable: %v", err)
+		}
+	}
 	service.Run()
 	return proxy.Err()
 }
