@@ -1,9 +1,12 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"testing"
+
+	"sgate/internal/vpn"
 )
 
 func TestVPNControlRequiresAuthAndCSRF(t *testing.T) {
@@ -59,5 +62,34 @@ func TestServerVPNControlUsesSameEndpoints(t *testing.T) {
 	}
 	if len(actions) != 2 || !actions[0] || actions[1] {
 		t.Fatal(actions)
+	}
+}
+
+func TestVPNDiagnosticAccess(t *testing.T) {
+	h, cfg := adminFixture(t)
+	cookie, csrf := setupAccount(t, h, cfg)
+	h.view.Role = "client"
+	calls := 0
+	h.view.DiagnoseVPN = func(ctx context.Context, target string) (vpn.DiagnosticResult, error) {
+		calls++
+		if target != "10.77.3.2" {
+			t.Fatal(target)
+		}
+		return vpn.DiagnosticResult{}, nil
+	}
+	const path = "/api/vpn-diagnose"
+	body := map[string]any{"target": "10.77.3.2"}
+	for _, tc := range []struct {
+		cookie *http.Cookie
+		token  string
+		code   int
+	}{{nil, "", 401}, {cookie, "", 403}, {cookie, csrf, 200}} {
+		if w := request(h, "POST", path, body, tc.cookie, tc.token, ""); w.Code != tc.code {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	h.view.Role = "server"
+	if w := request(h, "POST", path, body, cookie, csrf, ""); w.Code != 404 || calls != 1 {
+		t.Fatal(w.Code, calls)
 	}
 }

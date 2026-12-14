@@ -5131,3 +5131,39 @@ test("client summary synchronizes four independent charts and ignores per-source
   assert.equal(grid.hidden, true);
   assert.equal(elements.get("traffic-single").hidden, false);
 });
+
+test("VPN diagnostics show per-probe paths, loss and separate TCP status without duplicate requests", async () => {
+  const {context,elements}=await page();
+  vm.runInContext('state={role:"client",authenticated:true};updateNavigationRole("client")',context);
+  assert.equal(elements.get("vpn-diagnostics-nav").hidden,false);
+  const el=id=>context.document.getElementById("diagnostic-"+id);
+  el("ip").value="10.77.3.2";
+  let calls=0;
+  context.api=async(path,opts)=>{
+    calls++;
+    assert.equal(path,"vpn-diagnose");
+    assert.deepEqual(JSON.parse(opts.body),{target:"10.77.3.2"});
+    return {source:"10.77.1.2",target:"10.77.3.2",samples:[
+      {path:"relay",protocol:"quic",rtt_ms:12,hops:["10.77.1.1","10.77.3.1"]},
+      {path:"turn",protocol:"quic-datagram",rtt_ms:null},
+      {path:"direct",protocol:"dtls-udp",rtt_ms:4},
+    ],peer:{tcp_state:"direct",data_transport:"tls-tcp"}};
+  };
+  const run=()=>el("form").listeners.submit({preventDefault(){}});
+  await Promise.all([run(),run()]);
+  assert.equal(calls,1);
+  assert.equal(el("result").hidden,false);
+  assert.equal(el("summary").children[1].children[1].textContent,"8.00 ms");
+  assert.equal(el("summary").children[2].children[1].textContent,"33%");
+  assert.equal(el("samples").children[0].children[4].textContent,"10.77.1.1 → 10.77.3.1");
+  assert.equal(el("samples").children[1].children[3].textContent,"未回应");
+  assert.match(el("tcp").textContent,/TLS-TCP/);
+  el("ip").listeners.input();
+  assert.equal(el("result").hidden,true);
+  context.api=async()=>({source:"10.77.1.2",target:"10.77.3.2",samples:[{path:"relay",protocol:"tcp",rtt_ms:null}]});
+  await run();
+  assert.match(el("status").textContent,/未收到 ICMP 回应/);
+  assert.equal(el("summary").children[1].children[1].textContent,"—");
+  vm.runInContext('updateNavigationRole("server")',context);
+  assert.equal(elements.get("vpn-diagnostics-nav").hidden,true);
+});

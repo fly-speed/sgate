@@ -22,7 +22,81 @@ type pathMeasurements struct {
 	Samples int
 	pending probeMeasurement
 }
+
+// directHealth runs independently of the slower paired quality measurements.
+// All access is under peerClient.mu, scoped to one authenticated link.
+type directHealth struct {
+	sent             [4]probeMeasurement
+	next             int
+	lastSent, lastOK time.Time
+	failed           bool
+	recovered        time.Time
+}
+
+const heartbeatInterval = 400 * time.Millisecond
+
+func (h *directHealth) reply(seq uint64, now time.Time) {
+	for i, probe := range h.sent {
+		if seq == 0 || probe.sequence != seq || now.Sub(probe.at) > 3*heartbeatInterval {
+			continue
+		}
+		h.sent[i] = probeMeasurement{}
+		if probe.at.Before(h.lastOK) {
+			return
+		}
+		h.lastOK = probe.at
+		if h.failed {
+			// Require two distinct fresh round trips. A burst of delayed
+			// replies from the previous path must not restore a dead route.
+			if !h.recovered.IsZero() && probe.at.After(h.recovered) && now.Sub(h.recovered) <= 3*heartbeatInterval {
+				h.failed = false
+				h.recovered = time.Time{}
+			} else {
+				h.recovered = now
+			}
+		}
+		return
+	}
+}
+
+func (m *peerClient) heartbeat(p *directPeer, now time.Time) {
+	h := &p.quality.health
+	if h.lastOK.IsZero() {
+		h.lastOK = now
+	}
+	if !h.failed && now.Sub(h.lastOK) >= 1400*time.Millisecond {
+		h.failed = true
+		h.sent = [4]probeMeasurement{}
+	}
+	p.updateRoute()
+	if now.Sub(h.lastSent) < heartbeatInterval {
+		return
+	}
+	seq := m.probeSequence.Add(1)
+	select {
+	case p.link.probes <- encodePeerProbe(seq, false):
+		h.sent[h.next] = probeMeasurement{now, seq}
+		h.next = (h.next + 1) % len(h.sent)
+	default:
+	}
+	h.lastSent = now
+}
+
+func (p *directPeer) updateRoute() bool {
+	unavailable := p.quality.health.failed
+	if p.ice != nil {
+		state := ice.ConnectionState(p.ice.state.Load())
+		unavailable = unavailable || state == ice.ConnectionStateDisconnected || state == ice.ConnectionStateFailed
+	}
+	if p.route != nil {
+		p.route.useRelay.Store(p.quality.useRelay || unavailable)
+		p.route.tcpUseRelay.Store(p.quality.tcpUseRelay || unavailable)
+	}
+	return unavailable
+}
+
 type peerQuality struct {
+	health                        directHealth
 	nativeTCP                     bool
 	tcpUseRelay                   bool
 	tcpBetter                     int
@@ -186,8 +260,13 @@ func (m *peerClient) directProbe(ip netip.Addr, l *overlayLink, b []byte) {
 	}
 	if b[1] == 1 {
 		m.mu.Lock()
-		if p := m.peers[ip]; p != nil && p.link == l && p.quality.direct.pending.sequence == seq {
-			p.quality.direct.finish(time.Now(), true)
+		if p := m.peers[ip]; p != nil && p.link == l && time.Now().Before(p.expires) {
+			now := time.Now()
+			if p.quality.direct.pending.sequence == seq {
+				p.quality.direct.finish(now, true)
+			} else {
+				p.quality.health.reply(seq, now)
+			}
 		}
 		m.mu.Unlock()
 	}
@@ -211,11 +290,7 @@ func (m *peerClient) measureQuality(now time.Time) {
 			}
 		}
 		p.quality.selectPath(now)
-		unavailable := p.ice != nil && (ice.ConnectionState(p.ice.state.Load()) == ice.ConnectionStateDisconnected || ice.ConnectionState(p.ice.state.Load()) == ice.ConnectionStateFailed)
-		if p.route != nil {
-			p.route.useRelay.Store(p.quality.useRelay || unavailable)
-			p.route.tcpUseRelay.Store(p.quality.tcpUseRelay || unavailable)
-		}
+		unavailable := p.updateRoute()
 		seq := m.probeSequence.Add(1)
 		if p.quality.direct.pending.sequence == 0 && p.quality.relay.pending.sequence == 0 {
 			p.quality.direct.pending = probeMeasurement{now, seq}

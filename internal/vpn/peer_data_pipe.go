@@ -129,7 +129,7 @@ func (p *peerDataPipe) setPacketHandler(ctx context.Context, handler func([][]by
 		}()
 	}
 	go func() {
-		ticker := time.NewTicker(2 * time.Second)
+		ticker := time.NewTicker(heartbeatInterval)
 		defer ticker.Stop()
 		for {
 			select {
@@ -148,7 +148,7 @@ func (p *peerDataPipe) setPacketHandler(ctx context.Context, handler func([][]by
 	for {
 		// Independent liveness detects a blocked data port even while ICE and the
 		// QUIC control socket remain healthy. Failure closes this direct generation.
-		p.udp.SetReadDeadline(time.Now().Add(6 * time.Second))
+		p.udp.SetReadDeadline(time.Now().Add(5 * heartbeatInterval))
 		data, readErr := p.udp.ReadDatagrams(storage[:0])
 		if len(data) == 0 && readErr != nil {
 			return readErr

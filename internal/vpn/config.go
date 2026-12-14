@@ -355,6 +355,7 @@ func quicConfig(stats ...*Stats) *quic.Config {
 }
 
 type Stats struct {
+	diagnostic                                                atomic.Pointer[diagnosticSession]
 	directQueueDrops, directQueuePeak, directWriteWait        atomic.Uint64
 	networkChanges                                            atomic.Uint64
 	peerPaths                                                 sync.Map

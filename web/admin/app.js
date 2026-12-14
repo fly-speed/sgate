@@ -246,6 +246,7 @@ function updateNavigationRole(role) {
   $("proxy-nav").hidden = !configured;
   $("vpn-nav").hidden = !configured;
   $("vpn-wizard-nav").hidden = !configured;
+  $("vpn-diagnostics-nav").hidden = role !== "client";
   $("vpn-profiles-nav").hidden = role !== "client";
   $("vpn-certificates-nav").hidden = role !== "server";
   $("tunnel-accounts-nav").hidden = role !== "server";
@@ -3883,6 +3884,8 @@ async function refreshAuth() {
 }
 
 function renderSignedOut() {
+  clearDiagnostic();
+  $("diagnostic-ip").value = "";
   vpnNoticeLive = false;
   vpnControlHealth = null;
   profileRevision = "";
@@ -5315,6 +5318,77 @@ $("profile-file").addEventListener("change", async () => {
   }
 });
 
+function diagnosticPath(path) {
+  return t(({direct:"P2P 直连", relay:"服务端中转", turn:"TURN 中继"})[path] || "未知");
+}
+function renderDiagnostic(data) {
+  const samples = data.samples, times = samples.map(x => x.rtt_ms).filter(Number.isFinite);
+  const avg = times.length ? (times.reduce((sum, ms) => sum + ms, 0) / times.length).toFixed(2) + " ms" : "—";
+  const summary = $("diagnostic-summary"), rows = $("diagnostic-samples");
+  summary.replaceChildren();
+  rows.replaceChildren();
+  for (const [label, value] of [
+    ["回应次数", times.length + " / " + samples.length],
+    ["平均往返延迟", avg],
+    ["丢包率", Math.round(100 * (1 - times.length / samples.length)) + "%"],
+    ["最近发送路径", () => diagnosticPath(samples.at(-1).path)],
+  ]) {
+    const box = document.createElement("div"), title = document.createElement("span"), number = document.createElement("strong");
+    localText(title, () => t(label));
+    localText(number, typeof value === "function" ? value : () => value);
+    box.append(title, number);
+    summary.append(box);
+  }
+  samples.forEach((sample, index) => {
+    const row = document.createElement("tr");
+    const cell = render => {
+      const td = document.createElement("td");
+      localText(td, render);
+      row.append(td);
+    };
+    cell(() => String(index + 1));
+    cell(() => diagnosticPath(sample.path));
+    cell(() => sample.protocol?.toUpperCase() || "—");
+    cell(() => Number.isFinite(sample.rtt_ms) ? sample.rtt_ms.toFixed(2) + " ms" : t("未回应"));
+    cell(() => sample.path !== "relay" ? "—" : sample.hops?.join(" → ") || (data.gateway ? t("接入节点") + " " + data.gateway : t("无记录")));
+    rows.append(row);
+  });
+  const peer = data.peer;
+  localText($("diagnostic-tcp"), () => peer?.tcp_state ? [
+    t("TCP 数据路径"), diagnosticPath(peer.tcp_state),
+    peer.tcp_state !== "relay" && peer.data_transport ? peer.data_transport.toUpperCase() : "",
+  ].filter(Boolean).join(" · ") : "");
+  localText($("diagnostic-status"), () => [
+    data.source + " → " + data.target,
+    times.length ? t("目标可达") : t("未收到 ICMP 回应"),
+  ].join(" · "));
+  $("diagnostic-result").hidden = false;
+}
+let diagnosticVersion = 0;
+function clearDiagnostic() {
+  diagnosticVersion++;
+  $("diagnostic-result").hidden = true;
+  localText($("diagnostic-status"), () => "");
+}
+$("diagnostic-ip").addEventListener("input", clearDiagnostic);
+$("diagnostic-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = $("diagnostic-start"), input = $("diagnostic-ip");
+  if (button.disabled) return;
+  clearDiagnostic();
+  const run = epoch, version = diagnosticVersion;
+  button.disabled = input.disabled = true;
+  localText($("diagnostic-status"), () => t("正在探测，请稍候…"));
+  try {
+    const data = await api("vpn-diagnose", {method:"POST", body:JSON.stringify({target:input.value.trim()})});
+    if (run === epoch && version === diagnosticVersion) renderDiagnostic(data);
+  } catch (error) {
+    if (run === epoch && version === diagnosticVersion) localText($("diagnostic-status"), () => errorText(error));
+  } finally {
+    button.disabled = input.disabled = false;
+  }
+});
+
 function showAdminTab(tab, section = "") {
   if (tab === "vpn-profiles") $("vpn-profiles").append($("profile-form"));
   if (tab !== "vpn-profiles" || vpnWizard?.addingProfile) clearProfileForm();
@@ -5336,6 +5410,7 @@ function showAdminTab(tab, section = "") {
     configuration: configSections[section] || "代理配置",
     account: "账号与会话",
     "tunnel-accounts": "客户端账号",
+    "vpn-diagnostics": "网络诊断",
     "vpn-profiles": "VPN 服务器",
     "vpn-accounts": "VPN 账号",
     "vpn-certificates": "证书管理",
@@ -6036,6 +6111,8 @@ function showVPNState(v) {
 }
 
 function renderVPNControls(v, fresh = true) {
+  if (fresh && vpnControlHealth && (vpnControlHealth.generation !== v?.generation ||
+      vpnControlHealth.client_ip !== v?.client_ip || vpnControlHealth.state !== v?.state)) clearDiagnostic();
   vpnControlHealth = v;
   if (fresh && vpnNoticeLive && v) showVPNState(v);
   renderVPNWizardConnection(v);

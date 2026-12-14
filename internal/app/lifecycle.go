@@ -146,6 +146,7 @@ func (c *controller) managementView() admin.View {
 		ValidateServerVPN:    c.validateServerVPN,
 		ValidateVPNMesh:      c.validateVPNMesh,
 		ControlVPN:           c.controlVPN,
+		DiagnoseVPN:          c.diagnoseVPN,
 		RestartVPN:           c.restartVPN,
 		VPNRestartPending:    c.vpnRestartPending,
 		ManageTunnelAccounts: c.manageTunnelAccounts,

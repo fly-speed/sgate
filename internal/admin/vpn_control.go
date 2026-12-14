@@ -27,3 +27,22 @@ func (h *Handler) controlVPN(w http.ResponseWriter, r *http.Request) {
 	}
 	reply(w, 200, map[string]any{"ok": true, "runtime": runtime})
 }
+
+func (h *Handler) diagnoseVPN(w http.ResponseWriter, r *http.Request) {
+	if h.view.Role != "client" || h.view.DiagnoseVPN == nil {
+		problem(w, 404, "仅客户端支持 VPN 网络诊断")
+		return
+	}
+	var req struct {
+		Target string `json:"target"`
+	}
+	if !decode(w, r, &req, 1024) {
+		return
+	}
+	result, err := h.view.DiagnoseVPN(r.Context(), req.Target)
+	if err != nil {
+		problem(w, 400, err.Error())
+		return
+	}
+	reply(w, 200, result)
+}

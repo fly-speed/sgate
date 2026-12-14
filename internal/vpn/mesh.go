@@ -713,6 +713,9 @@ func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte) {
 		s.cfg.Stats.drops.Add(1)
 		return
 	}
+	if len(p) == diagnosticSize {
+		p = recordDiagnosticHop(p, local.IP)
+	}
 	if dest.ID != local.ID {
 		route, exists := s.mesh.route(dest.ID)
 		if !local.Relay || !exists || (route.hops > 1 && !route.link.multiHop) || route.next == n.ID || !route.link.routing {

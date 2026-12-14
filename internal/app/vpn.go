@@ -465,3 +465,14 @@ func (c *controller) restartVPN() error {
 	}
 	return nil
 }
+
+func (c *controller) diagnoseVPN(ctx context.Context, target string) (vpn.DiagnosticResult, error) {
+	c.mu.Lock()
+	if c.role != "client" || c.worker == nil || c.worker.vpn == nil || c.worker.vpn.stats == nil {
+		c.mu.Unlock()
+		return vpn.DiagnosticResult{}, vpn.ErrDiagnosticOffline
+	}
+	stats := c.worker.vpn.stats
+	c.mu.Unlock()
+	return stats.Diagnose(ctx, target)
+}

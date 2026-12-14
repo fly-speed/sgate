@@ -964,6 +964,9 @@ func (s *Server) receivePackets(p *peer, packets, accepted [][]byte) error {
 			s.cfg.Stats.drops.Add(1)
 			continue
 		}
+		if len(packet) == diagnosticSize && s.cfg.Network.Contains(dst) {
+			packet = recordDiagnosticHop(packet, gateway)
+		}
 		if s.mesh != nil && dst != gateway && s.cfg.Network.Contains(dst) {
 			owner, exists := s.cfg.Mesh.owner(dst)
 			if !exists {
@@ -1341,6 +1344,9 @@ func clientConnection(ctx context.Context, c Config, id string, active *atomic.P
 		}
 		p.direct.start(reply.PeerToken, host, reply.PeerPort)
 	}
+	d := &diagnosticSession{gateway: reply.Gateway, p: p, network: c.Network, bypass: c.IPWhitelist, transport: c.Transport}
+	c.Stats.diagnostic.Store(d)
+	defer c.Stats.diagnostic.CompareAndSwap(d, nil)
 	active.Store(p)
 	if c.mobility != nil {
 		c.mobility.recovering.Store(false)
@@ -1361,7 +1367,7 @@ func clientConnection(ctx context.Context, c Config, id string, active *atomic.P
 				c.Stats.drops.Add(1)
 				continue
 			}
-			if p.direct != nil && p.direct.consumeRelayProbe(packet) {
+			if c.Stats.diagnosticReply(packet) || (p.direct != nil && p.direct.consumeRelayProbe(packet)) {
 				continue
 			}
 			batch = append(batch, packet)

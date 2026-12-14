@@ -484,6 +484,9 @@ func (m *peerClient) maintain() {
 					p.link.conn.CloseWithError(0, "lease expired")
 					p.link = nil
 				}
+				if p.link != nil && now.Before(p.expires) {
+					m.heartbeat(p, now)
+				}
 				interval := 5 * time.Second
 				if p.d.Key == "" {
 					interval = time.Second
@@ -810,6 +813,9 @@ func (m *peerClient) attachPath(c *quic.Conn, st *quic.Stream, ip netip.Addr, pa
 				continue
 			}
 			m.c.Stats.directRX.Add(uint64(len(packet)))
+			if m.c.Stats.diagnosticReply(packet) {
+				continue
+			}
 			packets = append(packets, packet)
 		}
 		if len(packets) > 0 {

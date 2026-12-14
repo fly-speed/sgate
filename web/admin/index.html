@@ -83,6 +83,7 @@
             <summary><span class="nav-icon" aria-hidden="true">◇</span><span data-i18n="VPN 配置">VPN 配置</span></summary>
             <div class="nav-children">
               <button data-tab="configuration" data-config-section="vpn" hidden><span data-i18n="VPN 参数">VPN 参数</span></button>
+              <button id="vpn-diagnostics-nav" data-tab="vpn-diagnostics" hidden><span data-i18n="网络诊断">网络诊断</span></button>
               <button id="vpn-profiles-nav" data-tab="vpn-profiles" hidden><span data-i18n="VPN 服务器">VPN 服务器</span></button>
               <button data-tab="vpn-accounts"><span data-i18n="VPN 账号">VPN 账号</span></button>
               <button id="vpn-certificates-nav" data-tab="vpn-certificates" hidden><span data-i18n="证书管理">证书管理</span></button>
@@ -295,6 +296,29 @@
           <div id="certificate-ca-list" class="certificate-list"></div>
           <div class="certificate-section-heading"><h3 data-i18n="节点证书列表">节点证书列表</h3><span id="certificate-node-count" class="muted"></span></div>
           <div id="certificate-node-list" class="certificate-list"></div>
+        </section>
+        <section id="vpn-diagnostics" class="tab" hidden>
+          <form id="diagnostic-form" class="info-card">
+            <h2 data-i18n="VPN 网络诊断">VPN 网络诊断</h2>
+            <p class="muted" data-i18n="通过当前 VPN 会话发送 5 次 ICMP 探测，记录去程路径。探测可能触发 P2P 建连。">通过当前 VPN 会话发送 5 次 ICMP 探测，记录去程路径。探测可能触发 P2P 建连。</p>
+            <div class="diagnostic-input">
+              <label for="diagnostic-ip"><span data-i18n="目标 VPN IP">目标 VPN IP</span>
+                <input id="diagnostic-ip" placeholder="10.77.3.2" autocomplete="off" required maxlength="15" /></label>
+              <button type="submit" id="diagnostic-start" data-i18n="开始诊断">开始诊断</button>
+            </div>
+            <p id="diagnostic-status" role="status" aria-live="polite"></p>
+          </form>
+          <div id="diagnostic-result" class="info-card" hidden>
+            <div id="diagnostic-summary"></div>
+            <div class="diagnostic-scroll">
+              <table>
+                <thead><tr><th>#</th><th data-i18n="发送路径">发送路径</th><th data-i18n="发送协议">发送协议</th><th data-i18n="往返延迟">往返延迟</th><th data-i18n="去程服务节点">去程服务节点</th></tr></thead>
+                <tbody id="diagnostic-samples"></tbody>
+              </table>
+            </div>
+            <p id="diagnostic-tcp"></p>
+            <p class="muted" data-i18n="仅显示回包中记录的节点，旧版节点可能缺失。未收到回应也可能是目标限制了 ICMP。">仅显示回包中记录的节点，旧版节点可能缺失。未收到回应也可能是目标限制了 ICMP。</p>
+          </div>
         </section>
         <section id="vpn-profiles" class="tab" hidden>
           <div class="section-heading">

@@ -1921,3 +1921,55 @@ main:has(> #overview:not([hidden])) > footer {
   #traffic-summary-grid strong { flex-basis: 100%; }
   #traffic-summary-grid section > div { justify-content: space-between; }
 }
+
+#vpn-diagnostics .info-card { margin-bottom: 16px; min-width: 0; }
+.diagnostic-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin: 18px 0 8px;
+}
+.diagnostic-input label {
+  display: grid;
+  gap: 8px;
+  flex: 1 1 200px;
+  max-width: 360px;
+  margin: 0;
+}
+.diagnostic-input input,
+#diagnostic-start {
+  height: 44px;
+  margin: 0;
+}
+.diagnostic-input input { width: 100%; font-family: monospace; }
+#diagnostic-start {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 18px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: white;
+  background: var(--green);
+}
+#diagnostic-start::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12h5l3-8 4 16 3-8h5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+#diagnostic-start:hover:enabled { background: #096854; }
+#diagnostic-start:active:enabled { transform: translateY(1px); }
+@media (max-width: 520px) {
+  .diagnostic-input label, #diagnostic-start { flex-basis: 100%; max-width: none; }
+}
+#diagnostic-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 12px; }
+#diagnostic-summary div { background: #f2f8f6; padding: 14px; border-radius: 8px; color: var(--muted); }
+#diagnostic-summary strong { display: block; margin-top: 6px; color: var(--green); font-size: 1.15rem; }
+.diagnostic-scroll { overflow-x: auto; margin: 16px 0; }
+.diagnostic-scroll table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.diagnostic-scroll :is(th,td) { text-align: left; padding: 12px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.diagnostic-scroll th { color: var(--muted); }
