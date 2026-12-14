@@ -1,3 +1,4 @@
+#define ShortcutIcon "sgate-taiji-" + IconHash + ".ico"
 #if Architecture == "amd64"
   #define NativeArchitecture "x64os"
 #elif Architecture == "arm64"
@@ -28,7 +29,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
 Source: "{#Bundle}\bin\*"; DestDir: "{app}\bin"; Flags: ignoreversion
-Source: "..\cmd\sgate-control\assets\sgate-taiji.ico"; DestDir: "{app}\bin"; Flags: ignoreversion
+Source: "..\cmd\sgate-control\assets\sgate-taiji.ico"; DestDir: "{app}\bin"; DestName: "{#ShortcutIcon}"; Flags: ignoreversion
 Source: "{#Bundle}\web\admin\*"; DestDir: "{app}\web\admin"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Bundle}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "{#Bundle}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
@@ -37,8 +38,8 @@ Source: "{#Bundle}\conf\sgate-client.cf"; DestDir: "{app}\conf"; Flags: onlyifdo
 Source: "{#Bundle}\conf\tls-cert.pem"; DestDir: "{app}\conf"; Flags: onlyifdoesntexist uninsneveruninstall
 
 [Icons]
-Name: "{commonprograms}\sgate Client"; Filename: "{app}\bin\sgate-control.exe"; WorkingDir: "{app}"; IconFilename: "{app}\bin\sgate-taiji.ico"; AppUserModelID: "FlySpeed.Sgate.Client"
-Name: "{commondesktop}\sgate Client"; Filename: "{app}\bin\sgate-control.exe"; WorkingDir: "{app}"; IconFilename: "{app}\bin\sgate-taiji.ico"; AppUserModelID: "FlySpeed.Sgate.Client"; Tasks: desktopicon
+Name: "{commonprograms}\sgate Client"; Filename: "{app}\bin\sgate-control.exe"; WorkingDir: "{app}"; IconFilename: "{app}\bin\{#ShortcutIcon}"; AppUserModelID: "FlySpeed.Sgate.Client"
+Name: "{commondesktop}\sgate Client"; Filename: "{app}\bin\sgate-control.exe"; WorkingDir: "{app}"; IconFilename: "{app}\bin\{#ShortcutIcon}"; AppUserModelID: "FlySpeed.Sgate.Client"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\bin\sgate-control.exe"; Description: "Open sgate Client"; Flags: postinstall skipifsilent nowait unchecked
