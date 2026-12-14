@@ -1838,10 +1838,13 @@ main:has(> #overview:not([hidden])) > footer {
 #vpn-wizard-p2p .vpn-wizard-file-field input { width: 100%; max-width: 100%; }
 #profile-form, .profile-row { display: grid; gap: 16px; margin: 12px 0; }
 #profile-form { grid-template-columns: repeat(auto-fit,minmax(min(100%,360px),1fr)); }
-#profile-form h3, #profile-form small, #profile-add { grid-column: 1/-1; margin: 0; }
+#profile-form h3, #profile-form small, .profile-actions { grid-column: 1/-1; margin: 0; }
 #profile-form label, .profile-row > div { display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
 #profile-form input { width: 100%; min-width: 0; }
-#profile-add { justify-self: start; }
+.profile-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+#profile-test-result { overflow-wrap: anywhere; color: #087a68; }
+#profile-test-result.bad { color: #b91c1c; }
+#profile-form code { font-weight: normal; color: var(--muted); }
 .profile-row { grid-template-columns: minmax(0,1fr) auto auto; align-items: center; }
 .profile-row small { color: var(--muted); }
 .profile-selected { background: #eff9f6; border-color: #8bcfc0; }

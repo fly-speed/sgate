@@ -12,17 +12,18 @@ import (
 	"unicode"
 
 	"sgate/internal/tunnel"
+	"sgate/internal/vpn"
 )
 
 // Profiles reference ordinary VPN files so the account editor and VPN loader
 // always use the same credentials. Never serialize this structure to the Web.
 type vpnProfile struct {
-	ID, Name, Server, KeyFile, Credentials string
-	RequireAccount                         bool
+	ID, Name, Server, Network, KeyFile, Credentials string
+	RequireAccount                                  bool
 }
 
 func (p vpnProfile) edits() map[string]string {
-	return map[string]string{"vpn-server": p.Server, "vpn-key-file": p.KeyFile,
+	return map[string]string{"vpn-server": p.Server, "vpn-network": p.Network, "vpn-key-file": p.KeyFile,
 		"vpn-credentials-file": p.Credentials, "vpn-require-account": strconv.FormatBool(p.RequireAccount)}
 }
 
@@ -32,8 +33,16 @@ func currentProfile(config []byte) (vpnProfile, error) {
 		return vpnProfile{}, err
 	}
 	var p vpnProfile
+	for _, setting := range vpn.Settings("client") {
+		if setting.Key == "vpn-network" {
+			p.Network = setting.Default
+			break
+		}
+	}
 	for _, f := range fields {
 		switch f.Key {
+		case "vpn-network":
+			p.Network = f.Value
 		case "vpn-server":
 			p.Server = f.Value
 		case "vpn-key-file":
@@ -52,8 +61,52 @@ func (h *Handler) vpnProfiles(w http.ResponseWriter, r *http.Request) {
 		problem(w, 404, "仅客户端支持 VPN 服务器列表")
 		return
 	}
-	var in struct{ Action, Revision, ID, Name, Server, Key, Username, Password string }
+	var in struct{ Action, Revision, ID, Name, Server, Network, Key, Username, Password string }
 	if r.Method == "POST" && !decode(w, r, &in, 16<<10) {
+		return
+	}
+	var parsed []byte
+	var creds []byte
+	if in.Action == "add" || in.Action == "test" {
+		in.Server = strings.TrimSpace(in.Server)
+		in.Network = strings.TrimSpace(in.Network)
+		in.Key = strings.TrimSpace(in.Key)
+		if in.Server == "" || strings.ContainsAny(in.Server, "?#") || len(in.Server) > 2048 || validateConfigEdit("vpn-server", in.Server) != nil {
+			problem(w, 400, "VPN 服务器地址无效")
+			return
+		}
+		if in.Network == "" || validateVPNDraft(map[string]string{"vpn-network": in.Network}, "client") != nil {
+			problem(w, 400, "请填写规范的 IPv4 VPN 子网（/16 至 /30）")
+			return
+		}
+		var err error
+		parsed, err = tunnel.ParseKey(in.Key)
+		if err != nil {
+			problem(w, 400, "共享密钥必须是 64 个十六进制字符")
+			return
+		}
+		defer clear(parsed)
+		if in.Username != "" || in.Password != "" {
+			creds, err = tunnel.EncodeAccounts([]tunnel.Account{{Username: in.Username, Password: in.Password}})
+			if err != nil || in.Username == "" || in.Password == "" {
+				problem(w, 400, "请填写有效的用户名和密码，或将两项都留空")
+				return
+			}
+			defer clear(creds)
+		}
+	}
+	if in.Action == "test" {
+		if h.view.TestVPNProfile == nil {
+			problem(w, 404, "当前服务不支持客户端 VPN 测试")
+			return
+		}
+		draft := vpnProfile{Server: in.Server, Network: in.Network}
+		if h.profileOverridden(draft.edits()) {
+			problem(w, 409, "命令行已指定 VPN 地址、网段或凭据，无法测试或切换")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		h.runVPNProbe(w, r, draft.edits(), &vpn.ProbeCredentials{Key: parsed, Username: in.Username, Password: in.Password})
 		return
 	}
 	h.mu.Lock()
@@ -90,11 +143,18 @@ func (h *Handler) vpnProfiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Include existing single-server installations without modifying them on GET.
+	// Older profiles shared one subnet. Capture it before switching away.
+	for i := range list {
+		if list[i].Network == "" {
+			list[i].Network = current.Network
+		}
+	}
 	active := -1
 	if current.Server != "" {
 		for i, p := range list {
 			if p.Server == current.Server && p.KeyFile == current.KeyFile && p.Credentials == current.Credentials {
 				active = i
+				list[i].Network = current.Network
 				list[i].RequireAccount = current.RequireAccount
 				break
 			}
@@ -113,9 +173,9 @@ func (h *Handler) vpnProfiles(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {
 		items := make([]map[string]any, 0, len(list))
 		for i, p := range list {
-			items = append(items, map[string]any{"id": p.ID, "name": p.Name, "server": p.Server, "active": i == active, "account": p.Credentials != ""})
+			items = append(items, map[string]any{"id": p.ID, "name": p.Name, "server": p.Server, "network": p.Network, "active": i == active, "account": p.Credentials != ""})
 		}
-		reply(w, 200, map[string]any{"revision": rev, "items": items})
+		reply(w, 200, map[string]any{"revision": rev, "network": current.Network, "items": items})
 		return
 	}
 	idx := slices.IndexFunc(list, func(p vpnProfile) bool { return p.ID == in.ID })
@@ -140,25 +200,6 @@ func (h *Handler) vpnProfiles(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, "请填写唯一的服务器名称，最多保存 128 项")
 			return
 		}
-		if server == "" || strings.ContainsAny(server, "?#") || len(server) > 2048 || validateConfigEdit("vpn-server", server) != nil {
-			problem(w, 400, "VPN 服务器地址无效")
-			return
-		}
-		key := strings.TrimSpace(in.Key)
-		parsed, parseErr := tunnel.ParseKey(key)
-		clear(parsed)
-		if parseErr != nil {
-			problem(w, 400, "共享密钥必须是 64 个十六进制字符")
-			return
-		}
-		var creds []byte
-		if in.Username != "" || in.Password != "" {
-			creds, err = tunnel.EncodeAccounts([]tunnel.Account{{Username: in.Username, Password: in.Password}})
-			if err != nil || in.Username == "" || in.Password == "" {
-				problem(w, 400, "请填写有效的用户名和密码，或将两项都留空")
-				return
-			}
-		}
 		id, e := randomToken()
 		dir, dirErr := filepath.Abs(filepath.Dir(path))
 		if e != nil || dirErr != nil {
@@ -166,8 +207,8 @@ func (h *Handler) vpnProfiles(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		base := filepath.Join(dir, "vpn-profile-"+id)
-		p := vpnProfile{ID: id, Name: name, Server: server, KeyFile: base + ".key"}
-		if exclusiveFile(p.KeyFile, []byte(key+"\n")) != nil {
+		p := vpnProfile{ID: id, Name: name, Server: server, Network: in.Network, KeyFile: base + ".key"}
+		if exclusiveFile(p.KeyFile, []byte(in.Key+"\n")) != nil {
 			problem(w, 500, "无法保存 VPN 文件")
 			return
 		}
@@ -210,15 +251,9 @@ func (h *Handler) selectVPNProfile(w http.ResponseWriter, config []byte, selecte
 		return
 	}
 	edits := selected.edits()
-	if h.view.Runtime != nil {
-		runtime, _ := h.view.Runtime().(map[string]any)
-		overrides, _ := runtime["cli_overrides"].([]string)
-		for _, key := range overrides {
-			if _, ok := edits[key]; ok {
-				problem(w, 409, "命令行已指定 VPN 地址或凭据，无法切换")
-				return
-			}
-		}
+	if h.profileOverridden(edits) {
+		problem(w, 409, "命令行已指定 VPN 地址、网段或凭据，无法测试或切换")
+		return
 	}
 	if err := validateVPNDraft(edits, "client"); err != nil {
 		problem(w, 400, err.Error())
@@ -240,7 +275,7 @@ func (h *Handler) selectVPNProfile(w http.ResponseWriter, config []byte, selecte
 		return
 	}
 	// Save the previous endpoint before changing any runtime state. RestartVPN
-	// prepares all four values before stopping the previous tunnel.
+	// prepares all profile settings before stopping the previous tunnel.
 	if err := save(); err != nil {
 		problem(w, 500, "无法保存 VPN 服务器列表")
 		return
@@ -255,6 +290,20 @@ func (h *Handler) selectVPNProfile(w http.ResponseWriter, config []byte, selecte
 	h.startupRevision = h.restartDigest(baseline)
 	h.vpnAccountRestartPending = false
 	h.vpnLiveDeferred = nil
-	h.vpnRestartAttemptFields = []string{"vpn-server", "vpn-key-file", "vpn-credentials-file", "vpn-require-account"}
+	h.vpnRestartAttemptFields = []string{"vpn-server", "vpn-network", "vpn-key-file", "vpn-credentials-file", "vpn-require-account"}
 	reply(w, 200, map[string]bool{"ok": true})
+}
+
+func (h *Handler) profileOverridden(edits map[string]string) bool {
+	if h.view.Runtime == nil {
+		return false
+	}
+	runtime, _ := h.view.Runtime().(map[string]any)
+	overrides, _ := runtime["cli_overrides"].([]string)
+	for _, key := range overrides {
+		if _, ok := edits[key]; ok {
+			return true
+		}
+	}
+	return false
 }

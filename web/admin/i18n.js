@@ -3,8 +3,11 @@
 // UI translations only: editable values and protocol/configuration keys are never translated.
 const sgateI18n = (() => {
   const messages = {
+    "测试连接": "Test connection",
+    "VPN 子网不一致，请将 vpn-network 改为": "VPN subnet mismatch. Set vpn-network to",
+    "请填写规范的 IPv4 VPN 子网（/16 至 /30）": "Enter an IPv4 VPN network address with a prefix from /16 to /30.",
     "VPN 服务器": "VPN servers",
-    "每台服务器独立保存地址、共享密钥和账号。其他 VPN 参数共用，同时只连接一台服务器。": "Each server has its own address, shared key and account. All other VPN settings are shared. Only one server can be connected at a time.",
+    "每台服务器独立保存地址、VPN 子网、共享密钥和账号。其他 VPN 参数共用，同时只连接一台服务器。": "Each server has its own address, VPN subnet, shared key and account. All other VPN settings are shared. Only one server can be connected at a time.",
     "添加 VPN 服务器": "Add VPN server",
     "服务器名称": "Server name",
     "共享密钥": "Shared key",
@@ -27,7 +30,7 @@ const sgateI18n = (() => {
     "请填写唯一的服务器名称，最多保存 128 项": "Use a unique server name. You can save up to 128 entries.",
     "VPN 服务器地址无效": "Invalid VPN server address",
     "配置已变化，请刷新列表": "The configuration changed. Refresh the list.",
-    "命令行已指定 VPN 地址或凭据，无法切换": "Command-line settings override the VPN address or credentials. Switching is unavailable.",
+    "命令行已指定 VPN 地址、网段或凭据，无法测试或切换": "Command-line settings override the VPN address, subnet or credentials. Testing and switching are unavailable.",
     "无法读取 VPN 服务器列表": "Cannot read the VPN server list",
     "无法保存 VPN 服务器列表": "Cannot save the VPN server list",
     "请选择其他 VPN 服务器": "Select another VPN server",

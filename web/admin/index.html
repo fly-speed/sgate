@@ -295,7 +295,7 @@
         <section id="vpn-profiles" class="tab" hidden>
           <div class="section-heading">
             <div><h2 data-i18n="VPN 服务器">VPN 服务器</h2>
-              <p class="muted" data-i18n="每台服务器独立保存地址、共享密钥和账号。其他 VPN 参数共用，同时只连接一台服务器。">每台服务器独立保存地址、共享密钥和账号。其他 VPN 参数共用，同时只连接一台服务器。</p>
+              <p class="muted" data-i18n="每台服务器独立保存地址、VPN 子网、共享密钥和账号。其他 VPN 参数共用，同时只连接一台服务器。">每台服务器独立保存地址、VPN 子网、共享密钥和账号。其他 VPN 参数共用，同时只连接一台服务器。</p>
             </div>
             <button type="button" class="secondary" id="profile-refresh" data-i18n="刷新列表">刷新列表</button>
           </div>
@@ -305,12 +305,17 @@
             <h3 data-i18n="添加 VPN 服务器">添加 VPN 服务器</h3>
             <label><span data-i18n="服务器名称">服务器名称</span><input id="profile-name" maxlength="80" required></label>
             <label><span data-i18n="VPN 服务端地址">VPN 服务端地址</span><input id="profile-server" placeholder="quic://vpn.example.com:8444/vpn" required spellcheck="false"></label>
+            <label><span><span data-i18n="VPN 子网">VPN 子网</span> <code>vpn-network</code></span><input id="profile-network" placeholder="10.77.0.0/16" required spellcheck="false"></label>
             <label><span data-i18n="共享密钥">共享密钥</span><input id="profile-key" type="password" autocomplete="new-password" required pattern="[a-fA-F0-9]{64}" maxlength="64"></label>
             <label><span data-i18n="从文件填入共享密钥">从文件填入共享密钥</span><input id="profile-file" type="file"></label>
             <label><span data-i18n="用户名（可选）">用户名（可选）</span><input id="profile-user" maxlength="128"></label>
             <label><span data-i18n="密码（可选）">密码（可选）</span><input id="profile-password" type="password" autocomplete="new-password" maxlength="1024"></label>
             <small class="muted" data-i18n="仅使用共享密钥时，账号和密码都留空。添加后不会自动切换。">仅使用共享密钥时，账号和密码都留空。添加后不会自动切换。</small>
-            <button id="profile-add" type="submit" data-i18n="添加服务器">添加服务器</button>
+            <div class="profile-actions">
+              <button id="profile-test" class="secondary" type="button" data-i18n="测试连接">测试连接</button>
+              <button id="profile-add" class="primary" type="submit" data-i18n="添加服务器">添加服务器</button>
+            </div>
+            <small id="profile-test-result" role="status" aria-live="polite" hidden></small>
           </form>
         </section>
         <section id="vpn-accounts" class="tab" hidden>

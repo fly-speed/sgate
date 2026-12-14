@@ -157,13 +157,13 @@ type Prepared struct {
 // Prepare validates settings without opening devices, issuing privileged commands
 // or resolving remote hosts. It is safe for Web candidate validation.
 func Prepare(role string, fs *flag.FlagSet) (*Prepared, error) {
-	return prepare(role, fs, false)
+	return prepare(role, fs, false, nil)
 }
 
 // ValidateServerParameters checks the first wizard step without requiring the
 // account file that can be created by the following step. It has no side effects.
 func ValidateServerParameters(fs *flag.FlagSet) error {
-	p, err := prepare("server", fs, true)
+	p, err := prepare("server", fs, true, nil)
 	if err != nil || p == nil {
 		return err
 	}
@@ -180,7 +180,18 @@ func ValidateServerParameters(fs *flag.FlagSet) error {
 	return nil
 }
 
-func prepare(role string, fs *flag.FlagSet, skipAccounts bool) (*Prepared, error) {
+// ProbeCredentials are supplied only for an unsaved server profile. Empty
+// username and password mean key-only access, never the active account.
+type ProbeCredentials struct {
+	Key                []byte
+	Username, Password string
+}
+
+func PrepareClientProbe(fs *flag.FlagSet, credentials ProbeCredentials) (*Prepared, error) {
+	return prepare("client", fs, true, &credentials)
+}
+
+func prepare(role string, fs *flag.FlagSet, skipAccounts bool, credentials *ProbeCredentials) (*Prepared, error) {
 	get := func(k string) string {
 		if f := fs.Lookup(k); f != nil {
 			return f.Value.String()
@@ -198,19 +209,31 @@ func prepare(role string, fs *flag.FlagSet, skipAccounts bool) (*Prepared, error
 	if support := PlatformSupport(role); !support.Supported {
 		return nil, invalidFields(support.Reason, "vpn-mode")
 	}
-	keyPath := cli.NormalizeKeyFilePath(get("vpn-key-file"))
-	if keyPath == "" {
-		keyPath = get("key-file")
-	}
-	key, err := cli.LoadKey(keyPath)
-	if err != nil {
-		return nil, invalidFields("VPN 共享密钥无法加载："+err.Error(), "vpn-mode", "vpn-key-file")
+	var key []byte
+	if credentials != nil {
+		key = credentials.Key
+	} else {
+		var err error
+		keyPath := cli.NormalizeKeyFilePath(get("vpn-key-file"))
+		if keyPath == "" {
+			keyPath = get("key-file")
+		}
+		key, err = cli.LoadKey(keyPath)
+		if err != nil {
+			return nil, invalidFields("VPN 共享密钥无法加载："+err.Error(), "vpn-mode", "vpn-key-file")
+		}
 	}
 	network, err := netip.ParsePrefix(get("vpn-network"))
 	if err != nil {
 		return nil, err
 	}
-	return prepareValues(p, fs, key, network, get, skipAccounts)
+	p, err = prepareValues(p, fs, key, network, get, skipAccounts)
+	if err == nil && credentials != nil {
+		p.Config.Username = credentials.Username
+		p.Config.Password = credentials.Password
+		p.Config.RequireAccount = credentials.Username != ""
+	}
+	return p, err
 }
 func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Prefix, get func(string) string, skipAccounts bool) (*Prepared, error) {
 	mtu := fs.Lookup("vpn-mtu").Value.(flag.Getter).Get().(int)

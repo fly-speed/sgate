@@ -34,6 +34,10 @@ func (h *Handler) testVPN(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	h.runVPNProbe(w, r, input.Fields, nil)
+}
+
+func (h *Handler) runVPNProbe(w http.ResponseWriter, r *http.Request, fields map[string]string, credentials *vpn.ProbeCredentials) {
 	select {
 	case h.probeGate <- struct{}{}:
 		defer func() { <-h.probeGate }()
@@ -43,7 +47,13 @@ func (h *Handler) testVPN(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
-	result, err := h.view.TestVPN(ctx, input.Fields)
+	var result vpn.ProbeResult
+	var err error
+	if credentials != nil {
+		result, err = h.view.TestVPNProfile(ctx, fields, credentials)
+	} else {
+		result, err = h.view.TestVPN(ctx, fields)
+	}
 	if err != nil {
 		problem(w, 400, "无法加载 VPN 测试配置，请检查客户端配置和日志")
 		return

@@ -134,7 +134,7 @@ Configure the server first. Sign in to each web interface and select **VPN setup
 3. **P2P NAT traversal (optional).** Clients default to server relay. Skipping turns P2P off when you save and apply, even if it was previously enabled. Enable P2P to configure the interface and ICE. This also enables server verification for QUIC, TCP and WSS. UDP verifies a separate control connection. No CA upload is needed for certificates the system already trusts.
 4. **Test and apply.** Use **Test VPN connection** to check connectivity, authentication, and echo with the current settings and saved credentials. Then choose **Save and apply VPN settings** and start the VPN from **Overview**, or choose **Save, apply, and start VPN** to start it from the wizard and see the connection status there.
 
-To use multiple servers, open **VPN configuration → VPN servers** on the client. Add each server with its own name, URL, shared key and optional credentials, then choose **Switch**. A running VPN reconnects and a stopped VPN stays stopped. Subnet, CA, routes and P2P settings are shared.
+To use multiple servers, open **VPN configuration → VPN servers** on the client. Enter a name, URL, VPN subnet (`vpn-network`), shared key and optional credentials for each server. Choose **Test connection** to check the draft without saving it. Then choose **Add server** and **Switch**. A running VPN reconnects and a stopped VPN stays stopped. CA, routes and P2P settings are shared.
 
 ![Client wizard step 1, with the VPN server URL and shared key controls](docs/images/vpn-wizard-client-1.en.png)
 

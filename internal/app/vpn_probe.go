@@ -10,6 +10,10 @@ import (
 )
 
 func (c *controller) testVPN(parent context.Context, fields map[string]string) (vpn.ProbeResult, error) {
+	return c.runVPNProbe(parent, fields, nil)
+}
+
+func (c *controller) runVPNProbe(parent context.Context, fields map[string]string, credentials *vpn.ProbeCredentials) (vpn.ProbeResult, error) {
 	c.mu.Lock()
 	fs := cli.CloneFlags(c.original)
 	args := append([]string(nil), c.args...)
@@ -35,7 +39,13 @@ func (c *controller) testVPN(parent context.Context, fields map[string]string) (
 	if err := cli.Parse(fs, args); err != nil {
 		return fail("config", err)
 	}
-	p, err := vpn.Prepare("client", fs)
+	var p *vpn.Prepared
+	var err error
+	if credentials != nil {
+		p, err = vpn.PrepareClientProbe(fs, *credentials)
+	} else {
+		p, err = vpn.Prepare("client", fs)
+	}
 	if err != nil {
 		return fail("config", err)
 	}

@@ -4748,18 +4748,37 @@ test("client server list saves independent credentials and switches by ID only",
   context.document.getElementById("vpn-profiles").querySelectorAll = () => [];
   const calls = [];
   context.api = async (path, options) => {
-    if (options) { calls.push(JSON.parse(options.body)); return {ok:true}; }
-    return {revision:"v1", items:[{name:"B",id:"id-b",server:"quic://b:8444/vpn",account:true}]};
+    if (options) {
+      const input = JSON.parse(options.body);
+      calls.push(input);
+      if (input.action === "test") return {ok:false,stage:"auth",error:"VPN network mismatch; expected vpn-network=10.99.0.0/16"};
+      return {ok:true};
+    }
+    return {revision:"v1",network:"10.77.0.0/16", items:[{name:"B",network:"10.88.0.0/16",id:"id-b",server:"quic://b:8444/vpn",account:true}]};
   };
   context.window.confirm = () => true;
   vm.runInContext('state={role:"client",authenticated:true};updateNavigationRole("client");loadConfig=async()=>{}',context);
   assert.equal(elements.get("vpn-profiles-nav").hidden,false);
   await vm.runInContext('runVPNProfiles("load")',context);
+  assert.equal(el("network").value,"10.77.0.0/16");
+  el("network").value="10.88.0.0/16";
   el("name").value="B"; el("server").value="quic://b:8444/vpn";
   el("file").files=[{size:65,text:async()=>"ab".repeat(32)+"\n"}];
   await el("file").listeners.change();
   el("user").value="alice";el("password").value="test-private";
+  await el("test").listeners.click();
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].action,"test");
+  assert.equal(calls[0].network,"10.88.0.0/16");
+  assert.equal(el("password").value,"test-private");
+  assert.equal(el("test-result").hidden,false);
+  assert.match(el("test-result").textContent,/10\.99\.0\.0\/16/);
+  assert.equal(el("network").value,"10.88.0.0/16");
+  el("form").listeners.input();
+  assert.equal(el("test-result").hidden,true);
+  calls.length=0;
   await el("form").listeners.submit({preventDefault(){}});
+  assert.equal(calls[0].network,"10.88.0.0/16");
   assert.equal(calls.length,1);
   assert.equal(calls[0].action,"add");
   assert.equal(calls[0].key,"ab".repeat(32));

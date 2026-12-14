@@ -103,6 +103,18 @@ func TestVPNProbeUsesCredentialsSavedFromManagement(t *testing.T) {
 	})
 	setConfig(t, c, "vpn-mode", "disabled")
 	setConfig(t, c, "vpn-server", "udp://"+server.UDPAddr().String()+"/vpn")
+	// A new profile must use its own draft even if the existing files cannot load.
+	draft := map[string]string{"vpn-server": "udp://" + server.UDPAddr().String() + "/vpn", "vpn-network": "10.77.0.0/24", "vpn-key-file": "absent.key", "vpn-credentials-file": "absent.json"}
+	auth := &vpn.ProbeCredentials{Key: key, Username: "alice", Password: "test-secret"}
+	result, err := c.runVPNProbe(ctx, draft, auth)
+	if err != nil || !result.OK || len(server.Clients()) != 0 || c.current.vpn != nil {
+		t.Fatal("profile probe", result, err)
+	}
+	draft["vpn-network"] = "10.88.0.0/16"
+	result, err = c.runVPNProbe(ctx, draft, auth)
+	if err != nil || result.OK {
+		t.Fatal("accepted different network", result, err)
+	}
 	view, err := c.manageVPNAccounts(nil)
 	if err != nil {
 		t.Fatal(err)

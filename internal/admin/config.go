@@ -136,6 +136,7 @@ type View struct {
 	ValidateServerVPN    func(map[string]string, bool) error
 	ValidateVPNMesh      func(path string) error
 	TestMeshEndpoints    func(context.Context, string, []string, map[string]string) ([]vpn.MeshEndpointProbe, error)
+	TestVPNProfile       func(context.Context, map[string]string, *vpn.ProbeCredentials) (vpn.ProbeResult, error)
 	TestVPN              func(context.Context, map[string]string) (vpn.ProbeResult, error)
 	ManageTunnelAccounts func(*TunnelAccountChange) (TunnelAccountsSnapshot, error)
 	ManageVPNAccounts    func(*VPNAccountChange) (VPNAccountsSnapshot, error)
