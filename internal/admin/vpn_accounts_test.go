@@ -54,16 +54,29 @@ func TestVPNAccountsWebManagement(t *testing.T) {
 				t.Fatal("stale revision accepted", w.Code)
 			}
 			disabled := true
-			edit := &VPNAccountChange{Revision: saved.Revision, Action: "update", Username: "alice", NewUsername: "bob", Disabled: &disabled}
+			edit := &VPNAccountChange{Revision: saved.Revision, Action: "update", Username: "alice", NewUsername: "bob", Disabled: &disabled, NoRelay: &disabled}
 			if role == "client" {
 				edit = &VPNAccountChange{Revision: saved.Revision, Action: "save", Username: "bob"}
 			}
 			saved = view("PUT", edit)
 			accounts, err := tunnel.LoadAccounts(saved.Path)
-			if err != nil || len(accounts) != 1 || accounts[0].Username != "bob" || accounts[0].Password != change.Password || accounts[0].Disabled != (role == "server") {
+			if err != nil || len(accounts) != 1 || accounts[0].Username != "bob" || accounts[0].Password != change.Password || accounts[0].Disabled != (role == "server") || accounts[0].NoRelay != (role == "server") {
 				t.Fatal("stored account differs from the edit", err)
 			}
 			if role == "server" {
+				reopened := view("GET", nil)
+				if !reopened.Accounts[0].NoRelay || !reopened.Accounts[0].Disabled {
+					t.Fatal("policy not persisted")
+				}
+				enabled := false
+				saved = view("PUT", &VPNAccountChange{Revision: reopened.Revision, Action: "update", Username: "bob", Disabled: &enabled})
+				if !saved.Accounts[0].NoRelay || saved.Accounts[0].Disabled {
+					t.Fatal("enable cleared relay policy")
+				}
+				saved = view("PUT", &VPNAccountChange{Revision: saved.Revision, Action: "update", Username: "bob", NoRelay: &enabled})
+				if saved.Accounts[0].NoRelay {
+					t.Fatal("could not allow relay")
+				}
 				deleted := view("PUT", &VPNAccountChange{Revision: saved.Revision, Action: "delete", Username: "bob"})
 				if len(deleted.Accounts) != 0 {
 					t.Fatal("account was not deleted")

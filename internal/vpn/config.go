@@ -59,6 +59,7 @@ type Config struct {
 	RequireAccount             bool
 	VerifyAccount              func(string, []byte, []byte) bool
 	accountRevision            [32]byte
+	noRelayAccounts            map[string]bool // immutable for each account snapshot
 	accountPath                string
 	Network                    netip.Prefix
 	ClientIP                   netip.Addr
@@ -93,12 +94,19 @@ func (c Config) normalized(server bool) (Config, error) {
 			return c, invalidFields(err.Error(), "vpn-peer-advertise")
 		}
 	}
-	if _, err := iceURLs(c.ICE); err != nil {
-		return c, err
+	// With no local ICE servers, relay-only clients wait for rendezvous credentials.
+	waitForTURN := !server && c.PeerMode == "auto" && c.ICE.Policy == "relay" && len(c.ICE.Servers) == 0
+	if !waitForTURN {
+		if _, err := iceURLs(c.ICE); err != nil {
+			return c, err
+		}
 	}
 	if c.TURN != nil {
 		if !server {
 			return c, errors.New("TURN hosting is server-only")
+		}
+		if len(c.TURN.keys) == 0 && c.PeerListen == "" {
+			return c, invalidFields("TURN 临时凭据需要启用 P2P 监听，或指定固定账号文件。", "vpn-peer-listen", "vpn-turn-accounts-file")
 		}
 		if e := c.TURN.validate(); e != nil {
 			return c, e

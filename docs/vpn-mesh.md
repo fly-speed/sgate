@@ -6,6 +6,8 @@ sgate 支持服务节点组网与多级中继、跨服务端客户端转发、�
 
 ## ICE、STUN、TURN 与路径选择
 
+选型和配置示例见 [P2P 直连、TURN 中继与 VPN 服务节点中转对比](vpn-relay-comparison.md)。
+
 Web 管理页的「VPN 参数 → P2P 与 ICE」、TURN 分类以及客户端向导的 ICE 策略旁提供「了解 ICE / STUN / TURN」链接。点击打开本地说明弹窗，使用「关闭说明」或 Escape 返回原表单；阅读不保存配置、不发起网络探测。
 
 **ICE**（Interactive Connectivity Establishment，交互式连接建立）协调双方寻找可通信路径。标准 ICE 依据 [RFC 8445](https://www.rfc-editor.org/rfc/rfc8445) 收集候选地址、通过控制连接交换候选、执行带认证的 STUN 双向检查，然后按优先级和检查结果选定候选对。连通性通过不等于带宽最优，也不保证 NAT 一定能够穿透。
@@ -183,17 +185,21 @@ TCP/WSS 仍不验证 WebSocket 升级；探测检查证书、来源 IP/KEY 接�
 
 ### TURN 默认值与示例
 
+服务端「VPN 参数 → TURN 中继服务」与配置向导第 4 步提供「启用内置 TURN 中继服务」开关。默认关闭并折叠参数，已有 UDP、TCP 或 TLS 监听时显示为开启。关闭不影响 P2P 直连，直连失败后仍可按账号权限通过 VPN 服务端中转。
+
+首次开启会在草稿中填入 UDP `0.0.0.0:8449`，可改用其他监听。关闭并保存会清空三个监听地址，保留其他已保存的 TURN 设置。保存并应用后生效。向导跳过此步骤会保留原配置。
+
 | 配置项 | 真实默认值 | 可填写示例 |
 |---|---|---|
-| `vpn-turn-listen` | 未设置，关闭 UDP 监听 | `0.0.0.0:3478` |
-| `vpn-turn-tcp-listen` | 未设置，关闭 TCP 监听 | `0.0.0.0:3478` |
-| `vpn-turn-tls-listen` | 未设置，关闭 TLS 监听 | `0.0.0.0:5349` |
+| `vpn-turn-listen` | 未设置，关闭 UDP 监听 | `0.0.0.0:8449` |
+| `vpn-turn-tcp-listen` | 未设置，关闭 TCP 监听 | `0.0.0.0:8449` |
+| `vpn-turn-tls-listen` | 未设置，关闭 TLS 监听 | `0.0.0.0:8450` |
 | `vpn-turn-public-ip` | 未设置 | 本节点可达公网 IPv4；`203.0.113.10` 仅为文档示例 |
 | `vpn-turn-realm` | `sgate` | 认证域 |
 | `vpn-turn-accounts-file` | 未设置 | `turn-accounts.json`，可上传或在线创建 |
 | `vpn-turn-min-port` / `vpn-turn-max-port` | `49152` / `65535` | 放行相应 UDP 中继端口 |
 
-界面会显示这些默认值和示例；示例不会自动启用 TURN，也不会猜测本机公网 IP。启用任意 TURN 监听前，需配置实际公网 IP、有效账号文件；TLS 监听还需可用的 VPN 证书和私钥。
+界面会显示这些默认值和示例；示例不会自动启用 TURN，也不会猜测本机公网 IP。启用任意 TURN 监听前，需配置实际公网 IP 和 P2P 监听或固定账号文件；TLS 监听还需可用的 VPN 证书和私钥。
 
 TURN 账号文件格式如下，示例密码必须替换：
 
@@ -423,22 +429,26 @@ vpn-ice-servers-file = ice-servers.json
 ]
 ```
 
-文件须限制本地读取权限；凭据不会进入 VPN 信令或状态接口。自签名 TURN TLS 可在该服务项添加 `ca_file`，路径相对 ICE JSON 文件，证书必须匹配 URL 主机名。自定义 CA 适用于 TLS/TCP；`turns` UDP/DTLS 使用系统信任库。`relay` 策略只收集 TURN 候选，必须配置 TURN；`legacy` 显式使用旧版认证 UDP 打洞。与旧版对端默认协商旧协议；仅 TURN 策略不会降级到旧版直连。
+文件须限制本地读取权限；凭据不会进入 VPN 信令或状态接口。自签名 TURN TLS 可在该服务项添加 `ca_file`，路径相对 ICE JSON 文件，证书必须匹配 URL 主机名。自定义 CA 适用于 TLS/TCP；`turns` UDP/DTLS 使用系统信任库。`relay` 策略只收集 TURN 候选，需配置 TURN 或由服务端下发；`legacy` 显式使用旧版认证 UDP 打洞。与旧版对端默认协商旧协议；仅 TURN 策略不会降级到旧版直连。
 
 sgate 也可内置部署 TURN（可以使用外部 coturn 等标准 TURN 服务）：
 
 ```ini
-vpn-turn-listen = 0.0.0.0:3478
-vpn-turn-tcp-listen = 0.0.0.0:3478
-vpn-turn-tls-listen = 0.0.0.0:5349
+vpn-turn-listen = 0.0.0.0:8449
+vpn-turn-tcp-listen = 0.0.0.0:8449
+vpn-turn-tls-listen = 0.0.0.0:8450
 vpn-turn-public-ip = 203.0.113.10
 vpn-turn-realm = sgate
-vpn-turn-accounts-file = turn-accounts.json
+vpn-turn-accounts-file =
 vpn-turn-min-port = 49152
 vpn-turn-max-port = 65535
 ```
 
-账号文件格式 `{"users":{"vpn-user":"replace-with-a-long-random-password"}}`，用户名及密码独立于 VPN 账号。TLS 复用 VPN 服务端证书。放行监听端口和中继 UDP 端口范围；NAT 后部署需把整个范围一对一映射到该节点，public-ip 填实际可达 IP。内置 TURN 使用长期凭据、权限及 channel binding，最多 512 个分配；生产环境禁止中继到回环、链路本地和多播地址。私网部署也可填可达私网 IP。关闭 TURN 不影响主 VPN 中转。
+内置 TURN 默认不监听。开启开关后，UDP 草稿使用 8449。TCP 示例为 8449，TLS 示例为 8450。在空监听框按 Tab 可填入示例，不会自动保存。自定义端口和外部标准 TURN 地址不变。
+
+当 `vpn-turn-accounts-file` 留空时，请开启 P2P 监听和客户端互访。已认证且允许中转的新版客户端设置 `vpn-peer-mode=auto`，不填写 ICE 服务文件，即可在 P2P 控制连接注册时接收公网 IP、实际监听端口和随机临时凭据。凭据不写盘，控制连接结束后不再接受新认证，已有分配按 TURN 生命周期回收。公网端口需同端口映射。TLS 证书须匹配下发的 IP。跳过 P2P 证书校验时只接受与控制连接同 IP 的中继。使用 `relay` 策略但没有可用 TURN 时，无直连候选，仍按权限回退 VPN 中转。
+
+指定固定账号文件后不自动发放临时凭据，客户端须手动配置 ICE 服务。账号文件格式 `{"users":{"vpn-user":"replace-with-a-long-random-password"}}`，用户名及密码独立于 VPN 账号。TLS 复用 VPN 服务端证书。放行监听端口和中继 UDP 端口范围；NAT 后部署需把整个范围一对一映射到该节点，public-ip 填实际可达 IP。内置 TURN 支持会话凭据或固定账号、权限及 channel binding，最多 512 个分配；生产环境禁止中继到回环、链路本地和多播地址。私网部署也可填可达私网 IP。关闭 TURN 不影响主 VPN 中转。
 
 首包走主中转，ICE/QUIC 握手成功后发送新包到候选路径。直连不可用时 ICE 可选择 TURN；ICE 整体失败时自动回退主 VPN/跨节点中转。ICE 连通性失败检测目标约 6 秒，具体取决于调度及网络；路径切换不重放已提交的数据包，内层 TCP 自行恢复丢包，内层 UDP 可能损失数据。
 

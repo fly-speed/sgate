@@ -476,3 +476,15 @@ func (c *controller) diagnoseVPN(ctx context.Context, target string) (vpn.Diagno
 	c.mu.Unlock()
 	return stats.Diagnose(ctx, target)
 }
+
+func (c *controller) onlineVPNServer() *vpn.Server {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.role != "server" || c.worker == nil || c.worker.vpn == nil {
+		return nil
+	}
+	v := c.worker.vpn
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.server
+}

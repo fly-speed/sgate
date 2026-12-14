@@ -656,7 +656,7 @@ func (s *Server) meshOutboundAllowed(p []byte, n MeshMember) bool {
 	} else if src != own.IP {
 		s.mu.Lock()
 		source := s.peers[src]
-		valid := source != nil && !source.accountRevoked.Load() && source.conn.Context().Err() == nil
+		valid := source != nil && !source.accountRevoked.Load() && source.conn.Context().Err() == nil && (dst == dest.IP || !source.noRelay.Load())
 		s.mu.Unlock()
 		if !valid {
 			return false
@@ -757,7 +757,7 @@ func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte) {
 	}
 	s.mu.Lock()
 	target := s.peers[dst]
-	if target != nil && !target.accountRevoked.Load() {
+	if target != nil && !target.accountRevoked.Load() && (src == origin.IP || !target.noRelay.Load()) {
 		target.enqueue(p, s.cfg.Stats)
 	} else {
 		s.cfg.Stats.drops.Add(1)

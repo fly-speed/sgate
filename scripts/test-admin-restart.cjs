@@ -13,6 +13,7 @@ async function page() {
         if (!elements.has(id)) {
           elements.set(id, {
             addEventListener() {},
+            setAttribute(name, value) { this[name] = value; },
             replaceChildren() {},
             classList: { toggle() {} },
           });

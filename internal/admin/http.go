@@ -119,6 +119,8 @@ func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		h.tunnelAccounts(w, r)
 	case r.URL.Path == "/api/client-key" && (r.Method == "GET" || r.Method == "PUT"):
 		h.clientKey(w, r)
+	case r.URL.Path == "/api/vpn-online" && (r.Method == "GET" || r.Method == "POST"):
+		h.vpnOnline(w, r)
 	case r.URL.Path == "/api/vpn-diagnose" && r.Method == "POST":
 		h.diagnoseVPN(w, r)
 	case r.URL.Path == "/api/vpn-profiles" && (r.Method == "GET" || r.Method == "POST"):

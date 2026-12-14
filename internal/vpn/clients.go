@@ -40,16 +40,7 @@ func (s *Server) Clients() []ClientSnapshot {
 		if parsed, e := netip.ParseAddr(host); e == nil {
 			host = parsed.Unmap().String()
 		}
-		transport := "quic"
-		if _, ok := p.conn.(*udpConnection); ok {
-			transport = "udp"
-		}
-		if conn, ok := p.conn.(*recordConnection); ok {
-			transport = "tcp"
-			if _, ok := conn.raw.(*websocketConn); ok {
-				transport = "wss"
-			}
-		}
+		transport := clientTransport(p)
 		clients = append(clients, ClientSnapshot{
 			Generation: p.trafficGeneration,
 			Stats: ClientTraffic{
@@ -61,4 +52,60 @@ func (s *Server) Clients() []ClientSnapshot {
 	}
 	sort.Slice(clients, func(i, j int) bool { return clients[i].VPNIP < clients[j].VPNIP })
 	return clients
+}
+
+func clientTransport(p *peer) string {
+	transport := "quic"
+	if _, ok := p.conn.(*udpConnection); ok {
+		transport = "udp"
+	}
+	if conn, ok := p.conn.(*recordConnection); ok {
+		transport = "tcp"
+		if _, ok := conn.raw.(*websocketConn); ok {
+			transport = "wss"
+		}
+	}
+	return transport
+}
+
+// Keep account names and disconnect IDs out of general health snapshots.
+type OnlineClient struct {
+	ID          string     `json:"id"`
+	Username    string     `json:"username"`
+	VPNIP       netip.Addr `json:"vpn_ip"`
+	Remote      string     `json:"remote"`
+	Transport   string     `json:"transport"`
+	ConnectedAt string     `json:"connected_at"`
+}
+
+func (s *Server) OnlineClients() []OnlineClient {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows := make([]OnlineClient, 0, len(s.peers))
+	for ip, p := range s.peers {
+		if p.onlineID == "" || p.conn.Context().Err() != nil {
+			continue
+		}
+		rows = append(rows, OnlineClient{ID: p.onlineID, Username: p.account, VPNIP: ip, Remote: p.conn.RemoteAddr().String(), Transport: clientTransport(p), ConnectedAt: p.trafficGeneration})
+	}
+	return rows
+}
+
+func (s *Server) DisconnectClient(id string) bool {
+	if id == "" {
+		return false
+	}
+	s.mu.Lock()
+	for ip, p := range s.peers {
+		if p.onlineID != id || p.conn.Context().Err() != nil {
+			continue
+		}
+		p.accountRevoked.Store(true)
+		delete(s.peers, ip)
+		s.mu.Unlock()
+		p.conn.CloseWithError(0, "VPN session closed by administrator")
+		return true
+	}
+	s.mu.Unlock()
+	return false
 }

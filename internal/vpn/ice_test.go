@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -34,9 +35,13 @@ func awaitICE(t *testing.T, label string, fn func() bool) {
 }
 
 func TestICETURNTransportsAndRelayFallback(t *testing.T) {
-	for _, protocol := range []string{"udp", "tcp", "tls"} {
+	for _, protocol := range []string{"udp", "tcp", "tls", "auto-udp", "auto-tcp", "auto-tls"} {
 		t.Run(protocol, func(t *testing.T) {
 			cfg := &TURNConfig{PublicIP: netip.MustParseAddr("127.0.0.1"), Realm: "test", MinPort: 30000, MaxPort: 60000, allowLoopback: true, keys: map[string][]byte{"alice": turn.GenerateAuthKey("alice", "test", "test-password-123")}}
+			protocol, auto := strings.CutPrefix(protocol, "auto-")
+			if auto {
+				cfg.keys = nil
+			}
 			switch protocol {
 			case "udp":
 				cfg.Listen = "127.0.0.1:0"
@@ -58,11 +63,14 @@ func TestICETURNTransportsAndRelayFallback(t *testing.T) {
 				url = "turns:" + status.TLS + "?transport=tcp"
 			}
 			c.ICE = ICEConfig{Policy: "relay", Servers: []ICEServer{{URLs: []string{url}, Username: "alice", Credential: "test-password-123", roots: c.TLS.RootCAs}}}
+			if auto {
+				c.ICE.Servers = nil
+			}
 			second := c
 			second.ClientIP = netip.MustParseAddr("10.77.0.3")
 			second.Stats = &Stats{}
-			a, _, _ := startClient(t, c)
-			b, _, _ := startClient(t, second)
+			a, stopA, _ := startClient(t, c)
+			b, stopB, _ := startClient(t, second)
 			awaitICE(t, "primary connected", func() bool { return c.Stats.Snapshot().Active == 1 && second.Stats.Snapshot().Active == 1 })
 			p := ipPacket("10.77.0.2", "10.77.0.3", 1250)
 			a.out <- p
@@ -94,6 +102,15 @@ func TestICETURNTransportsAndRelayFallback(t *testing.T) {
 			}
 			if c.Stats.Snapshot().Connections != 1 {
 				t.Fatal("TURN failure rebuilt the primary session")
+			}
+			if auto {
+				stopA()
+				stopB()
+				awaitICE(t, "session TURN credentials removed", func() bool {
+					empty := true
+					s.turn.sessions.Range(func(_, _ any) bool { empty = false; return false })
+					return empty
+				})
 			}
 		})
 	}

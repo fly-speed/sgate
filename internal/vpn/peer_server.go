@@ -175,7 +175,7 @@ func (s *Server) servePeerRendezvous(ctx context.Context) {
 				return
 			}
 			st.SetDeadline(time.Now().Add(5 * time.Second))
-			var m peerMessage
+			var m peerRegistration
 			if readJSON(st, &m) != nil || (m.Kind != "register" && m.Kind != "register-aux") {
 				return
 			}
@@ -200,7 +200,20 @@ func (s *Server) servePeerRendezvous(ctx context.Context) {
 			if old != nil {
 				old.CloseWithError(0, "rendezvous replaced")
 			}
-			if writeJSON(st, peerMessage{Kind: "registered"}) != nil {
+			reply := peerRegistration{peerMessage: peerMessage{Kind: "registered"}}
+			if m.WantTURN {
+				reply.TURN = s.issueTURN(func() bool {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					return s.peers[p.ip] == p && p.peerSession != nil && p.peerSession.ice &&
+						p.peerSession.rendezvous == c && c.Context().Err() == nil && p.conn.Context().Err() == nil &&
+						!p.accountRevoked.Load() && !p.noRelay.Load() && s.cfg.Live.Snapshot().AllowClientToClient
+				})
+				if reply.TURN != nil {
+					defer s.turn.sessions.Delete(reply.TURN.Username)
+				}
+			}
+			if writeJSON(st, reply) != nil {
 				return
 			}
 			st.SetDeadline(time.Time{})

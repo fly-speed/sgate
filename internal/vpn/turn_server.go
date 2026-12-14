@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,6 +26,7 @@ type TURNConfig struct {
 	allowLoopback                bool
 }
 type turnService struct {
+	sessions sync.Map // random username -> turnSessionKey
 	server   *turn.Server
 	udp      net.PacketConn
 	tcp, tls net.Listener
@@ -105,8 +107,8 @@ func (c *TURNConfig) validate() error {
 	if c.Listen == "" && c.TCPListen == "" && c.TLSListen == "" {
 		return errors.New("TURN requires a listener")
 	}
-	if !c.PublicIP.IsValid() || c.PublicIP.IsUnspecified() || c.PublicIP.IsMulticast() || c.PublicIP.IsLinkLocalUnicast() || (!c.allowLoopback && c.PublicIP.IsLoopback()) || c.Realm == "" || len(c.keys) == 0 {
-		return errors.New("TURN requires a reachable relay IP, realm and credential file")
+	if !c.PublicIP.IsValid() || c.PublicIP.IsUnspecified() || c.PublicIP.IsMulticast() || c.PublicIP.IsLinkLocalUnicast() || (!c.allowLoopback && c.PublicIP.IsLoopback()) || c.Realm == "" {
+		return errors.New("TURN requires a reachable relay IP and realm")
 	}
 	if c.MinPort == 0 || c.MaxPort < c.MinPort {
 		return errors.New("invalid TURN relay port range")
@@ -138,6 +140,9 @@ func listenTURN(c *TURNConfig, tlsConfig *tls.Config) (*turnService, error) {
 	generator := &turn.RelayAddressGeneratorPortRange{RelayAddress: net.IP(c.PublicIP.AsSlice()), Address: bind, MinPort: c.MinPort, MaxPort: c.MaxPort}
 	permission := func(_ net.Addr, peer net.IP) bool {
 		ip, ok := netip.AddrFromSlice(peer)
+		if ok && len(c.keys) == 0 && !c.allowLoopback && ip.Unmap().IsPrivate() && ip.Unmap() != c.PublicIP.Unmap() {
+			return false
+		}
 		return ok && !ip.IsUnspecified() && !ip.IsMulticast() && !ip.IsLinkLocalUnicast() && (c.allowLoopback || !ip.IsLoopback())
 	}
 	var serverPointer atomic.Pointer[turn.Server]
@@ -145,6 +150,9 @@ func listenTURN(c *TURNConfig, tlsConfig *tls.Config) (*turnService, error) {
 		key, ok := c.keys[r.Username]
 		if r.Realm != c.Realm {
 			return "", nil, false
+		}
+		if !ok {
+			key, ok = service.sessionKey(r.Username)
 		}
 		return r.Username, key, ok
 	}, QuotaHandler: func(_, _ string, _ net.Addr) bool {

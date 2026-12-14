@@ -185,7 +185,8 @@ func (m *peerClient) newICESession(d peerDescriptor, remote string) (_ *iceSessi
 			cancel()
 		}
 	}()
-	urls, err := iceURLs(m.c.ICE)
+	cfg := m.sessionICE()
+	urls, err := iceURLs(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +216,7 @@ func (m *peerClient) newICESession(d peerDescriptor, remote string) (_ *iceSessi
 	if m.c.ICE.Policy == "relay" {
 		options = append(options, ice.WithCandidateTypes([]ice.CandidateType{ice.CandidateTypeRelay}))
 	}
-	proxy, err := newICETURNProxy(n, m.c.ICE, ctx)
+	proxy, err := newICETURNProxy(n, cfg, ctx)
 	if err != nil {
 		return nil, err
 	}

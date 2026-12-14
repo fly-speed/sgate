@@ -16,11 +16,13 @@ type VPNAccountChange struct {
 	Username    string `json:"username"`
 	NewUsername string `json:"new_username,omitempty"`
 	Password    string `json:"password"`
+	NoRelay     *bool  `json:"no_relay,omitempty"`
 	Disabled    *bool  `json:"disabled,omitempty"`
 }
 
 type VPNAccountInfo struct {
 	Username string `json:"username"`
+	NoRelay  bool   `json:"no_relay"`
 	Disabled bool   `json:"disabled"`
 }
 
@@ -175,7 +177,7 @@ func ManageVPNAccountFile(configPath, role, runningProxyAccounts string, overrid
 			return VPNAccountsSnapshot{}, err
 		}
 		if slices.ContainsFunc(accounts, func(a tunnel.Account) bool { return len(a.ReverseMappings) != 0 }) ||
-			(role == "client" && (len(accounts) != 1 || accounts[0].Disabled)) {
+			(role == "client" && (len(accounts) != 1 || accounts[0].Disabled || accounts[0].NoRelay)) {
 			return VPNAccountsSnapshot{}, errors.New("VPN 专用账号文件内容不符合当前角色")
 		}
 	}
@@ -237,7 +239,7 @@ func ManageVPNAccountFile(configPath, role, runningProxyAccounts string, overrid
 	}
 	view.Revision = revision()
 	for _, account := range accounts {
-		view.Accounts = append(view.Accounts, VPNAccountInfo{Username: account.Username, Disabled: account.Disabled})
+		view.Accounts = append(view.Accounts, VPNAccountInfo{Username: account.Username, Disabled: account.Disabled, NoRelay: account.NoRelay})
 	}
 	return view, nil
 }
@@ -253,7 +255,7 @@ func sameAccountFile(a, b string) bool {
 
 func editVPNAccounts(role string, accounts []tunnel.Account, change *VPNAccountChange) ([]tunnel.Account, error) {
 	if role == "client" {
-		if change.Action != "save" || change.Disabled != nil || change.NewUsername != "" {
+		if change.Action != "save" || change.Disabled != nil || change.NoRelay != nil || change.NewUsername != "" {
 			return nil, errors.New("客户端只能保存一组 VPN 凭据")
 		}
 		password := change.Password
@@ -274,10 +276,15 @@ func editVPNAccounts(role string, accounts []tunnel.Account, change *VPNAccountC
 	if err != nil {
 		return nil, err
 	}
-	if change.NewUsername != "" {
+	if change.Action != "delete" {
 		for i := range next {
 			if next[i].Username == change.Username {
-				next[i].Username = change.NewUsername
+				if change.NoRelay != nil {
+					next[i].NoRelay = *change.NoRelay
+				}
+				if change.NewUsername != "" {
+					next[i].Username = change.NewUsername
+				}
 				break
 			}
 		}

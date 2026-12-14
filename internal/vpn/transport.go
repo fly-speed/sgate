@@ -3,6 +3,7 @@ package vpn
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
@@ -30,6 +31,7 @@ type peer struct {
 	peerSession       *peerServerSession
 	direct            *peerClient
 	trafficGeneration string
+	onlineID          string // published after the welcome, protected by Server.mu
 	trafficTX         atomic.Uint64
 	trafficRX         atomic.Uint64
 	noiseTX           atomic.Uint64
@@ -38,6 +40,7 @@ type peer struct {
 	accountMessage    string
 	accountProof      []byte
 	accountRevoked    atomic.Bool
+	noRelay           atomic.Bool
 	conn              connection
 	control           controlChannel
 	id                string
@@ -109,7 +112,7 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error, re
 							owner, exists := c.Mesh.owner(src)
 							clientSource = exists && src != owner.IP && owner.Pool.Contains(src)
 						}
-						if (clientSource && !policy.AllowClientToClient) || (!clientSource && !publicDestination(src) && !policy.AllowPrivate && !c.meshNode(src)) {
+						if (clientSource && (!policy.AllowClientToClient || p.noRelay.Load())) || (!clientSource && !publicDestination(src) && !policy.AllowPrivate && !c.meshNode(src)) {
 							c.Stats.drops.Add(1)
 							continue
 						}
@@ -443,6 +446,7 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error, re
 }
 
 type serverAccountPolicy struct {
+	noRelay  map[string]bool
 	required bool
 	verify   func(string, []byte, []byte) bool
 }
@@ -452,7 +456,7 @@ func (p *serverAccountPolicy) accepts(username, message string, proof []byte) bo
 }
 
 func (s *Server) UpdateAccounts(config Config) {
-	policy := &serverAccountPolicy{required: config.RequireAccount, verify: config.VerifyAccount}
+	policy := &serverAccountPolicy{required: config.RequireAccount, verify: config.VerifyAccount, noRelay: config.noRelayAccounts}
 	s.mu.Lock()
 	s.accounts.Store(policy)
 	var revoked []*peer
@@ -461,6 +465,8 @@ func (s *Server) UpdateAccounts(config Config) {
 			p.accountRevoked.Store(true)
 			delete(s.peers, ip)
 			revoked = append(revoked, p)
+		} else {
+			p.noRelay.Store(policy.noRelay[p.account])
 		}
 	}
 	s.mu.Unlock()
@@ -893,6 +899,7 @@ func (s *Server) accept(ctx context.Context, conn connection) {
 	}
 	flow, _ := conn.Context().Value(flowContextKey{}).(*datagramFlow)
 	p := &peer{trafficGeneration: time.Now().UTC().Format(time.RFC3339Nano), conn: conn, control: control, id: identity, ip: ip, account: account, accountMessage: h.Proof, accountProof: accountProof, queue: newPacketQueue(s.cfg.QueueMaxAge, s.cfg.Live), padding: h.Padding, flow: flow}
+	p.noRelay.Store(current.noRelay[account])
 	old := s.peers[ip]
 	if (old != nil && old.id != identity) || (old == nil && len(s.peers) >= s.cfg.Live.Snapshot().MaxClients) {
 		s.mu.Unlock()
@@ -920,6 +927,7 @@ func (s *Server) accept(ctx context.Context, conn connection) {
 		return
 	}
 	s.mu.Lock()
+	p.onlineID = rand.Text()
 	if p.peerSession != nil {
 		p.peerSession.ready = true
 	}
@@ -956,7 +964,7 @@ func (s *Server) receivePackets(p *peer, packets, accepted [][]byte) error {
 			owner, exists := s.cfg.Mesh.owner(dst)
 			clientDestination = exists && dst != owner.IP && owner.Pool.Contains(dst)
 		}
-		if !ok || src != p.ip || (clientDestination && !policy.AllowClientToClient) || (!clientDestination && dst != gateway && !publicDestination(dst) && !policy.AllowPrivate && !s.cfg.meshNode(dst)) {
+		if !ok || src != p.ip || (clientDestination && (!policy.AllowClientToClient || p.noRelay.Load())) || (!clientDestination && dst != gateway && !publicDestination(dst) && !policy.AllowPrivate && !s.cfg.meshNode(dst)) {
 			s.cfg.Stats.drops.Add(1)
 			continue
 		}
@@ -988,7 +996,7 @@ func (s *Server) receivePackets(p *peer, packets, accepted [][]byte) error {
 		if clientDestination {
 			s.mu.Lock()
 			target := s.peers[dst]
-			if p.accountRevoked.Load() || target == nil || target.accountRevoked.Load() {
+			if p.accountRevoked.Load() || target == nil || target.accountRevoked.Load() || target.noRelay.Load() {
 				s.cfg.Stats.drops.Add(1)
 			} else {
 				target.enqueue(packet, s.cfg.Stats)

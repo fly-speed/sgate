@@ -131,6 +131,8 @@ type View struct {
 	MappingCandidate     func(path, target, staged string) ([]string, error)
 	TestProxy            func(context.Context, ProxyMapping) (tunnel.ProbeResult, error)
 	ControlVPN           func(bool) error
+	OnlineVPNClients     func() []vpn.OnlineClient
+	DisconnectVPNClient  func(string) bool
 	DiagnoseVPN          func(context.Context, string) (vpn.DiagnosticResult, error)
 	RestartVPN           func() error
 	VPNRestartPending    func() (pending, retry bool, err error)

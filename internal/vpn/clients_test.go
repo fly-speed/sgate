@@ -114,3 +114,41 @@ func TestServerClientTrafficIsolatedAcrossTransports(t *testing.T) {
 		})
 	}
 }
+
+func TestDisconnectOnlineClientOnlyCurrentSession(t *testing.T) {
+	for _, wire := range []string{"quic", "udp", "tcp", "wss"} {
+		t.Run(wire, func(t *testing.T) {
+			s, c, _ := fixtureWire(t, 4, NoiseConfig{}, wire)
+			second := c
+			second.ClientIP = c.ClientIP.Next()
+			second.Stats = &Stats{}
+			startClient(t, c)
+			startClient(t, second)
+			await(t, "online pair", func() bool {
+				return len(s.OnlineClients()) == 2 && c.Stats.Snapshot().Active == 1 && second.Stats.Snapshot().Active == 1
+			})
+			lookup := func(ip netip.Addr) string {
+				for _, row := range s.OnlineClients() {
+					if row.VPNIP == ip {
+						if row.Username != "" || row.Transport != wire || row.Remote == "" {
+							t.Fatal(row)
+						}
+						if _, err := time.Parse(time.RFC3339Nano, row.ConnectedAt); err != nil {
+							t.Fatal(err)
+						}
+						return row.ID
+					}
+				}
+				return ""
+			}
+			id, other := lookup(c.ClientIP), lookup(second.ClientIP)
+			if id == "" || other == "" || s.DisconnectClient("") || !s.DisconnectClient(id) {
+				t.Fatal("disconnect failed")
+			}
+			await(t, "client rejoined", func() bool { return c.Stats.Snapshot().Connections >= 2 && len(s.OnlineClients()) == 2 })
+			if s.DisconnectClient(id) || lookup(c.ClientIP) == id || lookup(second.ClientIP) != other || second.Stats.Snapshot().Connections != 1 {
+				t.Fatal("session isolation")
+			}
+		})
+	}
+}

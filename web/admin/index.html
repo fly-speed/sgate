@@ -85,6 +85,7 @@
               <button data-tab="configuration" data-config-section="vpn" hidden><span data-i18n="VPN 参数">VPN 参数</span></button>
               <button id="vpn-diagnostics-nav" data-tab="vpn-diagnostics" hidden><span data-i18n="网络诊断">网络诊断</span></button>
               <button id="vpn-profiles-nav" data-tab="vpn-profiles" hidden><span data-i18n="VPN 服务器">VPN 服务器</span></button>
+              <button id="vpn-online-nav" data-tab="vpn-online" hidden><span data-i18n="在线客户端">在线客户端</span></button>
               <button data-tab="vpn-accounts"><span data-i18n="VPN 账号">VPN 账号</span></button>
               <button id="vpn-certificates-nav" data-tab="vpn-certificates" hidden><span data-i18n="证书管理">证书管理</span></button>
               <button id="vpn-wizard-nav" data-tab="vpn-wizard" hidden><span data-i18n="VPN 配置向导">VPN 配置向导</span></button>
@@ -355,6 +356,35 @@
             <small id="profile-test-result" role="status" aria-live="polite" hidden></small>
           </form>
         </section>
+        <section id="vpn-online" class="tab" hidden>
+          <div class="info-card">
+            <div class="section-heading">
+              <div><h2 data-i18n="在线客户端">在线客户端</h2>
+                <p class="muted" data-i18n="仅显示当前服务节点的连接，每 5 秒刷新，每页 64 条。">仅显示当前服务节点的连接，每 5 秒刷新，每页 64 条。</p>
+              </div>
+              <button id="online-refresh" class="secondary" type="button" data-i18n="刷新列表">刷新列表</button>
+            </div>
+            <div class="online-tools">
+              <input id="online-query" type="search" maxlength="256" autocomplete="off" aria-label="查找在线客户端" data-i18n-aria-label="查找在线客户端"
+                placeholder="搜索账号、VPN IP、来源地址或协议" data-i18n-placeholder="搜索账号、VPN IP、来源地址或协议">
+              <strong id="online-count" role="status"></strong>
+            </div>
+            <div id="online-error" role="alert"></div>
+            <div id="online-result" role="status"></div>
+            <div class="diagnostic-scroll">
+              <table>
+                <thead><tr><th data-i18n="账号名">账号名</th><th>VPN IP</th><th data-i18n="来源地址">来源地址</th><th data-i18n="传输协议">传输协议</th><th data-i18n="连接时间">连接时间</th><th data-i18n="操作">操作</th></tr></thead>
+                <tbody id="online-rows"></tbody>
+              </table>
+            </div>
+            <p id="online-empty" class="muted" hidden></p>
+            <div class="online-pager">
+              <button id="online-prev" class="secondary" type="button" disabled data-i18n="上一页">上一页</button>
+              <span id="online-page"></span>
+              <button id="online-next" class="secondary" type="button" disabled data-i18n="下一页">下一页</button>
+            </div>
+          </div>
+        </section>
         <section id="vpn-accounts" class="tab" hidden>
           <div class="section-heading"><div><h2 data-i18n="VPN 账号">VPN 账号</h2>
             <p id="vpn-accounts-help" class="muted" data-i18n="VPN 凭据保存到专用文件。重启 VPN 后加载已保存的账号。">VPN 凭据保存到专用文件。重启 VPN 后加载已保存的账号。</p></div>
@@ -374,8 +404,24 @@
               </div>
               <small id="vpn-account-password-error" class="config-error" aria-live="polite" hidden></small>
             </div>
+            <div id="vpn-account-policy" hidden>
+              <label><input type="checkbox" id="vpn-account-disabled"><span data-i18n="禁用">禁用</span></label>
+              <label><input type="checkbox" id="vpn-account-no-relay"><span data-i18n="禁止中转">禁止中转</span></label>
+            </div>
             <button id="vpn-account-save" class="primary" type="submit" data-i18n="保存 VPN 凭据">保存 VPN 凭据</button>
           </form>
+          <div id="vpn-account-tools" hidden>
+            <p class="muted" data-i18n="禁止中转后，该账号只能通过 P2P 直连与其他 VPN 客户端互访，直连失败时无法通过服务端中转。">禁止中转后，该账号只能通过 P2P 直连与其他 VPN 客户端互访，直连失败时无法通过服务端中转。</p>
+            <div class="online-pager">
+              <input id="vpn-account-query" type="search" autocomplete="off" maxlength="128"
+                aria-label="按账号名查询" data-i18n-aria-label="按账号名查询" placeholder="按账号名查询" data-i18n-placeholder="按账号名查询">
+              <span id="vpn-account-count" role="status"></span>
+              <button type="button" id="vpn-account-prev" class="secondary" data-i18n="上一页">上一页</button>
+              <span id="vpn-account-page" role="status"></span>
+              <button type="button" id="vpn-account-next" class="secondary" data-i18n="下一页">下一页</button>
+            </div>
+          </div>
+          <p id="vpn-account-empty" class="muted" role="status" hidden></p>
           <div id="vpn-account-list" class="info-card" hidden></div>
           <div id="vpn-account-test-panel" hidden>
             <button id="vpn-account-test" class="secondary" type="button" data-i18n="测试 VPN 连接">测试 VPN 连接</button>

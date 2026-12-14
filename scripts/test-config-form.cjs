@@ -2640,6 +2640,7 @@ test("server VPN account rows expose rename, disable and delete without revealin
   const { context, elements } = await page();
   context.vpnAccounts = {path:"/private/vpn-server-accounts.json",revision:"v1",accounts:[{username:"alice",disabled:false}]};
   vm.runInContext('state={authenticated:true,role:"server"}; renderVPNAccounts(vpnAccounts)', context);
+  elements.get("vpn-account-list").children[0].children[3].listeners.click();
   const row = elements.get("vpn-account-list").children[0];
   const [password, toggle] = row.children[1].children[1].children;
   assert.equal(password.value,"");
@@ -2663,9 +2664,10 @@ test("server VPN account rows expose rename, disable and delete without revealin
   };
   row.listeners.submit({preventDefault(){}});
   await new Promise(setImmediate);
-  assert.deepEqual(calls[0],{action:"update",username:"alice",new_username:"bob",password:"",disabled:true,revision:"v1"});
+  assert.deepEqual(calls[0],{action:"update",username:"alice",new_username:"bob",password:"",disabled:true,no_relay:false,revision:"v1"});
   context.window.confirm = () => true;
-  elements.get("vpn-account-list").children[0].children[3].children[1].listeners.click();
+  elements.get("vpn-account-list").children[0].children[3].listeners.click();
+  elements.get("vpn-account-list").children[0].children[4].children[2].listeners.click();
   await new Promise(setImmediate);
   assert.deepEqual(calls[1],{action:"delete",username:"bob",revision:"v2"});
   assert.equal(elements.get("vpn-account-list").children.length,0);
@@ -5166,4 +5168,225 @@ test("VPN diagnostics show per-probe paths, loss and separate TCP status without
   assert.equal(el("summary").children[1].children[1].textContent,"—");
   vm.runInContext('updateNavigationRole("server")',context);
   assert.equal(elements.get("vpn-diagnostics-nav").hidden,true);
+});
+
+test("online VPN clients search all pages, ignore stale replies and close only confirmed sessions", async () => {
+  const {context,elements} = await page();
+  const run = code => vm.runInContext(code,context);
+  const get = key => elements.get("online-"+key);
+  run('updateNavigationRole("client")');
+  assert.equal(elements.get("vpn-online-nav").hidden,true);
+  run('state={role:"server",authenticated:true}; updateNavigationRole("server"); $("vpn-online").hidden=false');
+  assert.equal(elements.get("vpn-online-nav").hidden,false);
+  const item = {id:"first",username:"<admin>",vpn_ip:"10.77.1.2",remote:"192.0.2.1:1010",transport:"quic",connected_at:"2026-12-14T10:00:00Z"};
+  const calls=[];
+  let stale;
+  context.api=async(path,options)=>{
+    calls.push([path,options]);
+    if (options) return {ok:true};
+    if (path.includes("page=2")) return new Promise(resolve=>{stale=resolve;});
+    return {total:65,matched:path.endsWith("q=")?65:1,page:1,pages:path.endsWith("q=")?2:1,items:[item]};
+  };
+  try {
+    await run("loadOnlineClients()");
+    assert.equal(get("prev").disabled,true);
+    assert.equal(get("next").disabled,false);
+    const pending=get("next").listeners.click();
+    get("query").value="a & b";
+    get("query").listeners.input();
+    await get("refresh").listeners.click();
+    assert.equal(calls.at(-1)[0],"vpn-online?page=1&q=a%20%26%20b");
+    stale({total:65,matched:65,page:2,pages:2,items:[]});
+    await pending;
+    assert.equal(get("page").textContent,"1 / 1");
+    const row=get("rows").children[0];
+    assert.equal(row.children[0].textContent,"<admin>");
+    assert.equal(row.children[3].textContent,"QUIC");
+    const click=row.children.at(-1).children[0].listeners.click;
+    context.window.confirm=()=>false;
+    await click();
+    assert.equal(calls.length,3);
+    context.window.confirm=()=>true;
+    await Promise.all([click(),click()]);
+    const actions=calls.filter(([,opts])=>opts);
+    assert.equal(actions.length,1);
+    assert.equal(actions[0][1].method,"POST");
+    assert.deepEqual(JSON.parse(actions[0][1].body),{id:"first"});
+  } finally {
+    run("stopOnlineClients()");
+  }
+  assert.equal(get("rows").children.length,0);
+  assert.equal(get("query").value,"");
+});
+
+test("server VPN accounts paginate by 64 and keep disabled and relay policies independent", async () => {
+  const {context,elements}=await page();
+  const el=key=>elements.get("vpn-account-"+key);
+  const rows=()=>el("list").children;
+  const accounts=Array.from({length:129},(_,i)=>({username:"user"+i,disabled:false,no_relay:i===64}));
+  context.view={accounts,path:"vpn.json",revision:"one"};
+  vm.runInContext('state={role:"server",authenticated:true};renderVPNAccounts(view)',context);
+  assert.equal(rows().length,64);
+  assert.equal(el("prev").disabled,true);
+  el("next").listeners.click();
+  assert.equal(el("page").textContent,"2 / 3");
+  rows()[0].children[3].listeners.click();
+  assert.equal(rows()[0].children[0].children[1].value,"user64");
+  assert.equal(rows()[0].children[3].children[1].checked,true);
+  rows()[0].children[2].children[1].checked=true;
+  rows()[0].listeners.input();
+  context.window.confirm=()=>false;
+  el("next").listeners.click();
+  assert.equal(el("page").textContent,"2 / 3");
+  const calls=[];
+  context.api=async(path,opts)=>{
+    const req=JSON.parse(opts.body);
+    calls.push(req);
+    if(req.action==="update") accounts[64].disabled=req.disabled;
+    if(req.action==="delete") accounts.pop();
+    if(req.action==="create") accounts.push(req);
+    return {...context.view,revision:"two"};
+  };
+  rows()[0].listeners.submit({preventDefault(){}});
+  await new Promise(setImmediate);
+  assert.equal(calls[0].no_relay,true);
+  assert.equal(calls[0].disabled,true);
+  assert.equal(el("page").textContent,"2 / 3");
+  el("next").listeners.click();
+  assert.equal(rows().length,1);
+  assert.equal(el("next").disabled,true);
+  context.window.confirm=()=>true;
+  rows()[0].children[3].listeners.click();
+  rows()[0].children[4].children[2].listeners.click();
+  await new Promise(setImmediate);
+  assert.equal(el("page").textContent,"2 / 2");
+  el("name").value="new-user";
+  el("password").value="valid-password";
+  el("no-relay").checked=true;
+  el("form").listeners.submit({preventDefault(){}});
+  await new Promise(setImmediate);
+  assert.equal(calls[2].no_relay,true);
+  assert.equal(calls[2].disabled,false);
+  assert.equal(el("page").textContent,"3 / 3");
+  vm.runInContext('state.role="client";renderVPNAccounts(view)',context);
+  assert.equal(el("policy").hidden,true);
+  assert.equal(el("tools").hidden,true);
+});
+
+test("server VPN account search covers all pages and only the chosen account becomes editable", async () => {
+  const {context,elements}=await page();
+  const el=key=>elements.get("vpn-account-"+key);
+  const rows=()=>el("list").children;
+  const search=value=>{ el("query").value=value; el("query").listeners.input({}); };
+  const accounts=Array.from({length:130},(_,i)=>({username:"User"+i}));
+  context.view={accounts,path:"vpn.json",revision:"one"};
+  const calls=[];
+  context.api=async(path,opts)=>{
+    calls.push(JSON.parse(opts.body));
+    return {...context.view,revision:"two"};
+  };
+  vm.runInContext('state={role:"server",authenticated:true};renderVPNAccounts(view)',context);
+  assert.ok(rows().every(row=>row.className==="vpn-account-summary"));
+  el("next").listeners.click();
+  search(" uSeR12 ");
+  assert.equal(el("page").textContent,"1 / 1");
+  assert.equal(rows().length,11);
+  assert.equal(rows()[10].children[0].textContent,"User129");
+  rows()[10].children[3].listeners.click();
+  assert.equal(rows().filter(row=>row.listeners.submit).length,1);
+  const form=rows()[10];
+  form.children[0].children[1].value="Changed";
+  form.listeners.input();
+  context.window.confirm=()=>false;
+  rows()[0].children[3].listeners.click();
+  search("missing");
+  assert.equal(el("query").value," uSeR12 ");
+  assert.equal(rows()[10],form);
+  form.children[4].children[1].listeners.click();
+  assert.equal(rows()[10].children[0].textContent,"User129");
+  assert.equal(calls.length,0);
+  rows()[10].children[3].listeners.click();
+  rows()[10].listeners.submit({preventDefault(){}});
+  await new Promise(setImmediate);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].username,"User129");
+  assert.equal(rows().length,11);
+  assert.ok(rows().every(row=>row.className==="vpn-account-summary"));
+  search("missing");
+  assert.equal(rows().length,0);
+  assert.equal(el("empty").hidden,false);
+  search("");
+  assert.equal(rows().length,64);
+  assert.equal(el("empty").hidden,true);
+});
+
+test("TURN switch derives state from all listeners and only clears listeners on disable",async()=>{
+  const {context}=await page();
+  const settings={"vpn-turn-listen":"","vpn-turn-tcp-listen":"127.0.0.1:3478","vpn-turn-tls-listen":"127.0.0.1:5349","vpn-turn-public-ip":"192.0.2.1","vpn-turn-accounts-file":"turn.json"};
+  context.options=Object.entries(settings).map(([key,value])=>({key,value,group:"独立 VPN"}));
+  vm.runInContext('renderConfigFields(options,{},"server")',context);
+  const entries=vm.runInContext('configInputs',context);
+  const toggle=entries[0].turnToggle;
+  assert.equal(toggle.checked,true);
+  const edits=()=>JSON.parse(vm.runInContext('JSON.stringify(configEdits())',context));
+  assert.deepEqual(edits(),{});
+  toggle.checked=false;toggle.listeners.change();
+  assert.ok(entries.every(e=>e.groups.at(-1).hidden));
+  assert.deepEqual(edits(),{"vpn-turn-tcp-listen":"","vpn-turn-tls-listen":""});
+  toggle.checked=true;toggle.listeners.change();
+  assert.deepEqual(edits(),{});
+  assert.ok(entries.every(e=>!e.groups.at(-1).hidden));
+  vm.runInContext('renderConfigFields(options,{cli_overrides:["vpn-turn-tcp-listen"]},"server");setConfigBusy(false)',context);
+  assert.ok(vm.runInContext('configInputs[0].turnToggle.disabled',context));
+});
+
+test("TURN starts folded, enabling stages UDP and disabling drops only pending TURN drafts",async()=>{
+  const {context}=await optionalServerWizardPage();
+  const wizard=vm.runInContext('vpnWizard',context);
+  for(const field of [vm.runInContext('configInputs.find(e=>e.key==="vpn-turn-listen")',context),wizard.fields.get("vpn-turn-listen")]){
+    const toggle=field.turnToggle;
+    assert.equal(toggle.checked,false);
+    assert.equal(field.input.value,"");
+    toggle.checked=true;toggle.listeners.change();
+    assert.equal(field.input.value,"0.0.0.0:8449");
+  }
+  const choice=wizard.optional[3];
+  assert.equal(choice.fields.turn.hidden,false);
+  const edits=()=>JSON.parse(vm.runInContext('JSON.stringify(vpnWizardEdits())',context));
+  assert.equal(edits()["vpn-turn-listen"],undefined);
+  choice.value="configure";choice.listeners.change();
+  assert.equal(edits()["vpn-turn-listen"],"0.0.0.0:8449");
+  wizard.fields.get("vpn-turn-listen").input.value="";
+  assert.throws(edits,/至少需要一个监听地址/);
+  wizard.turnToggle.checked=false;wizard.turnToggle.listeners.change();
+  assert.equal(choice.fields.turn.hidden,true);
+  assert.equal(edits()["vpn-turn-listen"],undefined);
+  assert.equal(edits()["vpn-peer-listen"],"0.0.0.0:8446");
+});
+
+test("TURN listeners accept sgate addresses on plain Tab in parameters and wizard without saving",async()=>{
+  const {context,calls}=await optionalServerWizardPage();
+  const examples={"vpn-turn-listen":"0.0.0.0:8449","vpn-turn-tcp-listen":"0.0.0.0:8449","vpn-turn-tls-listen":"0.0.0.0:8450"};
+  for(const [key,example] of Object.entries(examples)){
+    const field=context.options.find(f=>f.key===key);
+    if(field) field.example=example;
+    else context.options.push({key,example,value:"",validation:{type:"listen"},group:"独立 VPN"});
+  }
+  await vm.runInContext('renderConfigFields(options,{},"server");openVPNWizard()',context);
+  vm.runInContext('vpnWizard.optional[3].value="configure";vpnWizard.optional[3].listeners.change()',context);
+  for(const fields of [vm.runInContext('new Map(configInputs.map(e=>[e.key,e]))',context),vm.runInContext('vpnWizard.fields',context)]){
+    const toggle=fields.get("vpn-turn-listen").turnToggle;
+    toggle.checked=true;toggle.listeners.change();
+    for(const [key,example] of Object.entries(examples)){
+      const input=fields.get(key).input;
+      input.value="";input.listeners.keydown({key:"Tab",shiftKey:true});assert.equal(input.value,"");
+      input.listeners.keydown({key:"Tab"});assert.equal(input.value,example);
+      input.value="127.0.0.1:5555";input.listeners.keydown({key:"Tab"});assert.equal(input.value,"127.0.0.1:5555");
+      input.value="";input.listeners.keydown({key:"Tab"});
+    }
+  }
+  for(const [key,value] of Object.entries(examples)){
+    for(const expr of ["configEdits()","vpnWizardEdits()"])assert.equal(vm.runInContext(expr,context)[key],value);
+  }
+  assert.equal(calls.some(([path])=>path==="config"),false);
 });

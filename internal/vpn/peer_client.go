@@ -45,6 +45,7 @@ type peerClient struct {
 	onNetworkChange func()
 	relaySend       func([]byte)
 	probeSequence   atomic.Uint64
+	turnOffer       atomic.Pointer[turnOffer]
 	iceEnabled      bool
 	iceSTUN         string
 	iceMu           sync.Mutex
@@ -222,15 +223,20 @@ func (m *peerClient) runRendezvous(c *quic.Conn, token string) error {
 	if m.aux {
 		kind = "register-aux"
 	}
-	if err = writeJSON(st, peerMessage{Kind: kind, To: m.ip, Secret: token}); err != nil {
+	wantTURN := m.iceEnabled && len(m.c.ICE.Servers) == 0
+	if err = writeJSON(st, peerRegistration{peerMessage: peerMessage{Kind: kind, To: m.ip, Secret: token}, WantTURN: wantTURN}); err != nil {
 		return err
 	}
-	var reply peerMessage
+	var reply peerRegistration
 	if err = readJSON(st, &reply); err != nil {
 		return err
 	}
 	if reply.Kind != "registered" {
 		return errors.New("P2P control registration rejected")
+	}
+	if offer := reply.TURN; wantTURN && offer != nil && offer.validFor(m.c, c.RemoteAddr()) {
+		m.turnOffer.Store(offer)
+		defer m.turnOffer.CompareAndSwap(offer, nil)
 	}
 	st.SetDeadline(time.Time{})
 	if m.aux {

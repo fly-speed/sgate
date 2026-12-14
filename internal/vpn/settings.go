@@ -70,7 +70,7 @@ func Settings(role string) []Setting {
 			Setting{"vpn-turn-tls-listen", "", "内置 TURN TLS 监听，复用 VPN 证书。", "optional TURN TLS listener using the VPN certificate"},
 			Setting{"vpn-turn-public-ip", "", "TURN 分配端口对外可达的 IP；须放行中继端口范围。", "reachable TURN relay IP; open the relay port range"},
 			Setting{"vpn-turn-realm", "sgate", "TURN 认证域。", "TURN authentication realm"},
-			Setting{"vpn-turn-accounts-file", "", "TURN 独立账号 JSON 文件；请限制本地文件权限。", "TURN accounts JSON file; restrict local file permissions"},
+			Setting{"vpn-turn-accounts-file", "", "留空向已授权的 P2P 客户端下发临时凭据；指定文件时仅使用文件内的固定账号。", "Empty issues temporary credentials to authorized P2P clients. A file selects static accounts only."},
 			Setting{"vpn-turn-min-port", "49152", "TURN 中继端口范围下限。", "minimum TURN relay port"},
 			Setting{"vpn-turn-max-port", "65535", "TURN 中继端口范围上限。", "maximum TURN relay port"},
 			Setting{"vpn-tls-cert", "", "VPN 服务器证书；留空复用 tls-cert。", "VPN server certificate PEM file; empty reuses tls-cert"},
@@ -283,8 +283,10 @@ func prepareValues(p *Prepared, fs *flag.FlagSet, key []byte, network netip.Pref
 		if noiseErr != nil {
 			return nil, invalidFields("invalid TURN public IP", "vpn-turn-public-ip")
 		}
-		if noiseErr = LoadTURNAccounts(t, path("vpn-turn-accounts-file")); noiseErr != nil {
-			return nil, invalidFields("cannot load TURN accounts: "+noiseErr.Error(), "vpn-turn-accounts-file")
+		if file := path("vpn-turn-accounts-file"); file != "" {
+			if noiseErr = LoadTURNAccounts(t, file); noiseErr != nil {
+				return nil, invalidFields("cannot load TURN accounts: "+noiseErr.Error(), "vpn-turn-accounts-file")
+			}
 		}
 		p.Config.TURN = t
 	}

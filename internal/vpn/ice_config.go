@@ -12,8 +12,8 @@ import (
 	"github.com/pion/stun/v4"
 )
 
-// ICEServer uses standard STUN/TURN URIs. Credentials are loaded from a separate
-// local file and are never included in VPN signaling, status or error messages.
+// ICEServer uses standard STUN/TURN URIs. Static credentials stay local.
+// Session credentials are added only to the ephemeral ICE agent configuration.
 type ICEServer struct {
 	URLs       []string `json:"urls"`
 	Username   string   `json:"username,omitempty"`

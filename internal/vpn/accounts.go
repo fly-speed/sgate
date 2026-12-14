@@ -43,8 +43,14 @@ func (c *Config) setAccounts(path string, accounts []tunnel.Account, server bool
 		if err != nil {
 			return err
 		}
+		c.noRelayAccounts = make(map[string]bool)
+		for _, a := range accounts {
+			if a.NoRelay {
+				c.noRelayAccounts[a.Username] = true
+			}
+		}
 	} else {
-		if len(accounts) != 1 || accounts[0].Disabled {
+		if len(accounts) != 1 || accounts[0].Disabled || accounts[0].NoRelay {
 			return errors.New("VPN client credentials must contain exactly one enabled account")
 		}
 		c.Username, c.Password = accounts[0].Username, accounts[0].Password

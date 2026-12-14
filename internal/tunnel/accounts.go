@@ -25,6 +25,7 @@ type Account struct {
 	Username        string           `json:"username"`
 	Password        string           `json:"password"`
 	Disabled        bool             `json:"disabled,omitempty"`
+	NoRelay         bool             `json:"no_relay,omitempty"` // VPN client-to-client forwarding only
 	ReverseMappings []ReverseMapping `json:"reverse_mappings,omitempty"`
 }
 type accountVerifier struct {

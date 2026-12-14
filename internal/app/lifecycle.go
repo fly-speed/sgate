@@ -136,17 +136,27 @@ func (c *controller) managementView() admin.View {
 			}
 			return e
 		},
-		Apply:                c.apply,
-		ProxyListeners:       c.proxyListeners,
-		MappingCandidate:     c.mappingCandidate,
-		TestProxy:            c.testProxy,
-		TestVPN:              c.testVPN,
-		TestVPNProfile:       c.runVPNProbe,
-		TestMeshEndpoints:    c.testMeshEndpoints,
-		ValidateServerVPN:    c.validateServerVPN,
-		ValidateVPNMesh:      c.validateVPNMesh,
-		ControlVPN:           c.controlVPN,
-		DiagnoseVPN:          c.diagnoseVPN,
+		Apply:             c.apply,
+		ProxyListeners:    c.proxyListeners,
+		MappingCandidate:  c.mappingCandidate,
+		TestProxy:         c.testProxy,
+		TestVPN:           c.testVPN,
+		TestVPNProfile:    c.runVPNProbe,
+		TestMeshEndpoints: c.testMeshEndpoints,
+		ValidateServerVPN: c.validateServerVPN,
+		ValidateVPNMesh:   c.validateVPNMesh,
+		ControlVPN:        c.controlVPN,
+		DiagnoseVPN:       c.diagnoseVPN,
+		OnlineVPNClients: func() []vpn.OnlineClient {
+			if s := c.onlineVPNServer(); s != nil {
+				return s.OnlineClients()
+			}
+			return nil
+		},
+		DisconnectVPNClient: func(id string) bool {
+			s := c.onlineVPNServer()
+			return s != nil && s.DisconnectClient(id)
+		},
 		RestartVPN:           c.restartVPN,
 		VPNRestartPending:    c.vpnRestartPending,
 		ManageTunnelAccounts: c.manageTunnelAccounts,

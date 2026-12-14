@@ -64,6 +64,10 @@ func TestVPNAccountAuthenticationAcrossTransports(t *testing.T) {
 			c.Stats = &Stats{}
 			local, stop, _ := startClient(t, c)
 			await(t, "VPN account authenticated", func() bool { return c.Stats.Snapshot().Active == 1 })
+			await(t, "authenticated account visible", func() bool {
+				rows := s.OnlineClients()
+				return len(rows) == 1 && rows[0].Username == "alice"
+			})
 			packet := ipPacket(c.ClientIP.String(), "8.8.8.8", 100)
 			local.out <- packet
 			receivePacket(t, remote, packet)
