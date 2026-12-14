@@ -112,6 +112,9 @@ func refresh() {
 	if closing {
 		text += "  清理完成后窗口将自动关闭。"
 	}
+	if resetPending != nil {
+		title, text = "正在重置管理员密码", "正在停止客户端、备份账号并重新启动，请稍候…"
+	}
 	if status := title + "\n" + text; status != lastStatus {
 		setText.Call(statusTitle, uintptr(unsafe.Pointer(wide(title))))
 		setText.Call(statusWindow, uintptr(unsafe.Pointer(wide(text))))
@@ -119,15 +122,20 @@ func refresh() {
 	}
 	active := s.State == "running" || s.State == "stopping"
 	startEnabled := uintptr(0)
-	if !active && !closing {
+	if !active && !closing && resetPending == nil {
 		startEnabled = 1
 	}
 	enableWindow.Call(startButton, startEnabled)
 	stopEnabled := uintptr(0)
-	if s.State == "running" && !closing {
+	if s.State == "running" && !closing && resetPending == nil {
 		stopEnabled = 1
 	}
 	enableWindow.Call(stopButton, stopEnabled)
+	resetEnabled := uintptr(0)
+	if !closing && resetPending == nil && s.State != "stopping" {
+		resetEnabled = 1
+	}
+	enableWindow.Call(resetButton, resetEnabled)
 	updateStatusColor(s.State)
 	if closing && !active {
 		destroyWindow.Call(mainWindow)
@@ -149,17 +157,19 @@ func procedure(hwnd, msg, wparam, lparam uintptr) uintptr {
 		}
 	case 0x0112: // WM_SYSCOMMAND
 		if wparam&0xfff0 == 0xf020 { // SC_MINIMIZE
-			if !closing {
+			if !closing && resetPending == nil {
 				minimizeToTray()
 			}
 			return 0
 		}
 	case 0x111: // WM_COMMAND
-		if closing {
+		if closing || (resetPending != nil && wparam&0xffff != 105) {
 			return 0
 		}
 		var err error
 		switch wparam & 0xffff {
+		case idResetAdmin:
+			err = confirmAdminReset()
 		case idCopySetupToken:
 			copySetupToken()
 		case idKeepInTray:
@@ -190,6 +200,7 @@ func procedure(hwnd, msg, wparam, lparam uintptr) uintptr {
 		refresh()
 		return 0
 	case 0x113: // WM_TIMER
+		pollAdminReset()
 		if wparam == setupTimer {
 			refreshSetupToken()
 		} else {
@@ -197,7 +208,7 @@ func procedure(hwnd, msg, wparam, lparam uintptr) uintptr {
 		}
 		return 0
 	case 0x10:
-		if !closing {
+		if !closing && resetPending == nil {
 			showExitChoice(true)
 		}
 		return 0 // WM_CLOSE

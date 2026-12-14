@@ -26,7 +26,11 @@ Windows 包还包含独立窗口程序 `bin/sgate-control.exe`，与 `sgate-clie
 
 ### 恢复网页管理员密码
 
-在控制 APP 中点击“停止客户端”，等待进程退出。以管理员身份删除安装目录中的 `conf\admin-client-users.json`，再点击“启动客户端”；程序会自动生成 `conf\admin-client-setup.token`，控制窗口会显示初始化令牌。复制令牌，打开管理页重新创建管理员即可，旧密码和旧登录会话失效。便携包使用其自身目录；自定义管理存储路径时，以配置中的 `admin_users_file` 和 `admin_setup_token_file` 为准。
+在 Windows 控制窗口的「快捷操作」里点击 **重置管理员密码**，核对账号文件路径后确认。客户端会停止并重新启动，代理和 VPN 连接会中断。原账号会备份到同目录的 `admin-client-users.json.<时间戳>.bak`，请妥善保管。若客户端由其他进程启动，请先自行停止该进程。
+
+重启后点击「复制令牌」和「打开管理页面」，使用新令牌创建管理员。建号后令牌自动失效。此操作不修改 VPN 账号、代理密码或服务器列表。需要使用 VPN 时，请在管理页手动启动。
+
+如果尚未创建管理员，直接启动客户端即可获取初始化令牌。默认账号和令牌文件分别为 `conf\admin-client-users.json` 和 `conf\admin-client-setup.token`。自定义路径以实际管理配置为准。
 
 ### 创建和使用 Windows 安装包
 

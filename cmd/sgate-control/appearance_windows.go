@@ -103,7 +103,7 @@ func roundedBox(dc uintptr, r rectangle, radius int, background, border uintptr)
 
 // Icons are visual only. Keep the native button titles for keyboard and screen reader users.
 var buttonIcons = map[uint32]string{
-	101: "\ue768", 102: "\ue71a", 103: "\ue8a7", 104: "\ue70f", 105: "\ue8a5",
+	101: "\ue768", 102: "\ue71a", 103: "\ue8a7", 104: "\ue70f", 105: "\ue8a5", idResetAdmin: "\ue72e",
 }
 
 func drawButton(item *buttonDrawItem) bool {
@@ -188,12 +188,14 @@ func buildDashboard(icon uintptr) {
 	statusWindow = label("", 43, 154, 590, 40, detailFont, colorMuted, cardBrush, 0x80) // SS_NOPREFIX
 	startButton = button("启动客户端", 358, 111, 132, 101)
 	stopButton = button("停止客户端", 502, 111, 132, 102)
+	managementButton = button("打开管理页面", 42, 256, 150, 103)
+	editButton = button("编辑配置", 202, 256, 121, 104)
+	logButton := button("查看日志", 333, 256, 121, 105)
+	resetButton = button("重置管理员密码", 464, 256, 170, idResetAdmin)
 	dashboard = []uintptr{
 		statusDot, statusTitle, statusWindow, startButton, stopButton,
 		label("快捷操作", 42, 222, 300, 26, sectionFont, colorText, cardBrush, 0),
-		button("打开管理页面", 42, 256, 190, 103),
-		button("编辑配置", 243, 256, 190, 104),
-		button("查看日志", 444, 256, 190, 105),
+		managementButton, editButton, logButton, resetButton,
 		label("配置文件", 26, 325, 68, 23, detailFont, colorText, canvasBrush, 0),
 		label(controller.Config, 101, 325, 550, 23, detailFont, colorMuted, canvasBrush, 0x8080), // SS_NOPREFIX | SS_ENDELLIPSIS
 	}

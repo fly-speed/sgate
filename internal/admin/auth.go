@@ -395,3 +395,17 @@ func (h *Handler) allowAttempt(r *http.Request) bool {
 	h.attempts[host] = a
 	return a.Count <= 20
 }
+
+// CheckAdminReset limits local recovery to an existing, valid account. Never
+// treat an arbitrary configured file as credentials or reuse an old token.
+func (c Config) CheckAdminReset() error {
+	if _, err := loadAccount(c.UsersFile); os.IsNotExist(err) {
+		return errors.New("尚无管理员账号。请启动客户端，使用初始化令牌创建管理员。")
+	} else if err != nil {
+		return fmt.Errorf("管理员账号文件无法读取或格式无效：%w", err)
+	}
+	if _, err := os.Lstat(c.SetupTokenFile); !os.IsNotExist(err) {
+		return fmt.Errorf("初始化令牌路径已存在或无法访问，请先检查 %s", c.SetupTokenFile)
+	}
+	return nil
+}
