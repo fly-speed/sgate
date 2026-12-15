@@ -47,21 +47,24 @@
     return line;
   });
   let start = 0, end = 9, disabled = -1, pickSource = true;
-  // Breadth-first search gives a fewest-hop path over the active links.
+  const congestion = $('#congestion');
+  let congested = -1;
+  // Resolve equal-cost paths in the same direction for both endpoints.
   function route() {
-    const queue = [[start]];
-    const seen = new Set([start]);
-    for (const path of queue) {
+    const source = Math.min(start,end), destination = Math.max(start,end);
+    const queue = [{path:[source], cost:0}];
+    const seen = new Set();
+    while (queue.length) {
+      queue.sort((a,b) => a.cost - b.cost);
+      const {path,cost} = queue.shift();
       const current = path[path.length-1];
-      if (current === end) return path;
-      if (current !== start && !nodes[current].relay) continue;
+      if (current === destination) return start === source ? path : path.reverse();
+      if (seen.has(current) || (current !== source && !nodes[current].relay)) continue;
+      seen.add(current);
       links.forEach(([a,b], index) => {
         if (index === disabled || (a !== current && b !== current)) return;
         const next = current === a ? b : a;
-        if (!seen.has(next)) {
-          seen.add(next);
-          queue.push([...path,next]);
-        }
+        if (!seen.has(next)) queue.push({path:[...path,next], cost:cost+(index === congested ? 6 : 1)});
       });
     }
     return [];
@@ -85,29 +88,40 @@
       const [from,to] = ia > ib ? [nodes[b], nodes[a]] : [nodes[a],nodes[b]];
       const line = lines[i];
       line.setAttribute('d',`M${from.x} ${from.y}L${to.x} ${to.y}`);
-      line.setAttribute('class', disabled === i ? 'broken' : active ? 'traffic' : '');
+      line.setAttribute('class', disabled === i ? 'broken' : i === congested ? 'congested' : active ? 'traffic' : '');
       if (active) line.parentNode.append(line);
     });
     const down = disabled !== -1;
+    congestion.textContent = congested >= 0 ? '解除拥塞' : '模拟拥塞';
+    congestion.setAttribute('aria-pressed', congested >= 0);
+    outage.setAttribute('aria-pressed', down);
     outage.textContent = down ? '恢复链路' : '模拟链路中断';
     $('#hops').textContent = path.length === 2 ? '节点直连' : (path.length-1) + ' 跳 · ' + (path.length-2) + ' 个中继';
     $('#itinerary').textContent = path.map(code).join(' → ');
     $('#explain').textContent = (down ? links[disabled].map(code).join(' ↔ ') + ' 已中断，图中显示当前可用路径。' : '') +
+      (congested >= 0 ? links[congested].map(code).join(' ↔ ') + ' 拥塞，优先选择总开销较低的路径。' : '') +
       nodes[start].ip + ' 访问 ' + nodes[end].ip + '。点击图中节点选择' + (pickSource ? '起点。' : '终点。');
   }
   origin.onchange = () => { start = +origin.value; pickSource = false; update(); };
   target.onchange = () => { end = +target.value; pickSource = true; update(); };
+  function middleLink() {
+    const path = route();
+    const middle = Math.floor((path.length-1)/2);
+    return links.findIndex(pair => pair.includes(path[middle]) && pair.includes(path[middle+1]));
+  }
+  // Each scenario starts with the original healthy path.
   outage.onclick = () => {
-    if (disabled >= 0) disabled = -1;
-    else {
-      const path = route();
-      const middle = Math.floor((path.length-1)/2);
-      disabled = links.findIndex(pair => pair.includes(path[middle]) && pair.includes(path[middle+1]));
-    }
+    congested = -1;
+    disabled = disabled >= 0 ? -1 : middleLink();
+    update();
+  };
+  congestion.onclick = () => {
+    disabled = -1;
+    congested = congested >= 0 ? -1 : middleLink();
     update();
   };
   $('#reset-map').onclick = () => {
-    start = 0; end = 9; disabled = -1; pickSource = true; update();
+    start = 0; end = 9; disabled = congested = -1; pickSource = true; update();
   };
   update();
 })();

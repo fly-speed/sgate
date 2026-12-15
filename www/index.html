@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>sgate · 开源 TCP 代理与 IPv4 VPN</title>
-<meta name="description" content="sgate 开源加密 TCP 代理和独立 IPv4 VPN。面向中小企业与团队的多节点组网增值服务正在规划中。">
+<meta name="description" content="sgate 开源加密 TCP 代理和独立 IPv4 VPN。了解 P2P 直连、TURN 中继、多服务器切换与网络诊断，体验多云组网模拟。">
 <link rel="icon" href="logo.svg">
 <link rel="stylesheet" href="style.css">
 <script defer src="copy.js"></script>
@@ -20,16 +20,16 @@
 </svg>
 <header><div class="wrap bar">
 <a class="brand" href="#home"><img src="logo.svg" alt="">sgate</a>
-<nav id="nav"><a href="#home" class="active">首页</a><a href="#topology">组网预览</a><a href="#mesh">多云案例</a><a href="#features">核心特性</a><a href="#paths">工作原理</a><a href="#admin">管理界面</a><a href="#start">快速开始</a><a href="docs.html">文档</a><a href="about.html">关于</a></nav>
+<nav id="nav"><a href="#home" class="active">首页</a><a href="#features">核心特性</a><a href="#paths">工作原理</a><a href="#topology">组网预览</a><a href="#mesh">多云案例</a><a href="#admin">管理界面</a><a href="#start">快速开始</a><a href="docs.html">文档</a><a href="about.html">关于</a></nav>
 <a class="button repo" href="https://github.com/fly-speed/sgate"><svg><use href="#github"/></svg>GitHub<svg class="small"><use href="#out"/></svg></a>
 <button id="menu" aria-label="导航菜单" aria-controls="nav" aria-expanded="false"><svg><path d="M1 4h18M1 10h18M1 16h18"/></svg></button>
 </div></header>
 <main>
 <section id="home"><div class="wrap intro">
 <div class="copy">
-<a class="version" href="https://github.com/fly-speed/sgate/releases"><i></i>sgate v2.0.0 <span>版本发布</span> ›</a>
+<a class="version" href="https://github.com/fly-speed/sgate/releases"><i></i>sgate v2.0.0 <span>查看发行版</span> ›</a>
 <h1>开源 TCP 代理<br><em>与独立 IPv4 VPN</em></h1>
-<p>映射单个服务，或让多台设备通过同一台 VPN 服务端互访。代理和 VPN 均已开源。多节点组网尚未开源，计划作为增值服务提供给中小企业和团队。</p>
+<p>把远端数据库映射到本地端口，或让多台设备通过 VPN 内网地址互访。开启 P2P 后，设备可以直接传输文件，直连受阻时可经 TURN 或 VPN 服务端中转。</p>
 <div class="actions"><a class="button primary" href="#start">快速开始<svg><use href="#arrow"/></svg></a><a class="button" href="docs.html"><svg><use href="#book"/></svg>查看文档</a></div>
 <div class="platforms"><span>客户端支持</span>
 <b><svg viewBox="0 0 24 24"><path d="M17.4 12.6c0-2.6 2.2-4 2.3-4.1-1.3-1.9-3.3-2.2-4-2.2-1.7-.2-3.3 1-4.1 1-.9 0-2.2-1-3.6-1C6.2 6.4 4.5 7.4 3.5 9c-2 3.4-.5 8.5 1.4 11.3 1 1.4 2 2.8 3.5 2.7 1.4 0 2-1 3.8-1s2.3 1 3.9 1c1.6 0 2.6-1.4 3.5-2.8a12 12 0 0 0 1.6-3.3c-.1 0-3.8-1.4-3.8-4.3M15.7 4.5A5.4 5.4 0 0 0 17 .5a5.6 5.6 0 0 0-3.6 1.9A5.1 5.1 0 0 0 12 6.1a4.6 4.6 0 0 0 3.7-1.6"/></svg>macOS</b>
@@ -37,6 +37,56 @@
 <b><svg viewBox="0 0 24 24"><path d="M1 4l9-1.4v8.6H1zm10.5-1.6L23 1v10.2H11.5zM1 12.7h9v8.7L1 20zm10.5 0H23V23l-11.5-1.5Z"/></svg>Windows</b></div>
 </div>
 <img class="art" src="network.svg" alt="多云组网增值服务概念图">
+</div></section>
+<section id="features"><div class="wrap">
+<h2>核心特性</h2><p>按需启用端口代理和 VPN，两种模式可以同时运行。</p>
+<div class="cards">
+<article><svg viewBox="0 0 24 24"><path d="M3 7h18l-5-5M21 17H3l5 5"/></svg><a class="status" href="docs.html#proxy">映射指南 →</a><h3>双向 TCP 代理</h3><p>把远端 SSH、数据库或 Web 服务映射到本地端口。开启反向代理后，服务端也能访问已授权客户端内网中的服务。</p></article>
+<article><svg viewBox="0 0 24 24"><path d="m12 2 9 4v6q-1 6-9 10-8-4-9-10V6Z M8 12l3 3 5-6"/></svg><a class="status" href="docs.html#vpn">接入指南 →</a><h3>独立 IPv4 VPN</h3><p>通过虚拟网卡接收匹配路由的流量。可只转发指定子网，让浏览器和其他应用沿用原来的连接方式。</p></article>
+<article><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="3"/><circle cx="19" cy="12" r="3"/><path d="M8 12h8M5 6l7-4 7 4M5 18l7 4 7-4"/></svg><a class="status" href="#client-topology">查看拓扑 →</a><h3>P2P 直连与 TURN</h3><p>同一局域网中的两台设备可以直接传输文件。跨网络时，ICE 会检查可用路径，也可使用独立的 TURN 中继。</p></article>
+<article><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg><a class="status" href="docs.html#profiles">配置指南 →</a><h3>多台 VPN 服务器</h3><p>分别保存办公和家庭网络的地址、子网、凭据与证书配置。先测试连接，再切换当前服务器。</p></article>
+<article><svg viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg><a class="status" href="docs.html#diagnostics">排查连接 →</a><h3>流量与网络诊断</h3><p>分图查看汇总、代理、VPN 和 P2P 带宽。输入对端 VPN IP，查看当前路径、传输协议、往返延迟和丢包率。</p></article>
+<article><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="m10 7-4 8m8-8 4 8M8 18h8"/></svg><span class="status future">增值服务 · 规划中</span><h3>多节点组网</h3><p>通过授权中继连接不同云上的子网。链路中断时，可经其他节点绕行。多节点组网尚未开源。</p></article>
+</div></div></section>
+<section id="paths"><div class="wrap">
+<h2>工作原理</h2>
+<div class="tabs" id="mode"><button aria-pressed="true">TCP 代理</button><button>反向代理</button></div>
+<div class="panel" aria-live="polite"><div id="flow" class="flow"></div><p id="detail"></p><a id="more">阅读技术文档 →</a></div>
+</div></section>
+<section id="client-topology"><div class="wrap">
+<h2>客户端与服务端拓扑</h2>
+<p>两台设备接入同一台 VPN 服务端。切换下方路径，看看从笔记本发送到工作站的文件经过哪里。</p>
+<div id="client-mode" class="tabs" role="group" aria-label="模拟客户端通信路径">
+<button aria-pressed="true">VPN 中转</button><button>P2P 直连</button><button>TURN 中继</button>
+</div>
+<figure class="diagram" id="client-diagram" data-path="vpn">
+<div class="peer-map">
+<svg viewBox="0 0 1000 400" preserveAspectRatio="none" aria-hidden="true">
+<path class="via-vpn" d="M145 200 V120 Q145 60 205 60 H795 Q855 60 855 120 V200"/>
+<path class="via-p2p" d="M145 200 H855"/>
+<path class="via-turn" d="M145 200 V280 Q145 340 205 340 H795 Q855 340 855 280 V200"/>
+</svg>
+<div class="peer-node laptop">
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="13" rx="2"/><path d="M4 17 2 20h20l-2-3M10 17h4"/></svg>
+<strong>Windows 客户端</strong><span>10.77.0.2</span></div>
+<div class="peer-node gateway">
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h2M7 17.5h2"/></svg>
+<strong>VPN 服务端</strong><span>10.77.0.1</span></div>
+<div class="peer-node desktop">
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg>
+<strong>Ubuntu 客户端</strong><span>10.77.0.3</span></div>
+<div class="peer-node turn">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17l-5-5M21 16H4l5 5"/></svg>
+<strong>TURN 中继</strong><span>可选服务</span></div>
+</div>
+<div class="peer-key"><span>文件数据</span><span>VPN 连接</span><span>未选路径</span></div>
+<figcaption aria-live="polite">
+<strong id="peer-route">Windows → VPN 服务端 → Ubuntu</strong>
+<p id="peer-detail">服务端开启客户端互访后，通过两端已有的 VPN 隧道转发文件。</p>
+<a id="peer-guide" href="docs.html#vpn">查看配置指南 →</a>
+</figcaption>
+</figure>
+<p class="caption">路径示意 · TURN 可以与 VPN 服务端部署在同一台机器上。实际通信路径可在客户端「网络诊断」中查看。</p>
 </div></section>
 <section id="topology"><div class="wrap">
 <div class="status future">增值服务预览 · 规划中</div><h2>多云服务节点拓扑</h2>
@@ -46,6 +96,7 @@
 <label>起点<select id="origin"></select></label>
 <span aria-hidden="true">→</span>
 <label>终点<select id="target"></select></label>
+<button id="congestion">模拟拥塞</button>
 <button id="outage">模拟链路中断</button>
 <button id="reset-map">重置</button>
 </div>
@@ -54,10 +105,10 @@
 <div class="region">腾讯云</div><div class="region">火山引擎</div>
 <svg id="edges" viewBox="0 0 1000 500" preserveAspectRatio="none" aria-hidden="true"></svg>
 </div>
-<div class="legend"><span>当前路径</span><span>可用链路</span><span>中断链路</span><span>授权中继</span></div>
+<div class="legend"><span>当前路径</span><span>可用链路</span><span>中断链路</span><span>拥塞链路</span><span>授权中继</span></div>
 <div class="result" aria-live="polite"><strong id="hops"></strong><span id="itinerary"></span><p id="explain"></p></div>
 </div>
-<p class="caption">交互模拟 · 每个节点独占一个 /24 子网。示例按跳数选择可用路径，假设沿途已完成中继授权。实际切换需等待路由收敛，期间可能短暂丢包。</p>
+<p class="caption">交互模拟 · 每个节点独占一个 /24 子网。演示为拥塞链路增加固定开销，假设沿途已完成中继授权。实际组网会综合延迟、丢包、可用带宽和排队情况，持续观察后再切换。断链绕行期间可能短暂丢包。</p>
 <a class="deploy-link" href="#mesh">查看跨云订单系统案例 ↓</a>
 </div></section>
 <section id="mesh"><div class="wrap">
@@ -76,22 +127,11 @@
 <p class="caption">以上地址仅用于场景演示。开源版可让多台设备接入同一台 VPN 服务端。</p>
 <a class="deploy-link" href="docs.html#vpn">阅读开源 VPN 使用指南 →</a>
 </div></section>
-<section id="features"><div class="wrap">
-<h2>核心特性</h2>
-<div class="cards">
-<article><svg viewBox="0 0 24 24"><path d="M3 7h18l-5-5M21 17H3l5 5"/></svg><span class="status">已开源</span><h3>双向 TCP 代理</h3><p>把远端 SSH、数据库或 Web 服务映射到本地端口。开启反向代理后，服务端也能访问已授权客户端内网中的服务。</p></article>
-<article><svg viewBox="0 0 24 24"><path d="m12 2 9 4v6q-1 6-9 10-8-4-9-10V6Z M8 12l3 3 5-6"/></svg><span class="status">已开源</span><h3>独立 IPv4 VPN</h3><p>通过虚拟网卡接收匹配路由的流量。可只转发指定子网，让浏览器和其他应用沿用原来的连接方式。</p></article>
-<article><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="m10 7-4 8m8-8 4 8M8 18h8"/></svg><span class="status future">增值服务 · 规划中</span><h3>多节点组网</h3><p>计划为中小企业和团队连接分布在多家云上的服务节点，支持跨节点互访和中继转发。此功能未开源。</p></article>
-</div></div></section>
-<section id="paths"><div class="wrap">
-<h2>工作原理</h2>
-<div class="tabs" id="mode"><button aria-pressed="true">TCP 代理</button><button>反向代理</button><button>IPv4 VPN</button></div>
-<div class="panel" aria-live="polite"><div id="flow" class="flow"></div><p id="detail"></p><a id="more">阅读技术文档 →</a></div>
-</div></section>
 <section id="admin"><div class="wrap">
 <h2>Web 管理界面</h2><p>在浏览器中配置端口映射、通过向导启用 VPN，或查看实时连接与流量。</p>
 <div class="tabs" id="screen"><button aria-pressed="true">客户端</button><button>服务端</button></div>
-<a id="preview" href="sgate-client-overview.png" target="_blank" rel="noopener"><img loading="lazy" src="sgate-client-overview.png" alt="客户端实时概览，点击查看原图"></a><p class="caption">界面示例来自 v1.5.1，点击图片查看原图。</p>
+<p id="admin-detail" aria-live="polite"></p>
+<a id="preview" href="sgate-client-overview.png" target="_blank" rel="noopener"><img loading="lazy" src="sgate-client-overview.png" alt="客户端实时概览，点击查看原图"></a><p class="caption">历史界面示例（v1.5.1），点击图片查看原图。</p>
 </div></section>
 <section id="start"><div class="wrap">
 <h2>快速开始 · 本机 TCP 代理</h2><p>在同一台电脑上构建并验证 TCP 代理。需要 Git、Go 1.24 或更高版本、Make 和 Python 3。</p>

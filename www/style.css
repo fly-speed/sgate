@@ -49,7 +49,7 @@ article svg{display:block;width:48px;height:48px;padding:11px;background:#8c55ff
 h3{font-size:21px;margin:19px 0 8px}
 article p,.steps p{font-size:15px;line-height:1.9}
 .tabs{margin:30px auto;width:max-content;padding:5px;border:1px solid var(--line);border-radius:12px;background:#edecf6}
-.tabs button{padding:7px 20px;color:var(--muted);border-radius:8px;font-size:15px}
+.tabs button{transition:background-color .15s,color .15s;padding:7px 20px;color:var(--muted);border-radius:8px;font-size:15px}
 .tabs button[aria-pressed=true]{background:#7041dc;color:white}
 .panel{text-align:center;padding:48px 20px 35px}
 .flow{display:flex;align-items:center;justify-content:center;gap:3%;color:var(--violet)}
@@ -99,7 +99,7 @@ h2{font-size:29px}
 .flow svg{transform:rotate(90deg)}
 .flow div{width:85%;padding:9px}
 .panel{padding:25px 16px}
-.tabs button{padding:7px 12px;font-size:14px}
+.tabs button{transition:background-color .15s,color .15s;padding:7px 12px;font-size:14px}
 footer .bar{flex-wrap:wrap;font-size:12px;gap:10px}
 .links{font-size:14px;gap:14px}
 }
@@ -130,7 +130,7 @@ details p{margin-top:12px}
 #clouds button{padding:12px;font-size:17px}
 h1{font-size:min(9.4vw,52px)}
 }
-@media(max-width:360px){.actions .button{font-size:13px;padding:0 9px;gap:6px}h2{font-size:24px}}
+@media(max-width:360px){header .repo .small{display:none}.actions .button{font-size:13px;padding:0 9px;gap:6px}h2{font-size:24px}}
 
 #topology{background:linear-gradient(#f5f3ff,var(--paper))}
 .diagram{margin:34px auto 0;background:white;border:1px solid #d9d6e9;box-shadow:0 12px 40px #3520730c;border-radius:20px;overflow:hidden}
@@ -191,3 +191,63 @@ h1{font-size:min(9.4vw,52px)}
 #nav{gap:clamp(8px,calc(5vw - 33px),34px);white-space:nowrap}
 }
 @media(min-width:801px) and (max-width:850px){header .wrap{width:94%}}
+
+#mode,#client-mode{max-width:100%;flex-wrap:wrap;justify-content:center}
+#admin-detail{text-align:center;margin:0 auto 22px;max-width:720px}
+#edges .congested{stroke:#bf6900;stroke-width:3;stroke-dasharray:9 4}
+.legend span:nth-child(4):before{background:#bf6900}
+.controls{flex-wrap:wrap}
+#congestion{margin-left:auto}
+#congestion[aria-pressed=true]{background:#fff4df;color:#884700;border-color:#dea64c}
+#outage{margin-left:0}
+@media(max-width:650px){
+  #reset-map{grid-column:1/-1}
+  .legend span:last-child{grid-column:1/-1;justify-self:center}
+  #mode{width:100%;background:transparent;border:0;gap:4px}
+  #mode button{background:#edecf6}
+  #mode button[aria-pressed=true]{background:#7041dc}
+}
+
+/* Client paths share the same endpoints so changing modes only moves traffic. */
+#client-diagram{margin:0 auto}
+.peer-map{position:relative;height:400px;background:radial-gradient(#8566d52b 1px,transparent 1px) center/20px 20px}
+.peer-map>svg{position:absolute;inset:0;width:100%;height:100%;stroke:#cbd0df}
+.peer-map path{vector-effect:non-scaling-stroke}
+.peer-map .via-vpn{stroke:var(--violet);stroke-dasharray:5 6}
+[data-path=vpn] .via-vpn,[data-path=p2p] .via-p2p,[data-path=turn] .via-turn{
+  stroke:var(--route);stroke-width:3;stroke-dasharray:10 5;animation:transmit 1.5s linear infinite
+}
+.peer-node{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:clamp(172px,19%,220px);padding:12px 6px;display:grid;justify-items:center;border-radius:14px;border:1px solid #c9c7de;background:white;box-shadow:0 6px 16px #3927650d}
+.peer-node svg{width:26px;height:26px;margin-bottom:5px}
+.peer-node span{font:14px/1.6 monospace}
+.peer-node.laptop{left:14.5%}
+.peer-node.desktop{left:85.5%}
+.peer-node.gateway{top:15%;color:var(--violet);background:#f6f2ff;border-color:#aa92ee}
+.peer-node.turn{top:85%;color:var(--muted)}
+.peer-node.laptop,.peer-node.desktop,[data-path=vpn] .gateway,[data-path=turn] .turn{background:#e3fcf5;color:#045b4d;border-color:var(--route)}
+.peer-key{display:flex;justify-content:center;gap:24px;font-size:13px;color:var(--muted);padding:16px 0}
+.peer-key span{display:flex;align-items:center;gap:6px}
+.peer-key span:before{content:"";width:22px;border-top:2px solid #cbd0df}
+.peer-key span:first-child:before{border-top:3px dashed var(--route)}
+.peer-key span:nth-child(2):before{border-top:dashed 2px var(--violet)}
+[data-path=vpn] .peer-key span:nth-child(2){display:none}
+#client-diagram figcaption{border-top:1px solid var(--line);background:var(--paper);text-align:center;padding:20px}
+#peer-route{color:#046b5a}
+#peer-detail{margin:6px auto;max-width:720px}
+#peer-guide{color:var(--violet);font-size:14px}
+@media(max-width:760px){
+  .peer-node{font-size:13px;width:134px;padding:8px 2px}
+  .peer-node span{font-size:12px}
+  .peer-node.laptop{left:2%;transform:translateY(-50%)}
+  .peer-node.desktop{left:auto;right:2%;transform:translateY(-50%)}
+  .peer-key{gap:12px;font-size:12px}
+  .peer-key span:before{width:14px}
+  #client-mode button{padding:8px;font-size:13px}
+  #client-diagram figcaption{padding:15px;font-size:14px}
+}
+@media(max-width:440px){
+  .peer-node.laptop,.peer-node.desktop{width:37%;font-size:11px}
+  .peer-node span{font-size:11px}
+  .peer-key{gap:8px;font-size:11px}
+}
+@media(prefers-reduced-motion:reduce){.peer-map>svg path{animation:none}}

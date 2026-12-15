@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>sgate 开源版文档 · TCP 代理与 IPv4 VPN</title>
-<meta name="description" content="安装 sgate，验证正向与反向 TCP 代理，配置单服务端 IPv4 VPN 并排查常见连接问题。">
+<meta name="description" content="安装 sgate，验证正向与反向 TCP 代理，配置 IPv4 VPN、P2P 和 TURN，切换服务器、管理在线客户端并诊断网络。">
 <link rel="icon" href="logo.svg">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="docs.css">
@@ -19,6 +19,11 @@
 <a href="#proxy">TCP 端口代理</a>
 <a href="#reverse">反向 TCP 代理</a>
 <a href="#vpn">单服务端 VPN</a>
+<a href="#profiles">切换 VPN 服务器</a>
+<a href="#p2p">P2P 与路径选择</a>
+<a href="#turn">内置 TURN 中继</a>
+<a href="#diagnostics">流量与诊断</a>
+<a href="#sessions">账号与在线客户端</a>
 <a href="#faq">常见问题</a>
 </aside>
 <div class="guide">
@@ -92,6 +97,65 @@ vpn-network = 10.77.0.0/24
 vpn-routes = 10.77.0.0/24</code></pre>
 <h3>4　验证互访</h3>
 <p>先用「测试 VPN 连接」检查认证和回显。核对路由及 DNS，保存并应用，再到「实时概览」手动启动 VPN。记录工作站实际分配的 VPN 地址，从笔记本访问该地址上的 SSH 或 Web 服务。测试完成后点击「停止 VPN」恢复网络设置。</p>
+</section>
+<section id="profiles">
+<h2>切换 VPN 服务器</h2>
+<p>在客户端「VPN 配置 → VPN 服务器」中，可分别保存家庭和办公网络的配置。每次只连接一台服务器。</p>
+<ol>
+<li>添加服务器时，填写名称、地址、对应的 VPN 子网和共享密钥。服务端要求账号认证时，再填写用户名和密码。</li>
+<li>点击「测试连接」验证认证与数据回显。测试不会保存资料，添加记录也不会切换当前连接。</li>
+<li>点击「切换」后，在实时概览确认实际连接的服务器和分配的 VPN IP。若两个网络的地址范围不同，请同时核对自定义路由。</li>
+</ol>
+<p>向导第 2 步也可选择已有服务器或新增记录。每台服务器独立保存证书校验设置。使用证书指纹时，先通过可信渠道与管理员核对，再确认保存。</p>
+<p class="note">编辑已有记录时，共享密钥和密码留空会保留原值。保存当前服务器的修改会让正在运行的 VPN 重新连接。</p>
+</section>
+<section id="p2p">
+<h2>P2P 与路径选择</h2>
+<p>以笔记本访问工作站为例，先让两端通过 VPN 地址互访。希望文件直接在两台设备间传输时，再启用 P2P。</p>
+<ol>
+<li>在服务端开启客户端互访，确认两端都能访问 P2P 地址发现端口，通常为 UDP 8446。若服务端位于 NAT 后，还需核对公网端口映射。</li>
+<li>在两台客户端的向导第 3 步启用 P2P，保留服务端证书校验，ICE 策略选择 <code>all</code>。系统已信任服务端证书时，无需额外上传 CA。</li>
+<li>在第 4 步测试并应用配置。启动 VPN 后，访问对端的 VPN IP，再到<a href="#diagnostics">网络诊断</a>确认实际路径。</li>
+</ol>
+<h3>两处 relay 有什么区别？</h3>
+<dl>
+<dt>VPN 中转</dt><dd>vpn-peer-mode = relay</dd>
+<dt>自动选路</dt><dd>vpn-peer-mode = auto<br>vpn-ice-policy = all</dd>
+<dt>仅 TURN 候选</dt><dd>vpn-peer-mode = auto<br>vpn-ice-policy = relay</dd>
+</dl>
+<p>跳过向导第 3 步并应用，会关闭 P2P，使用 VPN 服务端中转。自动选路时，ICE 尝试直连或可用的 TURN 地址。客户端根据延迟和探测超时比较 ICE 路径与 VPN 中转路径，持续改善后才切换。</p>
+<p>仅 TURN 候选会排除 ICE 直连。在账号允许中转时，即使 TURN 不可用，流量也可以走 VPN 服务端。<a href="index.html#client-topology">查看路径示意 →</a></p>
+</section>
+<section id="turn">
+<h2>内置 TURN 中继</h2>
+<p>两端经常无法直连，且有线路更合适的中继节点时，可以启用 TURN。TURN 转发客户端之间的加密数据，会占用中继出口带宽。默认关闭，关闭后仍可尝试 P2P 直连。</p>
+<h3>选择监听与中继端口</h3>
+<p>在服务端「VPN 参数」开启「启用内置 TURN 中继服务」，填写客户端可达的中继 IP。下列端口为 sgate 配置示例，按使用的协议选择监听。空监听框按 Tab 可填入示例地址，保存并应用后生效。</p>
+<dl>
+<dt>地址发现</dt><dd>UDP 8446（独立于 TURN）</dd>
+<dt>TURN</dt><dd>UDP 8449 或 TCP 8449</dd>
+<dt>TURN over TLS</dt><dd>TCP 8450</dd>
+<dt>中继分配</dt><dd>UDP 49152–65535（默认范围）</dd>
+</dl>
+<p>防火墙需允许实际监听端口及中继分配范围。可用 <code>vpn-turn-min-port</code> 和 <code>vpn-turn-max-port</code> 缩小范围。位于 NAT 后时，将 TURN 监听和中继端口按相同端口号映射到服务端。</p>
+<h3>配置凭据</h3>
+<p>使用自动下发时，服务端留空 <code>vpn-turn-accounts-file</code>，客户端启用 P2P 并留空 <code>vpn-ice-servers-file</code>。允许中转的客户端注册控制连接后，可收到本接入节点的 TURN 地址和临时凭据。使用 TLS 时，证书需匹配下发的 IP。</p>
+<p>使用固定 TURN 账号时，客户端需手动配置 ICE 服务文件，提供对应地址和独立凭据。VPN 账号与 TURN 固定账号分别管理。</p>
+</section>
+<section id="diagnostics">
+<h2>流量与网络诊断</h2>
+<p>客户端「实时概览」分图显示汇总、代理、VPN 和 P2P 的发送及接收带宽。要区分 P2P 直连和 TURN 中继，请查看具体对端的路径。</p>
+<ol>
+<li>连接 VPN 后，在「VPN 配置 → 网络诊断」输入对端实际分配的 VPN IPv4 地址，例如 <code>10.77.0.3</code>。</li>
+<li>点击「开始诊断」，查看路径、传输协议、往返延迟与丢包率。首次访问时可能先经服务端转发，等待协商完成后再检查。</li>
+<li>若诊断成功但业务无法访问，请核对目标程序的监听地址、端口和主机防火墙。诊断结果不能代替实际文件下载或业务请求。</li>
+</ol>
+</section>
+<section id="sessions">
+<h2>账号与在线客户端</h2>
+<p>服务端「VPN 配置 → 在线客户端」只列出直接连接本节点的会话，每页 64 条。可按账号、VPN IP、来源地址或传输协议跨页查询，查看连接时间。仅做连接测试的客户端不会列入。</p>
+<p>断开指定会话后，客户端可能自动重连。要阻止后续登录，请在「VPN 账号」搜索该账号，点击「编辑」，禁用并保存。使用共享密钥且未提供账号的连接需单独管理。</p>
+<p class="note">「禁止中转」限制该账号与其他客户端之间的双向 VPN 服务端转发，同时停止发放内置 TURN 临时凭据。在全局允许互访时，P2P 直连仍可使用。独立 TURN 固定账号的权限另行管理。</p>
 </section>
 <section id="faq">
 <h2>常见问题</h2>

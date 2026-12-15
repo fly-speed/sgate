@@ -10,7 +10,8 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') menu(false);
 const sections = [...document.querySelectorAll('section')];
 function highlight() {
   const current = sections.filter(s => s.getBoundingClientRect().top <= 115).pop();
-  for (const link of nav.children) link.classList.toggle('active', link.hash === '#' + current?.id);
+  const sectionId = current?.id === 'client-topology' ? 'paths' : current?.id;
+  for (const link of nav.children) link.classList.toggle('active', link.hash === '#' + sectionId);
 }
 window.addEventListener('scroll', highlight, {passive:true});
 highlight();
@@ -27,9 +28,7 @@ const modes = [
   [['本地映射端口','127.0.0.1:9000'],['sgate 服务端','127.0.0.1:8081'],['目标服务','127.0.0.1:8080'],
    '以单机测试为例，应用连接 9000 端口，客户端把 TCP 连接送到服务端，再由服务端访问 8080 端口上的 Web 服务。整个过程无需修改系统路由。','proxy'],
   [['服务端监听端口','TCP'],['已授权客户端','sgate-client'],['内网服务','SSH / Web'],
-   '客户端先连接服务端。访问者连接服务端的反向端口后，请求经已有隧道到达客户端，再由客户端连接内网目标。','reverse'],
-  [['居家笔记本','10.77.0.2'],['VPN 服务端','10.77.0.1'],['办公室工作站','10.77.0.3'],
-   '以虚拟子网 10.77.0.0/24 为例，笔记本访问工作站的 VPN 地址时，系统按路由将 IP 包交给虚拟网卡。服务端开启客户端互访后即可在两端之间转发。','vpn']
+   '客户端先连接服务端。访问者连接服务端的反向端口后，请求经已有隧道到达客户端，再由客户端连接内网目标。','reverse']
 ];
 tabs('#mode', index => {
   const mode = modes[index];
@@ -38,7 +37,22 @@ tabs('#mode', index => {
   $('#detail').textContent = mode[3];
   $('#more').href = 'docs.html#' + mode[4];
 });
+const clientPaths = [
+  ['vpn', 'Windows → VPN 服务端 → Ubuntu', '服务端开启客户端互访后，通过两端已有的 VPN 隧道转发文件。两台设备无需建立直接连接。'],
+  ['p2p', 'Windows → Ubuntu', '服务端协助双方交换连接信息。直连建立后，文件数据直接在设备之间传输，双方仍保持 VPN 连接。'],
+  ['turn', 'Windows → TURN 中继 → Ubuntu', '直连受阻时，ICE 可以选用 TURN 地址。TURN 转发两端之间的加密数据，VPN 连接仍然保留。']
+];
+tabs('#client-mode', index => {
+  const [path, route, detail] = clientPaths[index];
+  $('#client-diagram').dataset.path = path;
+  $('#peer-route').textContent = route;
+  $('#peer-detail').textContent = detail;
+  $('#peer-guide').href = 'docs.html#' + path;
+});
 tabs('#screen', index => {
+  $('#admin-detail').textContent = index
+    ? '服务端 · 按账号或 IP 查找在线客户端，断开指定会话，或在账号页禁用账号、限制中转。'
+    : '客户端 · 在向导中选择 VPN 服务器，按需开启 P2P。用网络诊断查看两台设备间的实际路径。';
   const file = 'sgate-' + (index ? 'server' : 'client') + '-overview.png';
   $('#preview').href = file;
   $('#preview img').src = file;
