@@ -1,6 +1,7 @@
 package vpn
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
@@ -28,21 +29,48 @@ type ICEConfig struct {
 	revision [32]byte
 }
 
-func LoadICEServers(path string) ([]ICEServer, error) {
-	if path == "" {
-		return nil, nil
+const MaxICEFileSize = 64 << 10
+
+// ValidateICEUpload checks the JSON and URIs without opening CA paths from an upload.
+func ValidateICEUpload(data []byte) error {
+	return validateICEFile(data, "", false)
+}
+
+// ValidateBundleICE excludes file references from portable profiles.
+func ValidateBundleICE(data []byte, policy string) error {
+	return validateICEFile(data, policy, true)
+}
+
+func validateICEFile(data []byte, policy string, portable bool) error {
+	if len(data) > MaxICEFileSize {
+		return errors.New("ICE servers file too large")
 	}
-	f, e := os.Open(path)
-	if e != nil {
-		return nil, e
+	servers, err := decodeICEServers(bytes.NewReader(data))
+	if err != nil {
+		return err
 	}
-	defer f.Close()
-	if info, e := f.Stat(); e != nil || info.Size() > 64*1024 {
-		return nil, errors.New("ICE servers file too large or unreadable")
+	if len(servers) == 0 {
+		return errors.New("empty ICE server list")
 	}
-	d := json.NewDecoder(io.LimitReader(f, 64*1024))
+	for _, server := range servers {
+		if portable && server.CAFile != "" {
+			return errors.New("non-portable CA file")
+		}
+		if len(server.URLs) == 0 {
+			return errors.New("missing ICE server URLs")
+		}
+	}
+	if policy == "relay" {
+		_, err = iceURLs(ICEConfig{Policy: policy, Servers: servers})
+	}
+	return err
+}
+
+func decodeICEServers(r io.Reader) ([]ICEServer, error) {
+	d := json.NewDecoder(io.LimitReader(r, MaxICEFileSize))
 	d.DisallowUnknownFields()
 	var servers []ICEServer
+	var e error
 	if e = d.Decode(&servers); e != nil {
 		return nil, errors.New("invalid ICE servers JSON")
 	}
@@ -54,6 +82,25 @@ func LoadICEServers(path string) ([]ICEServer, error) {
 		return nil, errors.New("ICE servers file requires one JSON array")
 	}
 	_, e = iceURLs(ICEConfig{Servers: servers})
+	if e != nil {
+		return nil, e
+	}
+	return servers, nil
+}
+
+func LoadICEServers(path string) ([]ICEServer, error) {
+	if path == "" {
+		return nil, nil
+	}
+	f, e := os.Open(path)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	if info, e := f.Stat(); e != nil || info.Size() > MaxICEFileSize {
+		return nil, errors.New("ICE servers file too large or unreadable")
+	}
+	servers, e := decodeICEServers(f)
 	if e != nil {
 		return nil, e
 	}

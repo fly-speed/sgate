@@ -26,6 +26,7 @@ type networkSetupError struct{ err error }
 func (e *networkSetupError) Error() string { return "configure VPN network: " + e.err.Error() }
 
 type peer struct {
+	interactive       bool
 	controlMu         sync.Mutex
 	controlMessage    func(peerMessage) error
 	peerSession       *peerServerSession
@@ -62,7 +63,57 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error, re
 	p.started = time.Now()
 
 	bulkSize := min(1000, c.MTU*3/4)
-	done := make(chan error, 3)
+	workers := 3
+	q, isQUIC := p.conn.(quicConnection)
+	var lane *interactiveQueue
+	if isQUIC && p.interactive {
+		workers += 2
+		lane = &interactiveQueue{frames: make(chan []byte, 8)}
+	}
+	done := make(chan error, workers)
+	// The TUN and forwarding callbacks expect a single consumer per peer.
+	var delivery sync.Mutex
+	deliver := func(packets [][]byte) error {
+		if lane != nil {
+			delivery.Lock()
+			defer delivery.Unlock()
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		for _, packet := range packets {
+			if !isPathProbeIP(packet) {
+				p.businessActivity()
+				break
+			}
+		}
+		began := time.Now()
+		defer func() { storeMax(&c.Stats.tunWriteMax, uint64(time.Since(began))) }()
+		if len(receiveBatch) > 0 {
+			return receiveBatch[0](packets)
+		}
+		for _, packet := range packets {
+			if err := receive(packet); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if lane != nil {
+		go func() { done <- lane.write(ctx, q.Conn, c.Stats) }()
+		go func() {
+			stream, err := q.AcceptUniStream(ctx)
+			if err == nil {
+				var single [1][]byte
+				err = readInteractive(stream, c.MTU, func(packet []byte) error {
+					c.Stats.interactiveRX.Add(1)
+					single[0] = packet
+					return deliver(single[:])
+				})
+			}
+			done <- err
+		}()
+	}
 	go func() {
 		var id uint64
 		var ticker *time.Ticker
@@ -124,6 +175,13 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error, re
 						total += len(packet)
 					}
 					continue
+				}
+				if lane != nil && interactiveIP(packet) {
+					if lane.enqueue(packet, time.Now()) {
+						total += len(packet)
+						continue
+					}
+					c.Stats.interactiveFallback.Add(1)
 				}
 				if clampTCPMSS(packet, c.MTU) {
 					c.Stats.mssClamped.Add(1)
@@ -328,30 +386,10 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error, re
 				bulk = bulk || len(packet) >= bulkSize
 			}
 			if len(packets) > 0 {
-				hasBusiness := false
-				for _, packet := range packets {
-					if !isPathProbeIP(packet) {
-						hasBusiness = true
-						break
-					}
-				}
-				if hasBusiness {
-					p.businessActivity()
-				}
-				began := time.Now()
 				if bulk {
-					p.noteNoisePressure(began)
+					p.noteNoisePressure(time.Now())
 				}
-				if len(receiveBatch) > 0 {
-					err = receiveBatch[0](packets)
-				} else {
-					for _, packet := range packets {
-						if err = receive(packet); err != nil {
-							break
-						}
-					}
-				}
-				storeMax(&c.Stats.tunWriteMax, uint64(time.Since(began)))
+				err = deliver(packets)
 			}
 			clear(packetStorage[:])
 			return err
@@ -429,7 +467,7 @@ func (p *peer) run(ctx context.Context, c Config, receive func([]byte) error, re
 		done <- err
 	}()
 	var result error
-	remaining := 3
+	remaining := workers
 	select {
 	case result = <-done:
 		remaining--
@@ -587,7 +625,7 @@ func ListenServer(config Config, dev Device) (*Server, error) {
 		context.AfterFunc(ctx, func() { admitted.Add(-1) })
 		return context.WithValue(ctx, flowContextKey{}, newDatagramFlow()), nil
 	}}
-	listener, err := tr.Listen(c.TLS, quicConfig(c.Stats))
+	listener, err := tr.Listen(c.TLS, vpnQUICConfig(c.Stats))
 	if err != nil {
 		tr.Close()
 		udp.Close()
@@ -800,6 +838,10 @@ func (s *Server) accept(ctx context.Context, conn connection) {
 	} else {
 		challenge = assignmentChallengePrefix + challenge
 	}
+	_, isQUIC := conn.(quicConnection)
+	if isQUIC {
+		challenge += interactiveCapability
+	}
 	if s.peerListener != nil {
 		if s.cfg.PeerAdvertise != "" {
 			challenge += ":peer-host-v1"
@@ -818,7 +860,7 @@ func (s *Server) accept(ctx context.Context, conn connection) {
 		conn.CloseWithError(authInvalidHelloCode, "invalid VPN authentication message")
 		return
 	}
-	if !hmac.Equal([]byte(h.Proof), []byte(proof(s.cfg.Key, challenge, h))) {
+	if (h.Interactive && !isQUIC) || !hmac.Equal([]byte(h.Proof), []byte(proof(s.cfg.Key, challenge, h))) {
 		s.cfg.Stats.auth.Add(1)
 		if s.cfg.Logf != nil {
 			s.cfg.Logf("VPN authentication rejected: peer=%s probe=%t reason=shared-key-mismatch", conn.RemoteAddr(), h.Probe)
@@ -898,7 +940,7 @@ func (s *Server) accept(ctx context.Context, conn connection) {
 		return
 	}
 	flow, _ := conn.Context().Value(flowContextKey{}).(*datagramFlow)
-	p := &peer{trafficGeneration: time.Now().UTC().Format(time.RFC3339Nano), conn: conn, control: control, id: identity, ip: ip, account: account, accountMessage: h.Proof, accountProof: accountProof, queue: newPacketQueue(s.cfg.QueueMaxAge, s.cfg.Live), padding: h.Padding, flow: flow}
+	p := &peer{interactive: h.Interactive, trafficGeneration: time.Now().UTC().Format(time.RFC3339Nano), conn: conn, control: control, id: identity, ip: ip, account: account, accountMessage: h.Proof, accountProof: accountProof, queue: newPacketQueue(s.cfg.QueueMaxAge, s.cfg.Live), padding: h.Padding, flow: flow}
 	p.noRelay.Store(current.noRelay[account])
 	old := s.peers[ip]
 	if (old != nil && old.id != identity) || (old == nil && len(s.peers) >= s.cfg.Live.Snapshot().MaxClients) {
@@ -1252,6 +1294,8 @@ func clientConnection(ctx context.Context, c Config, id string, active *atomic.P
 		}
 	}
 	h := hello{PeerICE: peerKey != "" && strings.Contains(challenge, ":ice-v1:") && c.ICE.Policy != "legacy", PeerAux: peerAux && peerKey != "", PeerKey: peerKey, Padding: strings.HasPrefix(challenge, paddingChallengePrefix), ID: id, IP: requested, Network: c.Network.String(), MTU: c.MTU}
+	_, isQUIC := conn.(quicConnection)
+	h.Interactive = isQUIC && strings.Contains(challenge, interactiveCapability)
 	h.PeerHost = peerKey != "" && strings.Contains(challenge, ":peer-host-v1:")
 	if err = signHello(c, challenge, &h); err != nil {
 		return err
@@ -1291,7 +1335,7 @@ func clientConnection(ctx context.Context, c Config, id string, active *atomic.P
 		c.Assigned(assigned)
 	}
 	control.SetDeadline(time.Time{})
-	p := &peer{conn: conn, control: control, id: id, ip: c.ClientIP, queue: newPacketQueue(c.QueueMaxAge, c.Live), padding: h.Padding && reply.Padding, flow: flow}
+	p := &peer{interactive: h.Interactive, conn: conn, control: control, id: id, ip: c.ClientIP, queue: newPacketQueue(c.QueueMaxAge, c.Live), padding: h.Padding && reply.Padding, flow: flow}
 	var deviceWriteMu sync.Mutex
 	if c.PeerMode == "auto" && peerKey != "" && reply.PeerToken != "" && validPeerPort(reply.PeerPort) && (c.Transport != "udp" || (h.PeerAux && reply.PeerAux)) {
 		direct, e := newPeerClient(conn.Context(), c, assigned, peerCert, p.sendControl, func(packet []byte) {

@@ -6,7 +6,7 @@ import (
 	"io"
 )
 
-const Version = "2.0.0"
+const Version = "2.0.1"
 
 // BuildTime is injected by the release build as a UTC RFC 3339 timestamp.
 var BuildTime = "unknown"

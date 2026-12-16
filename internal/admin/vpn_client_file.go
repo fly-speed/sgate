@@ -50,6 +50,14 @@ func (h *Handler) importVPNClientFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		pattern = "vpn-pin-*.pem"
+	case "ice":
+		data = []byte(input.Content)
+		defer clear(data)
+		if vpn.ValidateICEUpload(data) != nil {
+			problem(w, 400, "请上传不超过 64 KiB 的 STUN/TURN JSON 数组，检查 urls 和 TURN 账号、密码。")
+			return
+		}
+		pattern = "vpn-ice-*.json"
 	case "ca":
 		data = []byte(input.Content)
 		if len(data) > maxVPNCAFile || !x509.NewCertPool().AppendCertsFromPEM(data) {

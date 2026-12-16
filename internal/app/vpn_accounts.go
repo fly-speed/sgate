@@ -6,6 +6,7 @@ import (
 
 	"sgate/internal/admin"
 	"sgate/internal/cli"
+	"sgate/internal/vpn"
 )
 
 func (c *controller) manageVPNAccounts(change *admin.VPNAccountChange) (admin.VPNAccountsSnapshot, error) {
@@ -46,4 +47,14 @@ func (c *controller) manageVPNAccounts(change *admin.VPNAccountChange) (admin.VP
 	c.current.vpn = prepared
 	view.LiveApplied = true
 	return view, nil
+}
+
+func (c *controller) vpnExportConfig() *vpn.Config {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.role != "server" || c.current.vpn == nil || c.restartPending {
+		return nil
+	}
+	cfg := c.current.vpn.Config
+	return &cfg
 }

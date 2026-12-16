@@ -54,7 +54,7 @@ func dialConnection(ctx context.Context, c Config, direct ...bool) (connection, 
 		return dialUDP(ctx, c, direct...)
 	}
 	if c.Transport == "" || c.Transport == "quic" {
-		q, err := quic.DialAddr(ctx, c.Address, c.TLS, quicConfig(c.Stats))
+		q, err := quic.DialAddr(ctx, c.Address, c.TLS, vpnQUICConfig(c.Stats))
 		if err != nil {
 			return nil, err
 		}

@@ -123,6 +123,8 @@ func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		h.vpnOnline(w, r)
 	case r.URL.Path == "/api/vpn-diagnose" && r.Method == "POST":
 		h.diagnoseVPN(w, r)
+	case r.URL.Path == "/api/vpn-bundle" && r.Method == "POST":
+		h.vpnBundle(w, r)
 	case r.URL.Path == "/api/vpn-profiles" && (r.Method == "GET" || r.Method == "POST"):
 		h.vpnProfiles(w, r)
 	case r.URL.Path == "/api/vpn-certificate" && r.Method == "POST":
@@ -131,6 +133,8 @@ func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		h.importVPNClientFile(w, r)
 	case r.URL.Path == "/api/vpn-mesh-probe" && r.Method == "POST":
 		h.testMeshEndpoints(w, r)
+	case r.URL.Path == "/api/vpn-test-certificate" && r.Method == "POST":
+		h.generateVPNTestCertificate(w, r)
 	case r.URL.Path == "/api/vpn-server-files" && (r.Method == "GET" || r.Method == "PUT"):
 		h.vpnServerFiles(w, r)
 	case r.URL.Path == "/api/vpn-accounts" && (r.Method == "GET" || r.Method == "PUT"):

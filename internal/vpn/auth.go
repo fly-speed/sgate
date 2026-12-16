@@ -18,6 +18,7 @@ const authInvalidHelloCode = 0x100
 const accountChallengePrefix = assignmentChallengePrefix + "account-v1:"
 
 type hello struct {
+	Interactive  bool   `json:"interactive,omitempty"`
 	PeerICE      bool   `json:"peer_ice,omitempty"`
 	PeerAux      bool   `json:"peer_aux,omitempty"`
 	PeerHost     bool   `json:"peer_host,omitempty"`
@@ -61,6 +62,9 @@ func proof(key []byte, challenge string, h hello) string {
 	m := hmac.New(sha256.New, key)
 	// Fixed order and JSON encoding avoid ambiguous concatenation.
 	parts := []any{Protocol, challenge, h.ID, h.IP, h.Network, h.MTU}
+	if h.Interactive {
+		parts = append(parts, interactiveCapability)
+	}
 	if h.PeerKey != "" {
 		parts = append(parts, "peer-v1", h.PeerKey)
 	}
@@ -149,6 +153,9 @@ func readJSONLimit(r io.Reader, v any, limit uint32) error {
 func welcomeProof(key []byte, challenge string, h hello, w welcome) string {
 	m := hmac.New(sha256.New, key)
 	parts := []any{Protocol, "server", challenge, h.ID, w.IP, w.Gateway, w.Network, w.MTU}
+	if h.Interactive {
+		parts = append(parts, interactiveCapability)
+	}
 	if h.PeerKey != "" {
 		parts = append(parts, "peer-v1", h.PeerKey, w.PeerToken, w.PeerPort)
 	}

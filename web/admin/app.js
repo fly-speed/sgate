@@ -203,7 +203,21 @@ function showConfigParameterHelp(field, role = configRole) {
   };
   section("主要用途", "Purpose", () => configDescription(field, role));
   const topics = parameterHelpTopics.filter(topic => topic[0].split(" ").includes(field.key));
-  if (topics.length) section("配置说明", "Configuration guidance", () => topics.map(topic => parameterHelpText(topic[1], topic[2])).join("\n\n"));
+  if (field.key === "vpn-ice-servers-file") {
+    section("配置说明", "Configuration guidance", () => parameterHelpText(
+      "选择「启用 P2P，优先直连」和「自动（推荐）」时，通常留空即可。客户端用服务端提供的 STUN 地址发现公网映射。服务端启用内置 TURN 且未指定固定账号文件时，允许中转的客户端可自动获取临时凭据。直连失败后，双方允许中转且转发路径可用时可通过 VPN 服务端互访。\n\n「仅 TURN 中继」需要可用的 TURN 服务，不尝试直连。「旧版打洞」不使用 ICE。使用自定义服务后不再自动获取内置 TURN 临时凭据，清空路径并保存应用可恢复自动获取。",
+      "With P2P enabled and Automatic selected, usually leave this blank. STUN discovers public mappings. Clients with relay permission can receive temporary credentials when built-in TURN is enabled without static accounts. VPN server forwarding remains available if both clients have permission and a working route.\n\nTURN only requires a TURN service and skips direct attempts. Legacy mode bypasses ICE. Custom services disable automatic TURN credentials. Clear the path, save and apply to restore automatic configuration."));
+    section("JSON 文件示例", "Sample JSON file", () => parameterHelpText(
+      "使用第三方服务或固定 TURN 账号时，将下列示例另存为 ice-servers.json，替换示例地址和凭据，删除不用的服务。上传后自动填入客户端上的新路径，也可填写已有文件路径。",
+      "For external services or static TURN accounts, save this as ice-servers.json. Replace example endpoints and credentials and remove unused services. Upload to fill in a new client path or enter an existing path."));
+    const sample = document.createElement("pre");
+    sample.className = "ice-json-example";
+    sample.textContent = iceJSONExample();
+    body.append(sample);
+    section("文件要求", "File requirements", () => parameterHelpText(
+      "UTF-8 JSON 数组，最大 64 KiB，最多 8 组服务、共 16 个地址。每组 urls 为地址数组。TURN 须填写独立的 username 和 credential，请妥善保管文件。仅 turns:relay.example.com:8450?transport=tcp 这类 TLS/TCP 地址可选用 ca_file，路径相对 JSON 文件解析。上传不包含 CA 文件，请提前将 CA 放在客户端。",
+      "Use a UTF-8 JSON array up to 64 KiB, with up to 8 entries and 16 URLs total. Each urls field is an array. TURN requires separate username and credential values. Keep the file private. Optional ca_file is for TLS/TCP only, e.g. turns:relay.example.com:8450?transport=tcp. Relative paths resolve beside the JSON file. Install the CA on the client separately before use."));
+  } else if (topics.length) section("配置说明", "Configuration guidance", () => topics.map(topic => parameterHelpText(topic[1], topic[2])).join("\n\n"));
   if (field.default !== undefined && !field.secret) section("默认值", "Default", () => field.default === "" ? parameterHelpText("未设置", "Not set") : String(field.default));
   if (field.validation?.hint) section("格式与范围", "Format and limits", () => t(field.validation.hint));
   if (field.validation?.choices) section("可选值", "Allowed values", () => field.validation.choices.join(" / "));
@@ -249,6 +263,7 @@ function updateNavigationRole(role) {
   $("vpn-nav").hidden = !configured;
   $("vpn-wizard-nav").hidden = !configured;
   $("vpn-online-nav").hidden = role !== "server";
+  $("vpn-accounts-nav").hidden = role !== "server";
   $("vpn-diagnostics-nav").hidden = role !== "client";
   $("vpn-profiles-nav").hidden = role !== "client";
   $("vpn-certificates-nav").hidden = role !== "server";
@@ -836,7 +851,7 @@ function renderConfigFields(fields, runtime, role) {
     saveButton.addEventListener("click", () => saveConfigField(entry));
     configInputs.push(entry);
     if (configRole === "client" && field.key === "key-file") renderClientKeyEditor(editor);
-    if (configRole === "server" && ["vpn-tls-cert", "vpn-tls-key", "vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key", "vpn-mesh-members-file", "vpn-mesh-access-file", "vpn-turn-accounts-file"].includes(field.key)) {
+    if ((configRole === "client" && field.key === "vpn-ice-servers-file" && !overridden) || configRole === "server" && ["vpn-tls-cert", "vpn-tls-key", "vpn-mesh-ca", "vpn-mesh-cert", "vpn-mesh-key", "vpn-mesh-members-file", "vpn-mesh-access-file", "vpn-turn-accounts-file"].includes(field.key)) {
       row.classList.toggle("vpn-config-file-row", true);
       renderVPNConfigFileControl(entry, editor);
     }
@@ -1880,7 +1895,7 @@ async function loadCertificateManager() {
     model.records=data.records||[];renderCertificateManager();localText($("certificates-status"),()=>"");
   } catch(error) {if(model===certificateView&&run===epoch&&request===model.request)localText($("certificates-status"),()=>errorText(error));}
 }
-function saveCertificateDownload(blob,filename) {
+function saveAdminDownload(blob,filename) {
   const url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download=filename;
   document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
@@ -1923,7 +1938,7 @@ async function runCertificateAction(action,record={}) {
     payload.archive="";
     if(model!==certificateView||run!==epoch)return;
     if(exporting) {
-      saveCertificateDownload(result,action==="export-ca"?"sgate-mesh-ca-"+record.id+".zip":"sgate-mesh-node-"+record.node_id+".zip");
+      saveAdminDownload(result,action==="export-ca"?"sgate-mesh-ca-"+record.id+".zip":"sgate-mesh-node-"+record.node_id+".zip");
       localText($("certificates-status"),()=>t("已下载证书包，请保密保存。"));
     } else if(action==="use-node") {
       if($("vpn-certificates").hidden===true||configSaving||serviceRestarting||payload.revision!==revision||[...fields.values()].some(entry=>!configInputs.includes(entry)))return;
@@ -2314,7 +2329,8 @@ function renderVPNConfigFileControl(entry, editor) {
   const file = document.createElement("input");
   file.type = "file";
   file.hidden = true;
-  file.accept = ["vpn-mesh-members-file","vpn-mesh-access-file","vpn-turn-accounts-file"].includes(entry.key) ? ".json,application/json" : ".pem,.crt,.cer,.key";
+  const ice = entry.key === "vpn-ice-servers-file";
+  file.accept = ice || ["vpn-mesh-members-file","vpn-mesh-access-file","vpn-turn-accounts-file"].includes(entry.key) ? ".json,application/json" : ".pem,.crt,.cer,.key";
   const upload = document.createElement("button");
   upload.type = "button";
   upload.className = "secondary";
@@ -2327,7 +2343,7 @@ function renderVPNConfigFileControl(entry, editor) {
     if (selected) return uploadVPNConfigFile(entry, selected);
   });
   const help = document.createElement("small");
-  localText(help, () => t("选择文件后立即上传；已有文件会被覆盖，保存并应用后生效。"));
+  localText(help, () => t(ice ? "留空自动获取。上传 JSON 后填入新路径，保存并应用后生效。" : "选择文件后立即上传；已有文件会被覆盖，保存并应用后生效。"));
   entry.uploadButton = upload;
   entry.uploadFile = file;
   editor.replaceChildren();
@@ -2340,14 +2356,31 @@ function renderVPNConfigFileControl(entry, editor) {
   editor.append(controls, help, entry.error);
 }
 
+async function importICEFile(selected) {
+  if (selected.size > 64 * 1024) throw new Error(t("STUN/TURN 配置文件不能超过 64 KiB"));
+  const run = epoch, content = await selected.text();
+  if (run !== epoch) return;
+  return api("vpn-client-file", {method:"POST", body:JSON.stringify({kind:"ice", content})});
+}
+
 async function uploadVPNConfigFile(entry, selected) {
-  if (configSaving || serviceRestarting || vpnAccountsBusy || configRole !== "server" ||
+  const ice = entry.key === "vpn-ice-servers-file";
+  if (configSaving || serviceRestarting || vpnAccountsBusy || configRole !== (ice ? "client" : "server") ||
       (entry.dirty && entry.input.value !== entry.uploadedPath)) return;
   const run = epoch;
   configSaving = true;
   setConfigBusy(true);
   setConfigError(entry.input, "", entry.error);
   try {
+    if (ice) {
+      notice(() => t("正在上传…"));
+      const result = await importICEFile(selected);
+      if (run !== epoch || !configInputs.includes(entry)) return;
+      entry.uploadedPath = entry.input.value = result.path;
+      entry.input.dispatchEvent(new Event("input"));
+      notice(() => t("上传完成，请保存并应用配置。"));
+      return;
+    }
     if (selected.size > 256 * 1024) throw new Error(t("文件过大"));
     notice(() => t("正在上传…"));
     const files = await api("vpn-server-files");
@@ -2557,6 +2590,187 @@ function canLeaveVPNAccountEdit() {
   return !vpnAccountsBusy && (!vpnAccountDirty || window.confirm(t("将放弃未保存的账号修改，继续吗？")));
 }
 
+function iceJSONExample() {
+  return JSON.stringify([
+      {urls:["stun:stun.example.com:3478"]},
+      {urls:["turn:relay.example.com:8449?transport=udp", "turn:relay.example.com:8449?transport=tcp"],
+        username:"turn-user", credential:"replace-with-turn-password"}
+    ], null, 2);
+}
+
+function renderICEGuidance(heading, hint, strategy, custom, exporting = false) {
+    localText(heading, () => t("高级设置 · STUN / TURN") + " · " + t(strategy === "legacy" ? "旧版打洞" :
+      strategy === "relay" ? "仅 TURN 中继" : custom ? "已指定配置文件" : "自动（推荐）"));
+    localText(hint, () => t(strategy === "legacy" ? "旧版打洞不使用 ICE。要使用 STUN 或 TURN，请切换到自动。" :
+      custom && exporting ? "JSON 将随配置包加密导出，导入后由客户端单独保存。使用自定义服务时不会自动获取内置 TURN 临时凭据。" :
+      custom ? "已指定本机配置文件。使用自定义服务时不会自动获取内置 TURN 临时凭据。" :
+      strategy === "relay" ? "仅尝试 TURN 中继，不尝试直连。请确认服务端可下发临时凭据，或指定含 TURN 地址和凭据的配置文件。" :
+      "配置文件留空即可。客户端使用服务端提供的 STUN 地址发现公网映射。若服务端启用临时 TURN 授权，允许中转的账号还可自动获取凭据。"));
+}
+
+function setupBundleICE() {
+  const panel = $("bundle-ice-row"), policy = $("bundle-ice"), picker = $("bundle-ice-file");
+  panel.open = $("bundle-ice-example").open = false;
+  $("bundle-ice-json").textContent = iceJSONExample();
+  policy.value = "all";
+  localText($("bundle-peer-warning"), () => configDescription({key:"vpn-peer-skip-verify"}, "client"));
+  const refresh = () => {
+    panel.hidden = $("bundle-peer").value !== "auto";
+    $("bundle-peer-skip-row").hidden = panel.hidden;
+    if (panel.hidden) $("bundle-peer-skip").checked = false;
+    const legacy = policy.value === "legacy";
+    $("bundle-ice-source").hidden = $("bundle-ice-example").hidden = legacy;
+    if (legacy || panel.hidden) picker.value = "";
+    const name = picker.files?.[0]?.name || "";
+    $("bundle-ice-clear").hidden = !name;
+    $("bundle-ice-name").title = name;
+    localText($("bundle-ice-name"), () => name || t("留空自动获取"));
+    renderICEGuidance($("bundle-ice-summary"), $("bundle-ice-hint"), policy.value, !!name, true);
+  };
+  $("bundle-ice-upload").onclick = () => picker.click();
+  $("bundle-ice-clear").onclick = () => { picker.value = ""; refresh(); };
+  $("bundle-peer").onchange = policy.onchange = picker.onchange = refresh;
+  refresh();
+}
+
+function bundleOptionsText(options) {
+  return Object.entries(options || {}).filter(([,value]) => value).map(([key,value]) =>
+    key === "vpn-ice-servers-file" ? t("已包含 STUN/TURN 配置文件") :
+    key === "vpn-peer-mode" ? t(value === "auto" ? "启用 P2P，优先直连" : "关闭 P2P，仅通过服务端中转")
+      : t(vpnWizardLabels[key] || key) + " " + value).join(" · ");
+}
+
+function openVPNBundle(account, view, quick = false) {
+  const dialog = $("vpn-bundle"), form = $("bundle-form"), submit = $("bundle-submit");
+  const exporting = !!account, wizard = vpnWizard, run = epoch;
+  const file = $("bundle-file"), code = $("bundle-code"), preview = $("bundle-preview");
+  const error = $("bundle-error"), server = $("bundle-server");
+  let contents = "", download, busy = false;
+  form.reset();
+  error.textContent = $("bundle-info").textContent = "";
+  $("bundle-import").hidden = exporting;
+  $("bundle-export").hidden = !exporting;
+  const confirmSkip = $("bundle-confirm-skip"), confirmRow = $("bundle-confirm-row");
+  confirmSkip.checked = false;
+  $("bundle-result").hidden = preview.hidden = confirmRow.hidden = true;
+  $("bundle-user").textContent = account?.username || "";
+  const exportInputs = [server, ...["label","peer","peer-skip","ice","ice-file","ice-upload","ice-clear","mtu","dns","whitelist"].map(id => $("bundle-" + id))];
+  exportInputs.forEach(el => el.disabled = false);
+  $("bundle-name-row").hidden = !quick;
+  if (exporting) {
+    const saved = key => configInputs.find(row => row.key === key)?.original;
+    $("bundle-network").textContent = saved("vpn-network") || "—";
+    $("bundle-mtu").value = saved("vpn-mtu") || "1280";
+    $("bundle-peer").value = "relay";
+    setupBundleICE();
+  }
+  server.readOnly = false;
+  localText($("bundle-title"), () => t(exporting ? "导出客户端配置" : "导入客户端配置"));
+  const update = () => localText(submit, () => t(exporting ? (download ? "重新下载" : "生成并下载") : contents ? "确认导入" : quick ? "一键导入" : "预览配置"));
+  update();
+  file.onchange = code.oninput = () => {
+    contents = "";
+    confirmSkip.checked = false;
+    preview.hidden = confirmRow.hidden = true;
+    $("bundle-name-row").hidden = !quick;
+    error.textContent = "";
+    update();
+  };
+  $("bundle-close").onclick = () => dialog.close();
+  dialog.oncancel = event => { if (busy) event.preventDefault(); };
+  dialog.onclose = () => {
+    form.reset();
+    $("bundle-secret").value = contents = "";
+    download = null;
+    form.onsubmit = null;
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (busy || run !== epoch) return;
+    busy = true;
+    error.textContent = "";
+    const controls = Array.from(dialog.querySelectorAll("button,input,select"));
+    controls.forEach(el => el.disabled = true);
+    const post = data => api("vpn-bundle", {method:"POST",body:JSON.stringify(data)});
+    try {
+      if (exporting) {
+        if (!download) {
+          const options = {"vpn-peer-mode":$("bundle-peer").value};
+          if (options["vpn-peer-mode"] === "auto") options["vpn-ice-policy"] = $("bundle-ice").value;
+          for (const [id,key] of [["mtu","vpn-mtu"],["dns","vpn-dns"],["whitelist","vpn-ip-whitelist"]]) {
+            const value = $("bundle-" + id).value.trim();
+            if (value) options[key] = value;
+          }
+          const selectedICE = options["vpn-peer-mode"] === "auto" && options["vpn-ice-policy"] !== "legacy" && $("bundle-ice-file").files?.[0];
+          let ice;
+          if (selectedICE) {
+            if (selectedICE.size > 64 * 1024) throw new Error(t("STUN/TURN 配置文件不能超过 64 KiB"));
+            ice = await selectedICE.text();
+            if (!ice.trim()) throw new Error(t("STUN/TURN 配置文件不能为空"));
+            if (!dialog.open || run !== epoch) return;
+          }
+          const peer_skip_verify = options["vpn-peer-mode"] === "auto" && $("bundle-peer-skip").checked || undefined;
+          const data = await post({action:"export",ice,peer_skip_verify,username:account.username,revision:view.revision,
+            server:server.value.trim(),name:$("bundle-label").value.trim(),options});
+          if (!dialog.open || run !== epoch) return;
+          download = new Blob([data.file], {type:"application/octet-stream"});
+          server.readOnly = true;
+          $("bundle-secret").value = data.code;
+          $("bundle-result").hidden = false;
+          update();
+        }
+        saveAdminDownload(download,"sgate-"+account.username.replace(/[^a-z0-9_-]/gi,"_")+".sgate");
+        return;
+      }
+      if (!quick && (wizard !== vpnWizard || !wizard.profiles)) throw new Error(t("配置已变化，请重新打开向导。"));
+      const selected = file.files[0];
+      if (!selected || !code.value.trim()) throw new Error(t("请选择配置包并填写导入码"));
+      if (selected.size > 192*1024) throw new Error(t("文件过大"));
+      const input = {revision:quick ? profileRevision : wizard.profiles.revision,code:code.value.trim(),file:contents || await selected.text()};
+      // Testing packages must show the endpoint and risk even for quick import.
+      if (!contents && (!quick || input.file.startsWith("sgate-vpn-v3."))) {
+        const data = await post({...input,action:"preview"});
+        if (!dialog.open || run !== epoch) return;
+        contents = input.file;
+        $("bundle-info").textContent = [data.server, data.network+" · "+data.username, bundleOptionsText(data.options), data.custom_ice && t("已包含 STUN/TURN 配置文件"), "SHA-256  "+data.fingerprint].filter(Boolean).join("\n");
+        confirmRow.hidden = !data.peer_skip_verify;
+        if (!quick || !$("bundle-name").value.trim()) $("bundle-name").value = data.name;
+        preview.hidden = $("bundle-name-row").hidden = false;
+        update();
+        return;
+      }
+      if (!confirmRow.hidden) {
+        if (!confirmSkip.checked) throw new Error(t("请确认此配置包将在 P2P 模式下跳过服务端证书校验"));
+        input.confirm_peer_skip = true;
+      }
+      const added = await post({...input,action:"import",name:$("bundle-name").value.trim()});
+      if (run !== epoch || !dialog.open) return;
+      dialog.close();
+      if (quick) {
+        const refreshed = await runVPNProfiles("load");
+        if (run === epoch && refreshed) profileStatus(t("已导入 VPN 服务器") + " · " + added.name);
+        return;
+      }
+      if (wizard !== vpnWizard) return;
+      const data = await api("vpn-profiles");
+      if (run !== epoch || wizard !== vpnWizard) return;
+      renderWizardProfiles(data,added.id);
+      if (wizard.selectedProfile?.options?.["vpn-peer-mode"]) showVPNWizardStep(vpnWizardFinishStep());
+      vpnWizardResult(() => t("服务器已添加并选中，保存并应用后生效。"));
+    } catch (e) {
+      if (run === epoch && dialog.open) error.textContent = errorText(e);
+      else if (run === epoch && wizard === vpnWizard) vpnWizardResult(() => errorText(e),true);
+    } finally {
+      busy = false;
+      controls.forEach(el => el.disabled = !!download && exportInputs.includes(el));
+    }
+  };
+  dialog.showModal();
+}
+acceptExampleOnTab($("bundle-server"), () => $("bundle-server").placeholder);
+$("profile-import").addEventListener("click", () => openVPNBundle(null, null, true));
+$("wizard-bundle-open").addEventListener("click", () => openVPNBundle());
+
 function renderVPNAccountPage(view, page, editing = null) {
   const query = vpnAccountQuery.trim().toLowerCase();
   const matches = query ? view.accounts.filter(a => a.username.toLowerCase().includes(query)) : view.accounts;
@@ -2592,7 +2806,16 @@ function renderVPNAccountPage(view, page, editing = null) {
       edit.addEventListener("click", () => {
         if (canLeaveVPNAccountEdit()) renderVPNAccountPage(view, vpnAccountPage, account);
       });
-      summary.append(name, status, relay, edit);
+      const actions = document.createElement("div");
+      actions.className = "bundle-actions";
+      const bundle = document.createElement("button");
+      bundle.type = "button";
+      bundle.className = "secondary";
+      bundle.disabled = !!account.disabled || !!view.blocked;
+      localText(bundle, () => t("导出客户端配置"));
+      bundle.addEventListener("click", () => openVPNBundle(account, view));
+      actions.append(edit, bundle);
+      summary.append(name, status, relay, actions);
       list.append(summary);
       continue;
     }
@@ -2834,6 +3057,36 @@ function clientPeerEnabled() {
 function clientPeerSkipsVerification() {
   return clientPeerEnabled() && !!vpnWizard.fields.get("vpn-peer-skip-verify")?.input.checked;
 }
+function renderWizardICE(fields) {
+  const policy = vpnWizard.fields.get("vpn-ice-policy");
+  const file = vpnWizard.fields.get("vpn-ice-servers-file");
+  if (!policy && !file) return;
+  const panel = document.createElement("details"), heading = document.createElement("summary");
+  const grid = document.createElement("div"), hint = document.createElement("p");
+  grid.className = "vpn-wizard-optional-fields";
+  hint.className = "muted";
+  for (const field of [policy, file]) {
+    if (!field) continue;
+    grid.append(field.row);
+    field.reveal = () => { panel.open = true; };
+  }
+  if (policy) localText(policy.help, () => t("通常选择自动。仅 TURN 需要可用的 TURN 服务，旧版打洞仅用于兼容旧客户端。"));
+  if (file) {
+    localAttr(file.input, "placeholder", () => t("留空自动获取，或填写本机 JSON 文件路径"));
+    localText(file.help, () => t("使用第三方服务或固定 TURN 账号时，上传 JSON 文件或填写客户端上的路径。点击「说明」查看示例。"));
+  }
+  panel.append(heading, hint, grid);
+  fields.append(panel);
+  const refresh = () => {
+    const strategy = policy?.input.value || "all", custom = !!file?.input.value.trim();
+    panel.hidden = !clientPeerEnabled();
+    if (custom || strategy !== "all") panel.open = true;
+    renderICEGuidance(heading, hint, strategy, custom);
+  };
+  policy?.input.addEventListener("change", refresh);
+  file?.input.addEventListener("input", refresh);
+  return refresh;
+}
 function renderClientPeerStep() {
   const intro = document.createElement("p"), fields = document.createElement("div"), note = document.createElement("p");
   fields.className = "vpn-wizard-optional-fields";
@@ -2846,9 +3099,11 @@ function renderClientPeerStep() {
   const mode = vpnWizard.fields.get("vpn-peer-mode");
   for (const key of clientPeerKeys) {
     const field = vpnWizard.fields.get(key);
-    if (field) fields.append(field.row);
+    if (field && !key.startsWith("vpn-ice-")) fields.append(field.row);
   }
+  const refreshICE = renderWizardICE(fields);
   const update = () => {
+    refreshICE?.();
     const udp = address?.input.value.trim().toLowerCase().startsWith("udp://");
     const auto = clientPeerEnabled();
 
@@ -3109,6 +3364,40 @@ function renderVPNWizardImport(kind, heading) {
   return panel;
 }
 
+function renderVPNTestCertificate(wizard) {
+  const panel = document.createElement("details"), summary = document.createElement("summary");
+  panel.className = "vpn-test-certificate";
+  localText(summary, () => t("生成 VPN 测试证书"));
+  const note = document.createElement("small"), controls = document.createElement("div");
+  localText(note, () => t("仅供测试。生成后立即写入新文件并填入上方两项，不覆盖原文件。保存并应用后生效，客户端可导入新的配置包信任此证书。"));
+  function field(title, type) {
+    const label = document.createElement("label"), caption = document.createElement("span");
+    localText(caption, () => t(title));
+    const input = document.createElement("input");
+    input.type = type;
+    label.append(caption, input);
+    controls.append(label);
+    return input;
+  }
+  const host = field("外网 IP 或域名", "text");
+  host.placeholder = "vpn.example.com";
+  host.autocomplete = "off";
+  host.spellcheck = false;
+  const expires = field("过期时间（本地时间）", "datetime-local");
+  const date = new Date();
+  date.setDate(date.getDate() + 30);
+  expires.value = new Date(date.getTime() - date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "secondary";
+  localText(button, () => t("生成并填入"));
+  button.addEventListener("click", () => runVPNWizard("generate-tls"));
+  controls.append(button);
+  panel.append(summary, note, controls);
+  wizard.testCertificate = {panel, host, expires, button};
+  return panel;
+}
+
 function renderVPNServerFileControl(key, input) {
   const controls = document.createElement("div");
   controls.className = "vpn-wizard-server-file";
@@ -3163,6 +3452,7 @@ function updateVPNWizardNavigation() {
   $("vpn-wizard-next").disabled = !!(busy || notReady);
   $("vpn-wizard-next").setAttribute("aria-busy", String(loading));
   localText($("vpn-wizard-next"), () => t(loading ? "正在加载…" : "下一步"));
+  if (vpnWizard.testCertificate) vpnWizard.testCertificate.button.disabled = !!(busy || notReady);
   if (vpnWizard.filesNotice) vpnWizard.filesNotice.retry.disabled = !!(busy || loading);
 }
 
@@ -3185,6 +3475,9 @@ async function loadVPNServerFiles(wizard) {
       if (key !== "vpn-key-file") {
         localText(field.upload, () => t(file.revision ? "上传覆盖" : "上传文件"));
       }
+    }
+    if (wizard.testCertificate) {
+      wizard.testCertificate.panel.open = !files["vpn-tls-cert"]?.path || !files["vpn-tls-key"]?.path;
     }
     wizard.serverFilesState = "ready"; panel.hidden = true;
   } catch (error) {
@@ -3265,13 +3558,18 @@ function chooseWizardProfile() {
   const adding = id === "new";
   const address = wizard.fields.get("vpn-server"), network = wizard.fields.get("vpn-network");
   if (!wizard.selectedProfile && !wizard.addingProfile) {
-    wizard.manualServer = {server:address.input.value, network:network?.input.value,
+    wizard.manualServer = {options:Object.fromEntries(["vpn-peer-mode","vpn-ice-policy","vpn-ice-servers-file","vpn-mtu","vpn-dns","vpn-ip-whitelist"]
+      .map(key => [key,wizard.fields.get(key)?.input.value])),server:address.input.value, network:network?.input.value,
       peer_skip_verify:wizard.fields.get("vpn-peer-skip-verify")?.input.checked,
       ca:wizard.fields.get("vpn-tls-ca")?.input.value, skip_verify:wizard.fields.get("vpn-tls-skip-verify")?.input.checked};
   }
   wizard.selectedProfile = selected;
   wizard.addingProfile = adding;
   const source = selected || wizard.manualServer;
+  for (const [key,value] of Object.entries(wizard.manualServer.options)) {
+    const field = wizard.fields.get(key);
+    if (field && !field.entry.overridden) field.input.value = source.options?.[key] ?? value;
+  }
   const peerSkip = wizard.fields.get("vpn-peer-skip-verify");
   if (peerSkip && !peerSkip.entry.overridden) peerSkip.input.checked = !!source.peer_skip_verify;
   const ca = wizard.fields.get("vpn-tls-ca"), skip = wizard.fields.get("vpn-tls-skip-verify");
@@ -3410,6 +3708,7 @@ function openVPNWizard() {
         option.value = value;
         localText(option, () => t(key === "vpn-peer-mode"
           ? (value === "auto" ? "启用 P2P，优先直连" : "关闭 P2P，仅通过服务端中转")
+          : key === "vpn-ice-policy" ? ({all:"自动（推荐）", relay:"仅 TURN 中继", legacy:"旧版打洞"})[value] || value
           : ({disabled: "关闭", both: "代理与 VPN 共存", only: "仅 VPN"})[value] || value));
         input.append(option);
       }
@@ -3451,6 +3750,25 @@ function openVPNWizard() {
       const testHelp = document.createElement("small");
       localText(testHelp, () => t("测试当前向导参数和已保存的凭据；不会保存配置或启动 VPN。"));
       row.append(titleLabel, controls, help, testHelp, vpnWizard.addressTest.result);
+    } else if (!server && key === "vpn-ice-servers-file" && !entry.overridden) {
+      const titleLabel = document.createElement("label"), controls = document.createElement("div");
+      titleLabel.htmlFor = input.id = "vpn-wizard-input-vpn-ice-servers-file";
+      titleLabel.append(name);
+      controls.className = "vpn-wizard-server-file";
+      const picker = document.createElement("input"), upload = document.createElement("button");
+      picker.type = "file"; picker.accept = ".json,application/json"; picker.hidden = true;
+      upload.type = "button"; upload.className = "secondary";
+      localText(upload, () => t("上传文件"));
+      localAttr(upload, "aria-label", () => t("上传文件") + " · " + t(title));
+      upload.addEventListener("click", () => picker.click());
+      picker.addEventListener("change", () => {
+        const selected = picker.files[0];
+        picker.value = "";
+        if (selected) return runVPNWizard("ice", {selected});
+      });
+      controls.append(input, upload, picker);
+      row.className = "vpn-wizard-server-file-field";
+      row.append(titleLabel, controls, help);
     } else if (server && vpnServerWizardFiles.has(key) && !keyImport) {
       const id = "vpn-wizard-input-" + key;
       input.id = id;
@@ -3477,6 +3795,10 @@ function openVPNWizard() {
       (key.startsWith("vpn-turn-") ? fields.turn : fields).append(row);
     } else if (server || !clientPeerKeys.includes(key)) {
       container.append(row);
+    }
+    if (server && key === "vpn-tls-key" && !entry.overridden && vpnWizard.fields.has("vpn-tls-cert") &&
+        !vpnWizard.fields.get("vpn-tls-cert").entry.overridden) {
+      container.append(renderVPNTestCertificate(vpnWizard));
     }
     if (key === "vpn-server") {
       const examples = document.createElement("details");
@@ -3518,6 +3840,7 @@ function openVPNWizard() {
     }
     if (fileField) row.append(help);
     if (key === "vpn-ice-policy") row.append(vpnICEHelpLink());
+    if (key === "vpn-peer-mode") localText(help, () => t("通常无需配置 STUN / TURN，直接点击下一步即可。直连失败时，允许中转的客户端可通过 VPN 服务端互访。"));
     const error = document.createElement("small");
     error.className = "config-error";
     error.id = "vpn-wizard-error-" + key;
@@ -3672,7 +3995,41 @@ async function runVPNWizard(action, details) {
   $("vpn-wizard-result").hidden = true;
   try {
     if (wizard.revision !== revision) throw new Error(t("配置已变化，请重新打开向导。"));
-    if (action === "server-file") {
+    if (action === "generate-tls" && wizard.server && wizard.testCertificate) {
+      const {host, expires} = wizard.testCertificate;
+      const expiry = new Date(expires.value);
+      if (!host.value.trim()) {
+        wizard.errorFocus = host;
+        throw new Error(t("请填写有效的 IP 或域名，不含协议、端口或路径"));
+      }
+      if (!(expiry.getTime() > Date.now())) {
+        wizard.errorFocus = expires;
+        throw new Error(t("请选择晚于当前时间的证书过期时间"));
+      }
+      const result = await api("vpn-test-certificate", {method:"POST", body:JSON.stringify({
+        host:host.value.trim(), expires:expiry.toISOString(), revision:wizard.revision
+      })});
+      if (run !== epoch || wizard !== vpnWizard) return;
+      for (const key of ["vpn-tls-cert","vpn-tls-key"]) {
+        const field = wizard.fields.get(key), file = result.files[key];
+        wizard.serverFiles[key] = {...file, generated:true};
+        field.input.value = file.path;
+        clearVPNWizardFieldError(key);
+        localText(field.upload, () => t("上传覆盖"));
+        field.upload.disabled = false;
+      }
+      vpnWizardResult(() => t("测试证书和私钥已填入，保存并应用后生效。") + " · " + result.host + " · " + expiry.toLocaleString());
+    } else if (action === "ice" && !wizard.server) {
+      const field = wizard.fields.get("vpn-ice-servers-file");
+      if (!field || field.entry.overridden) return;
+      clearVPNWizardFieldError(field.entry.key);
+      vpnWizardResult(() => t("正在上传…"));
+      const result = await importICEFile(details.selected);
+      if (run !== epoch || wizard !== vpnWizard) return;
+      field.input.value = result.path;
+      field.input.dispatchEvent(new Event("input"));
+      vpnWizardResult(() => t("上传完成，请保存并应用配置。"));
+    } else if (action === "server-file") {
       clearVPNWizardFieldError(details.key);
       const {key, selected} = details;
       const file = wizard.serverFiles[key];
@@ -3839,7 +4196,7 @@ async function runVPNWizard(action, details) {
     if (run === epoch) {
       if (action === "address-test") vpnWizardAddressResult(() => errorText(error), true);
       showVPNWizardFieldErrors(error, action === "server-file" ? details.key :
-        action === "key" ? "vpn-key-file" : action === "ca" ? "vpn-tls-ca" : null);
+        action === "key" ? "vpn-key-file" : action === "ca" ? "vpn-tls-ca" : action === "ice" ? "vpn-ice-servers-file" : null);
       if (action !== "address-test") vpnWizardResult(() => [...(start && applied ? [t("VPN 配置已应用，启动或重启失败")] : []),
         errorText(error)].join(" · "), true);
     }
@@ -4057,6 +4414,7 @@ async function refreshAuth() {
 }
 
 function renderSignedOut() {
+  if ($("vpn-bundle").open) $("vpn-bundle").close();
   stopOnlineClients();
   if ($("vpn-online").hidden === false) showAdminTab("overview");
   clearDiagnostic();
@@ -5227,16 +5585,18 @@ async function confirmVPNCertificate(server) {
 }
 
 let profileP2P = false;
-function profileTrustText(server, skip, peerSkip) {
-  if (profileP2P) return t(peerSkip ? "P2P 已设置跳过服务端证书校验" : "P2P 已开启，主连接和控制连接均校验服务端证书");
+function profileTrustText(server, skip, peerSkip, enabled = profileP2P) {
+  if (enabled) return t(peerSkip ? "P2P 已设置跳过服务端证书校验" : "P2P 已开启，主连接和控制连接均校验服务端证书");
   return t(/^udp:/i.test(server) ? "UDP 控制连接校验证书" : skip ? "跳过主连接证书校验" : "校验服务端证书");
 }
 function updateProfileTLS() {
   const udp = $("profile-server").value.trim().toLowerCase().startsWith("udp://");
   $("profile-verification").hidden = $("profile-pin").hidden = udp;
   const skip = $("profile-skip").checked, peerSkip = $("profile-peer-skip").checked;
-  const unsafe = profileP2P ? peerSkip : !udp && skip;
-  localText($("profile-trust-status"), () => profileTrustText(udp ? "udp:" : "", skip, peerSkip) +
+  const mode = editingProfile?.options?.["vpn-peer-mode"];
+  const enabled = mode ? mode === "auto" : profileP2P;
+  const unsafe = enabled ? peerSkip : !udp && skip;
+  localText($("profile-trust-status"), () => profileTrustText(udp ? "udp:" : "", skip, peerSkip, enabled) +
     (unsafe ? " · " + t("服务端身份未验证。请勿在不可信网络中使用此设置。") : ""));
   $("profile-trust-status").classList.toggle("bad",unsafe);
 }
@@ -5300,7 +5660,9 @@ function renderVPNProfiles(data) {
     name.textContent = item.name;
     server.textContent = item.server;
     localText(auth, () => t("VPN 子网") + " " + item.network + " · " + t(item.account ? "共享密钥和账号" : "仅共享密钥") +
-      " · " + profileTrustText(item.server,item.skip_verify,item.peer_skip_verify) +
+      " · " + profileTrustText(item.server,item.skip_verify,item.peer_skip_verify,
+        item.options?.["vpn-peer-mode"] ? item.options["vpn-peer-mode"] === "auto" : profileP2P) +
+      (item.options ? " · " + bundleOptionsText(item.options) : "") +
       (item.ca ? " · " + item.ca : ""));
     info.append(name, server, auth);
     row.append(info);
@@ -5359,7 +5721,7 @@ async function runVPNProfiles(action, item, rowResult) {
     const prompt = action === "select"
       ? "切换会应用已保存的 VPN 参数，运行中的 VPN 将重新连接，已停止的 VPN 保持停止。确认切换？"
       : "仅从列表移除，保留磁盘上的密钥和凭据文件。确认移除？";
-    if (!window.confirm(t(prompt) + "\n" + item.name + "\n" + item.server)) return;
+    if (!window.confirm(t(prompt) + "\n" + item.name + "\n" + item.server + (action === "select" && item.options ? "\n" + bundleOptionsText(item.options) : ""))) return;
     body.id = item.id;
   }
   profileBusy = true;
@@ -5432,6 +5794,7 @@ async function runVPNProfiles(action, item, rowResult) {
       status(t("服务器已添加并选中，保存并应用后生效。"));
     } else if (action === "edit") status(t("VPN 服务器已更新。"));
     else if (!data.items.length) status(t("尚未添加 VPN 服务器。"));
+    return true;
   } catch (error) {
     if (action === "select" && run === epoch) notice(() => errorText(error),true);
     if (run === epoch && testing) {
@@ -5683,6 +6046,7 @@ $("online-prev").addEventListener("click", () => loadOnlineClients(onlinePage - 
 $("online-next").addEventListener("click", () => loadOnlineClients(onlinePage + 1));
 
 function showAdminTab(tab, section = "") {
+  if (tab === "vpn-accounts" && state.role === "client") tab = "vpn-profiles";
   if (tab !== "vpn-online" && !$("vpn-online").hidden) stopOnlineClients();
   if (tab === "vpn-profiles") $("vpn-profiles").append($("profile-form"));
   if (tab !== "vpn-profiles" || vpnWizard?.addingProfile) clearProfileForm();

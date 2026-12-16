@@ -363,6 +363,7 @@ func quicConfig(stats ...*Stats) *quic.Config {
 }
 
 type Stats struct {
+	interactiveTX, interactiveRX, interactiveFallback         atomic.Uint64
 	diagnostic                                                atomic.Pointer[diagnosticSession]
 	directQueueDrops, directQueuePeak, directWriteWait        atomic.Uint64
 	networkChanges                                            atomic.Uint64
@@ -382,21 +383,24 @@ type Stats struct {
 	noiseUnsupported                                          atomic.Int64
 }
 type Snapshot struct {
-	DirectQueueDrops  uint64  `json:"direct_send_queue_drops"`
-	DirectQueuePeak   uint64  `json:"direct_send_queue_peak_packets"`
-	DirectWriteWaitMS float64 `json:"direct_stream_max_write_wait_ms"`
-	NetworkChanges    uint64  `json:"network_changes"`
-	OverlayTX         uint64  `json:"overlay_tx_ip_bytes"`
-	OverlayRX         uint64  `json:"overlay_rx_ip_bytes"`
-	DirectTX          uint64  `json:"direct_tx_ip_bytes"`
-	DirectRX          uint64  `json:"direct_rx_ip_bytes"`
-	DirectActive      int64   `json:"direct_active_peers"`
-	UDPTX             uint64  `json:"udp_tx_datagrams"`
-	UDPRX             uint64  `json:"udp_rx_datagrams"`
-	UDPQueueDrops     uint64  `json:"udp_receive_queue_drops"`
-	MSSClamped        uint64  `json:"tcp_mss_clamped_packets"`
-	FragmentExpired   uint64  `json:"fragment_reassembly_expired_packets"`
-	FragmentEvicted   uint64  `json:"fragment_reassembly_evicted_packets"`
+	InteractiveTX       uint64  `json:"quic_interactive_tx_packets"`
+	InteractiveRX       uint64  `json:"quic_interactive_rx_packets"`
+	InteractiveFallback uint64  `json:"quic_interactive_fallback_packets"`
+	DirectQueueDrops    uint64  `json:"direct_send_queue_drops"`
+	DirectQueuePeak     uint64  `json:"direct_send_queue_peak_packets"`
+	DirectWriteWaitMS   float64 `json:"direct_stream_max_write_wait_ms"`
+	NetworkChanges      uint64  `json:"network_changes"`
+	OverlayTX           uint64  `json:"overlay_tx_ip_bytes"`
+	OverlayRX           uint64  `json:"overlay_rx_ip_bytes"`
+	DirectTX            uint64  `json:"direct_tx_ip_bytes"`
+	DirectRX            uint64  `json:"direct_rx_ip_bytes"`
+	DirectActive        int64   `json:"direct_active_peers"`
+	UDPTX               uint64  `json:"udp_tx_datagrams"`
+	UDPRX               uint64  `json:"udp_rx_datagrams"`
+	UDPQueueDrops       uint64  `json:"udp_receive_queue_drops"`
+	MSSClamped          uint64  `json:"tcp_mss_clamped_packets"`
+	FragmentExpired     uint64  `json:"fragment_reassembly_expired_packets"`
+	FragmentEvicted     uint64  `json:"fragment_reassembly_evicted_packets"`
 
 	CongestionWindow int64   `json:"last_congestion_window_bytes"`
 	Inflight         int64   `json:"last_bytes_in_flight"`
@@ -426,7 +430,7 @@ type Snapshot struct {
 }
 
 func (s *Stats) Snapshot() Snapshot {
-	return Snapshot{DirectQueueDrops: s.directQueueDrops.Load(), DirectQueuePeak: s.directQueuePeak.Load(), DirectWriteWaitMS: float64(s.directWriteWait.Load()) / 1e6, NetworkChanges: s.networkChanges.Load(), OverlayTX: s.overlayTX.Load(), OverlayRX: s.overlayRX.Load(), DirectTX: s.directTX.Load(), DirectRX: s.directRX.Load(), DirectActive: s.directActive.Load(), UDPTX: s.udpTX.Load(), UDPRX: s.udpRX.Load(), UDPQueueDrops: s.udpQueueDrops.Load(), MSSClamped: s.mssClamped.Load(), FragmentExpired: s.fragmentExpired.Load(), FragmentEvicted: s.fragmentEvicted.Load(), CongestionWindow: s.cwnd.Load(), Inflight: s.inflight.Load(), TunWriteMaxMS: float64(s.tunWriteMax.Load()) / 1e6, AdmissionBlocked: s.admissionBlocked.Load(), QueuePeak: s.queuePeak.Load(), QueueWaitMaxMS: float64(s.queueWaitMax.Load()) / 1e6, QueueExpired: s.queueExpired.Load(), QueueOverflow: s.queueOverflow.Load(), SendWaitMaxMS: float64(s.sendWaitMax.Load()) / 1e6, AdmissionWaitMS: float64(s.admissionWait.Load()) / 1e6, NoiseTX: s.noiseTX.Load(), NoiseRX: s.noiseRX.Load(), NoiseSkipped: s.noiseSkipped.Load(), NoiseUnsupported: s.noiseUnsupported.Load(), RTT: float64(s.rtt.Load()) / 1e6, Lost: s.lost.Load(), PTO: s.pto.Load(), TX: s.tx.Load(), RX: s.rx.Load(), Drops: s.drops.Load(), AuthRejected: s.auth.Load(), Connections: s.connections.Load(), Active: s.active.Load()}
+	return Snapshot{InteractiveTX: s.interactiveTX.Load(), InteractiveRX: s.interactiveRX.Load(), InteractiveFallback: s.interactiveFallback.Load(), DirectQueueDrops: s.directQueueDrops.Load(), DirectQueuePeak: s.directQueuePeak.Load(), DirectWriteWaitMS: float64(s.directWriteWait.Load()) / 1e6, NetworkChanges: s.networkChanges.Load(), OverlayTX: s.overlayTX.Load(), OverlayRX: s.overlayRX.Load(), DirectTX: s.directTX.Load(), DirectRX: s.directRX.Load(), DirectActive: s.directActive.Load(), UDPTX: s.udpTX.Load(), UDPRX: s.udpRX.Load(), UDPQueueDrops: s.udpQueueDrops.Load(), MSSClamped: s.mssClamped.Load(), FragmentExpired: s.fragmentExpired.Load(), FragmentEvicted: s.fragmentEvicted.Load(), CongestionWindow: s.cwnd.Load(), Inflight: s.inflight.Load(), TunWriteMaxMS: float64(s.tunWriteMax.Load()) / 1e6, AdmissionBlocked: s.admissionBlocked.Load(), QueuePeak: s.queuePeak.Load(), QueueWaitMaxMS: float64(s.queueWaitMax.Load()) / 1e6, QueueExpired: s.queueExpired.Load(), QueueOverflow: s.queueOverflow.Load(), SendWaitMaxMS: float64(s.sendWaitMax.Load()) / 1e6, AdmissionWaitMS: float64(s.admissionWait.Load()) / 1e6, NoiseTX: s.noiseTX.Load(), NoiseRX: s.noiseRX.Load(), NoiseSkipped: s.noiseSkipped.Load(), NoiseUnsupported: s.noiseUnsupported.Load(), RTT: float64(s.rtt.Load()) / 1e6, Lost: s.lost.Load(), PTO: s.pto.Load(), TX: s.tx.Load(), RX: s.rx.Load(), Drops: s.drops.Load(), AuthRejected: s.auth.Load(), Connections: s.connections.Load(), Active: s.active.Load()}
 }
 
 // ValidateConfig permits command entrypoints to reject unsafe input before TUN setup.

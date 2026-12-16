@@ -86,7 +86,7 @@
               <button id="vpn-diagnostics-nav" data-tab="vpn-diagnostics" hidden><span data-i18n="网络诊断">网络诊断</span></button>
               <button id="vpn-profiles-nav" data-tab="vpn-profiles" hidden><span data-i18n="VPN 服务器">VPN 服务器</span></button>
               <button id="vpn-online-nav" data-tab="vpn-online" hidden><span data-i18n="在线客户端">在线客户端</span></button>
-              <button data-tab="vpn-accounts"><span data-i18n="VPN 账号">VPN 账号</span></button>
+              <button id="vpn-accounts-nav" data-tab="vpn-accounts" hidden><span data-i18n="VPN 账号">VPN 账号</span></button>
               <button id="vpn-certificates-nav" data-tab="vpn-certificates" hidden><span data-i18n="证书管理">证书管理</span></button>
               <button id="vpn-wizard-nav" data-tab="vpn-wizard" hidden><span data-i18n="VPN 配置向导">VPN 配置向导</span></button>
             </div>
@@ -324,9 +324,12 @@
         <section id="vpn-profiles" class="tab" hidden>
           <div class="section-heading">
             <div><h2 data-i18n="VPN 服务器">VPN 服务器</h2>
-              <p class="muted" data-i18n="每台服务器独立保存地址、VPN 子网、共享密钥、账号和证书设置。其他 VPN 参数共用，同时只连接一台服务器。">每台服务器独立保存地址、VPN 子网、共享密钥、账号和证书设置。其他 VPN 参数共用，同时只连接一台服务器。</p>
+              <p class="muted" data-i18n="每台服务器独立保存地址、子网、凭据、证书及配置包中的网络设置。一次只连接一台服务器。">每台服务器独立保存地址、子网、凭据、证书及配置包中的网络设置。一次只连接一台服务器。</p>
             </div>
-            <button type="button" class="secondary" id="profile-refresh" data-i18n="刷新列表">刷新列表</button>
+            <div class="bundle-actions">
+              <button type="button" class="primary" id="profile-import" data-i18n="导入客户端配置">导入客户端配置</button>
+              <button type="button" class="secondary" id="profile-refresh" data-i18n="刷新列表">刷新列表</button>
+            </div>
           </div>
           <div id="profile-list"></div>
           <p id="profile-status" role="status" aria-live="polite"></p>
@@ -443,6 +446,7 @@
             <div id="vpn-wizard-credentials" hidden>
               <p class="muted" id="vpn-wizard-credentials-help" data-i18n="服务端要求 VPN 账号时，请保存凭据后继续；仅使用共享密钥时可跳过。凭据保存后立即写入文件。">服务端要求 VPN 账号时，请保存凭据后继续；仅使用共享密钥时可跳过。凭据保存后立即写入文件。</p>
               <div id="wizard-profile-picker" hidden>
+                <button type="button" id="wizard-bundle-open" class="secondary" data-i18n="导入客户端配置">导入客户端配置</button>
                 <label><span data-i18n="VPN 服务器">VPN 服务器</span><select id="wizard-profile"></select></label>
                 <button type="button" class="secondary" id="wizard-profile-add" data-i18n="添加 VPN 服务器">添加 VPN 服务器</button>
               </div>
@@ -542,6 +546,82 @@
         <footer><span><span data-i18n="sgate 管理控制台">sgate 管理控制台</span></span><span><span data-i18n="轻量代理，清晰掌控。">轻量代理，清晰掌控。</span></span></footer></main
       ></div
     >
+  <dialog id="vpn-bundle" class="vpn-ice-help-dialog" aria-labelledby="bundle-title">
+    <header><h2 id="bundle-title"></h2><button id="bundle-close" class="secondary" type="button" data-i18n="关闭">关闭</button></header>
+    <form id="bundle-form" class="bundle-fields">
+      <div id="bundle-export" class="bundle-fields">
+        <div class="bundle-summary"><span data-i18n="VPN 账号">VPN 账号</span> <strong id="bundle-user"></strong>
+          <span data-i18n="VPN 子网">VPN 子网</span> <code id="bundle-network"></code></div>
+        <div class="bundle-grid bundle-address">
+          <label><span data-i18n="服务器名称（留空使用主机名和账号）">服务器名称（留空使用主机名和账号）</span>
+          <input id="bundle-label" maxlength="128" autocomplete="off"></label>
+        <label><span data-i18n="客户端可访问的 VPN 地址">客户端可访问的 VPN 地址</span>
+          <input id="bundle-server" placeholder="quic://vpn.example.com:8444/vpn" autocomplete="off"></label>
+        </div>
+        <div class="bundle-grid bundle-path">
+          <label><span data-i18n="客户端互访路径">客户端互访路径</span>
+            <select id="bundle-peer"><option value="relay" data-i18n="关闭 P2P，仅通过服务端中转">关闭 P2P，仅通过服务端中转</option><option value="auto" data-i18n="启用 P2P，优先直连">启用 P2P，优先直连</option></select></label>
+          <label><span data-i18n="VPN MTU">VPN MTU</span><input id="bundle-mtu" type="number" min="576" max="1500" placeholder="1280"></label>
+        </div>
+        <div id="bundle-peer-skip-row" hidden>
+          <label class="bundle-check"><input type="checkbox" id="bundle-peer-skip" aria-describedby="bundle-peer-warning">
+            <span data-i18n="跳过服务端证书校验（仅限测试）">跳过服务端证书校验（仅限测试）</span>
+          </label>
+          <p id="bundle-peer-warning" class="muted"></p>
+        </div>
+        <details id="bundle-ice-row" hidden>
+          <summary id="bundle-ice-summary"></summary>
+          <p class="muted" id="bundle-ice-hint"></p>
+          <div class="bundle-grid">
+            <label><span data-i18n="ICE 策略">ICE 策略</span>
+              <select id="bundle-ice">
+                <option value="all" data-i18n="自动（推荐）">自动（推荐）</option>
+                <option value="relay" data-i18n="仅 TURN 中继">仅 TURN 中继</option>
+                <option value="legacy" data-i18n="旧版打洞">旧版打洞</option>
+              </select>
+            </label>
+            <div id="bundle-ice-source">
+              <label for="bundle-ice-file" data-i18n="STUN/TURN 配置文件">STUN/TURN 配置文件</label>
+              <div class="bundle-ice-picker">
+                <input type="file" accept=".json,application/json" id="bundle-ice-file" hidden>
+                <span id="bundle-ice-name"></span>
+                <button type="button" class="secondary" id="bundle-ice-upload" data-i18n="上传文件">上传文件</button>
+                <button type="button" class="secondary" id="bundle-ice-clear" data-i18n="清除" hidden>清除</button>
+              </div>
+            </div>
+          </div>
+          <details id="bundle-ice-example">
+            <summary data-i18n="文件说明与 JSON 示例">文件说明与 JSON 示例</summary>
+            <p class="muted" data-i18n="仅使用第三方服务或固定 TURN 账号时需要上传。替换示例地址和凭据，删除不用的服务。JSON 不超过 64 KiB，不支持 ca_file。">仅使用第三方服务或固定 TURN 账号时需要上传。替换示例地址和凭据，删除不用的服务。JSON 不超过 64 KiB，不支持 ca_file。</p>
+            <pre class="ice-json-example" id="bundle-ice-json"></pre>
+          </details>
+        </details>
+        <details><summary data-i18n="可选网络设置（留空沿用客户端配置）">可选网络设置（留空沿用客户端配置）</summary>
+          <div class="bundle-grid">
+            <label><span data-i18n="VPN DNS">VPN DNS</span><input id="bundle-dns" placeholder="10.77.0.1, 10.77.0.2"></label>
+            <label><span data-i18n="IP 直连白名单">IP 直连白名单</span><input id="bundle-whitelist" placeholder="192.168.1.0/24"></label>
+          </div>
+        </details>
+        <p class="muted" data-i18n="默认要求证书覆盖所填域名或 IP。配置包包含该账号的密码、共享密钥、VPN 子网和服务端证书。请通过安全渠道分别交付文件和导入码。">默认要求证书覆盖所填域名或 IP。配置包包含该账号的密码、共享密钥、VPN 子网和服务端证书。请通过安全渠道分别交付文件和导入码。</p>
+        <label id="bundle-result" hidden><span data-i18n="导入码（关闭后不再显示）">导入码（关闭后不再显示）</span><input id="bundle-secret" readonly></label>
+      </div>
+      <div id="bundle-import" class="bundle-fields">
+        <p class="muted" data-i18n="仅导入可信管理员提供的配置包。默认严格校验证书。导入会新增服务器，不会自动切换连接。">仅导入可信管理员提供的配置包。默认严格校验证书。导入会新增服务器，不会自动切换连接。</p>
+        <label><span data-i18n="客户端配置包">客户端配置包</span><input type="file" id="bundle-file" accept=".sgate"></label>
+        <label><span data-i18n="导入码">导入码</span><input id="bundle-code" type="password" autocomplete="off"></label>
+        <div id="bundle-preview" class="bundle-fields" hidden>
+          <output id="bundle-info"></output>
+          <label id="bundle-confirm-row" class="bundle-check" hidden>
+            <input id="bundle-confirm-skip" type="checkbox">
+            <span data-i18n="我了解启用 P2P 后，VPN 主连接与控制连接将跳过服务端证书校验，存在中间人攻击风险。仅用于测试。">我了解启用 P2P 后，VPN 主连接与控制连接将跳过服务端证书校验，存在中间人攻击风险。仅用于测试。</span>
+          </label>
+        </div>
+        <label id="bundle-name-row" hidden><span data-i18n="服务器名称（留空沿用配置包）">服务器名称（留空沿用配置包）</span><input id="bundle-name" maxlength="128"></label>
+      </div>
+      <span id="bundle-error" class="config-error" role="alert"></span>
+      <button class="primary" id="bundle-submit" type="submit"></button>
+    </form>
+  </dialog>
   <dialog id="config-parameter-help" class="vpn-ice-help-dialog" aria-labelledby="config-parameter-help-title">
     <header><h2 id="config-parameter-help-title"></h2><div class="parameter-help-actions"><button id="config-parameter-help-back" type="button" class="secondary" hidden data-i18n="返回上个参数">返回上个参数</button><button id="config-parameter-help-close" type="button" class="secondary" autofocus data-i18n="关闭说明">关闭说明</button></div></header>
     <div id="config-parameter-help-body"></div>

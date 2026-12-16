@@ -13,7 +13,7 @@
 <body>
 <header><div class="wrap bar"><a href="index.html" class="brand"><img src="logo.svg" alt="">sgate</a><a href="about.html" style="margin-left:auto">关于</a><a href="index.html">← 返回首页</a></div></header>
 <main class="wrap manual">
-<aside><strong>开源版文档 · v2.0.0</strong>
+<aside><strong>开源版文档 · v2.0.1</strong>
 <a href="#overview">功能选择</a>
 <a href="#install">安装与启动</a>
 <a href="#proxy">TCP 端口代理</a>
@@ -38,10 +38,10 @@
 <p>服务端支持 macOS 和 Linux，客户端还支持 Windows。只想先体验本机代理，可直接按首页的<a href="index.html#start">源码快速开始</a>操作。下面使用安装包和 Web 管理界面。</p>
 <h3>macOS 与 Ubuntu</h3>
 <p>从<a href="https://github.com/fly-speed/sgate/releases">GitHub Releases</a>获取对应平台的压缩包和校验文件。Apple Silicon 选 arm64，Intel Mac 选 amd64。以下以 Apple Silicon 为例。Ubuntu 请换用对应的 ubuntu 包和 <code>sha256sum -c</code>。</p>
-<pre><code>shasum -a 256 -c sgate-2.0.0-macos-arm64.tar.gz.sha256</code></pre>
+<pre><code>shasum -a 256 -c sgate-2.0.1-macos-arm64.tar.gz.sha256</code></pre>
 <p>校验通过后，安装到当前用户目录。安装脚本会保留已有配置和密钥，安装后需要手动启动。</p>
-<pre><code>tar -xzf sgate-2.0.0-macos-arm64.tar.gz
-cd sgate-2.0.0-macos-arm64
+<pre><code>tar -xzf sgate-2.0.1-macos-arm64.tar.gz
+cd sgate-2.0.1-macos-arm64
 PREFIX="$HOME/.local/sgate" ./install.sh</code></pre>
 <h3>Windows 客户端</h3>
 <p>运行安装包并从开始菜单打开 sgate Client。便携包可直接运行 <code>bin/sgate-control.exe</code>。启用 VPN 时需要管理员权限，并将对应架构的 <code>wintun.dll</code> 放在 <code>sgate-client.exe</code> 同目录。普通 TCP 代理无需加载 Wintun。</p>

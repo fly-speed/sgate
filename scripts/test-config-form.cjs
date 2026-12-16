@@ -2640,7 +2640,7 @@ test("server VPN account rows expose rename, disable and delete without revealin
   const { context, elements } = await page();
   context.vpnAccounts = {path:"/private/vpn-server-accounts.json",revision:"v1",accounts:[{username:"alice",disabled:false}]};
   vm.runInContext('state={authenticated:true,role:"server"}; renderVPNAccounts(vpnAccounts)', context);
-  elements.get("vpn-account-list").children[0].children[3].listeners.click();
+  elements.get("vpn-account-list").children[0].children[3].children[0].listeners.click();
   const row = elements.get("vpn-account-list").children[0];
   const [password, toggle] = row.children[1].children[1].children;
   assert.equal(password.value,"");
@@ -2666,7 +2666,7 @@ test("server VPN account rows expose rename, disable and delete without revealin
   await new Promise(setImmediate);
   assert.deepEqual(calls[0],{action:"update",username:"alice",new_username:"bob",password:"",disabled:true,no_relay:false,revision:"v1"});
   context.window.confirm = () => true;
-  elements.get("vpn-account-list").children[0].children[3].listeners.click();
+  elements.get("vpn-account-list").children[0].children[3].children[0].listeners.click();
   elements.get("vpn-account-list").children[0].children[4].children[2].listeners.click();
   await new Promise(setImmediate);
   assert.deepEqual(calls[1],{action:"delete",username:"bob",revision:"v2"});
@@ -3533,6 +3533,64 @@ for (const role of ["client","server"]) test(`${role} ICE help opens locally wit
   assert.equal(vm.runInContext('JSON.stringify(configEdits())',context),edits);
   elements.get("vpn-ice-help-close").listeners.click();
   assert.equal(dialog.open,false);
+});
+
+test("client wizard keeps automatic ICE simple and reveals custom settings and errors", async () => {
+  for (const path of ["", "/etc/sgate/ice.json"]) {
+    const {context}=await page();
+    context.path=path;
+    context.document.getElementById("vpn-wizard-p2p").replaceChildren=function(...children){this.children=children;};
+    vm.runInContext(`
+      state={role:"client"};renderConfigFields([
+        {key:"vpn-server",value:"quic://vpn.example.com:8444/vpn"},
+        {key:"vpn-peer-mode",value:"auto",validation:{choices:["auto","relay"]}},
+        {key:"vpn-ice-policy",value:"all",validation:{choices:["all","relay","legacy"]}},
+        {key:"vpn-ice-servers-file",value:path}
+      ],{},"client");openVPNWizard()
+    `,context);
+    const panel=context.document.getElementById("vpn-wizard-p2p").children[1].children.at(-1);
+    const fields=vm.runInContext("vpnWizard.fields",context);
+    const file=fields.get("vpn-ice-servers-file"), policy=fields.get("vpn-ice-policy").input;
+    assert.equal(!!panel.open,!!path);
+    assert.match(panel.children[0].textContent,path ? /已指定配置文件/ : /自动（推荐）/);
+    assert.equal(file.input.value,path);
+    file.input.value=""; file.input.listeners.input();
+    policy.value="relay"; policy.listeners.change();
+    assert.match(panel.children[1].textContent,/不尝试直连/);
+    panel.open=false; file.reveal(); assert.equal(panel.open,true);
+    const mode=fields.get("vpn-peer-mode").input;
+    mode.value="relay"; mode.listeners.change(); assert.equal(panel.hidden,true);
+    mode.value="auto"; mode.listeners.change(); assert.equal(panel.hidden,false);
+    assert.equal(policy.value,"relay");
+  }
+});
+
+test("ICE upload fills a draft from the help example, invalid uploads keep that draft", async () => {
+  const {context}=await page();
+  context.document.getElementById("vpn-wizard").querySelectorAll=()=>[];
+  context.document.getElementById("config-parameter-help").showModal=()=>{};
+  vm.runInContext(`
+    state={role:"client"};renderConfigFields([
+      {key:"vpn-server",value:"quic://vpn.example.com:8444/vpn"},
+      {key:"vpn-peer-mode",value:"auto"},
+      {key:"vpn-ice-servers-file",value:""}
+    ],{},"client");openVPNWizard();
+    showConfigParameterHelp({key:"vpn-ice-servers-file"},"client");
+  `,context);
+  const example=context.document.getElementById("config-parameter-help-body").children.find(e=>e.className==="ice-json-example").textContent;
+  assert.equal(JSON.parse(example)[1].urls.length,2);
+  const field=vm.runInContext('vpnWizard.fields.get("vpn-ice-servers-file")',context);
+  const picker=field.row.children[1].children[2];
+  const calls=[];
+  context.api=async (url,options)=>{calls.push([url,JSON.parse(options.body)]);return {path:"/conf/ice.json"};};
+  picker.files=[{size:example.length,text:async()=>example}];
+  await picker.listeners.change();
+  assert.deepEqual(calls,[["vpn-client-file",{kind:"ice",content:example}]]);
+  assert.equal(field.input.value,"/conf/ice.json");
+  picker.files=[{size:65537}];
+  await picker.listeners.change();
+  assert.equal(calls.length,1);
+  assert.equal(field.input.value,"/conf/ice.json");
 });
 
 test("client wizard links ICE strategy to the shared explanation", async () => {
@@ -4522,7 +4580,7 @@ test("certificate manager is server-only and requires explicit create, issue and
  const {context,elements}=await page();
  context.records=[{id:"installed",kind:"ca",name:"Organization CA",can_sign:true,expires:"2031-12-11T00:00:00Z",fingerprint:"11:22"}];
  const calls=[];let downloaded;
- context.saveCertificateDownload=(blob,name)=>{downloaded={blob,name}};
+ context.saveAdminDownload=(blob,name)=>{downloaded={blob,name}};
  context.api=async(route,options)=>{
   calls.push([route,options?JSON.parse(options.body):null,options?.responseType]);
   if(!options)return {records:context.records};
@@ -4585,7 +4643,7 @@ test("certificate import and draft adoption preserve unrelated settings and reje
 
 test("certificate responses after logout cannot repopulate lists or download private files",async()=>{
  const {context,elements}=await page();vm.runInContext('state={role:"server"}',context);
- let release,downloads=0;context.api=()=>new Promise(resolve=>release=resolve);context.saveCertificateDownload=()=>downloads++;
+ let release,downloads=0;context.api=()=>new Promise(resolve=>release=resolve);context.saveAdminDownload=()=>downloads++;
  const pending=vm.runInContext('runCertificateAction("export-ca",{id:"installed"})',context);
  vm.runInContext('epoch++;clearCertificateManager()',context);release({zip:"sensitive backup"});await pending;
  assert.equal(downloads,0);assert.equal(elements.get("certificate-ca-list").children.length,0);assert.equal(elements.get("vpn-certificates-nav").hidden,true);
@@ -4790,6 +4848,7 @@ test("client server list saves independent credentials and switches by ID only",
   context.window.confirm = () => true;
   vm.runInContext('state={role:"client",authenticated:true};updateNavigationRole("client");loadConfig=async()=>{}',context);
   assert.equal(elements.get("vpn-profiles-nav").hidden,false);
+  assert.equal(elements.get("vpn-accounts-nav").hidden,true);
   await vm.runInContext('runVPNProfiles("load")',context);
   assert.equal(el("network").value,"10.77.0.0/16");
   el("network").value="10.88.0.0/16";
@@ -4831,7 +4890,7 @@ test("client server list saves independent credentials and switches by ID only",
   assert.equal(calls[3].action,"test");
   assert.equal(calls[3].id,"id-b");
   await el("form").listeners.submit({preventDefault(){}});
-  assert.deepEqual(calls[4],{action:"edit",ca:"b.pem",skip_verify:false,revision:"v1",id:"id-b",name:"B",server:"quic://b:8444/vpn",network:"10.77.0.0/24",username:"alice",password:"",key:""});
+  assert.deepEqual(calls[4],{action:"edit",ca:"b.pem",skip_verify:false,peer_skip_verify:false,revision:"v1",id:"id-b",name:"B",server:"quic://b:8444/vpn",network:"10.77.0.0/24",username:"alice",password:"",key:""});
   assert.equal(el("key").required,true);
   actions[0].listeners.click();
   el("key").value="ab".repeat(32);
@@ -4840,6 +4899,7 @@ test("client server list saves independent credentials and switches by ID only",
   assert.equal(el("cancel").hidden,true);
   vm.runInContext('updateNavigationRole("server")',context);
   assert.equal(elements.get("vpn-profiles-nav").hidden,true);
+  assert.equal(elements.get("vpn-accounts-nav").hidden,false);
 });
 
 test("client wizard groups server, subnet and shared key with credentials and validates on step two", async () => {
@@ -5230,7 +5290,7 @@ test("server VPN accounts paginate by 64 and keep disabled and relay policies in
   assert.equal(el("prev").disabled,true);
   el("next").listeners.click();
   assert.equal(el("page").textContent,"2 / 3");
-  rows()[0].children[3].listeners.click();
+  rows()[0].children[3].children[0].listeners.click();
   assert.equal(rows()[0].children[0].children[1].value,"user64");
   assert.equal(rows()[0].children[3].children[1].checked,true);
   rows()[0].children[2].children[1].checked=true;
@@ -5256,7 +5316,7 @@ test("server VPN accounts paginate by 64 and keep disabled and relay policies in
   assert.equal(rows().length,1);
   assert.equal(el("next").disabled,true);
   context.window.confirm=()=>true;
-  rows()[0].children[3].listeners.click();
+  rows()[0].children[3].children[0].listeners.click();
   rows()[0].children[4].children[2].listeners.click();
   await new Promise(setImmediate);
   assert.equal(el("page").textContent,"2 / 2");
@@ -5292,20 +5352,20 @@ test("server VPN account search covers all pages and only the chosen account bec
   assert.equal(el("page").textContent,"1 / 1");
   assert.equal(rows().length,11);
   assert.equal(rows()[10].children[0].textContent,"User129");
-  rows()[10].children[3].listeners.click();
+  rows()[10].children[3].children[0].listeners.click();
   assert.equal(rows().filter(row=>row.listeners.submit).length,1);
   const form=rows()[10];
   form.children[0].children[1].value="Changed";
   form.listeners.input();
   context.window.confirm=()=>false;
-  rows()[0].children[3].listeners.click();
+  rows()[0].children[3].children[0].listeners.click();
   search("missing");
   assert.equal(el("query").value," uSeR12 ");
   assert.equal(rows()[10],form);
   form.children[4].children[1].listeners.click();
   assert.equal(rows()[10].children[0].textContent,"User129");
   assert.equal(calls.length,0);
-  rows()[10].children[3].listeners.click();
+  rows()[10].children[3].children[0].listeners.click();
   rows()[10].listeners.submit({preventDefault(){}});
   await new Promise(setImmediate);
   assert.equal(calls.length,1);
@@ -5389,4 +5449,220 @@ test("TURN listeners accept sgate addresses on plain Tab in parameters and wizar
     for(const expr of ["configEdits()","vpnWizardEdits()"])assert.equal(vm.runInContext(expr,context)[key],value);
   }
   assert.equal(calls.some(([path])=>path==="config"),false);
+});
+
+for (const portable of [false,true]) test("VPN bundle preview and wizard selection, portable options: " + portable, async () => {
+  const {context,elements} = await page();
+  const run = code => vm.runInContext(code,context);
+  const el = id => context.document.getElementById(id);
+  const dialog = el("vpn-bundle"), form = el("bundle-form");
+  dialog.showModal = () => dialog.open = true;
+  dialog.close = () => { dialog.open = false; dialog.onclose(); };
+  dialog.querySelectorAll = el("vpn-wizard").querySelectorAll = () => [];
+  form.reset = () => {};
+  context.options = [
+    {key:"vpn-mode",value:"only",validation:{choices:["disabled","both","only"]}},
+    {key:"vpn-server",value:"",validation:{type:"vpn-url"}},
+    {key:"vpn-network",value:"10.77.0.0/16"},
+    {key:"vpn-key-file",value:""},
+    {key:"vpn-tls-ca",value:""},
+    {key:"vpn-peer-mode",value:"auto",validation:{choices:["relay","auto"]}},
+  ];
+  const item = {options:portable?{"vpn-peer-mode":"relay","vpn-mtu":"1360"}:undefined,name:"office",server:"quic://vpn.example:8444/vpn",network:"10.88.0.0/16",username:"alice",fingerprint:"ab".repeat(32),id:"office",account:true,ca:"office.pem"};
+  const calls = [];
+  context.api = async (path,options) => {
+    if (path==="vpn-profiles") return {revision:"one",items:calls.length===2?[item]:[]};
+    if (path==="vpn-accounts") return {accounts:[],path:"credentials.json"};
+    assert.equal(path,"vpn-bundle");
+    const body = JSON.parse(options.body);
+    assert.equal(body.revision,"one");
+    calls.push(body.action);
+    return item;
+  };
+  run('state={authenticated:true,role:"client"};renderConfigFields(options,{},"client");openVPNWizard()');
+  await elements.get("vpn-wizard-next").listeners.click();
+  el("wizard-bundle-open").listeners.click();
+  el("bundle-file").files = [{size:120,text:async()=>"encrypted"}];
+  el("bundle-code").value = "code";
+  await form.onsubmit({preventDefault(){}});
+  assert.deepEqual(calls,["preview"]);
+  assert.match(el("bundle-info").textContent,/alice/);
+  assert.equal(run("vpnWizard.selectedProfile"),undefined);
+  await form.onsubmit({preventDefault(){}});
+  assert.deepEqual(calls,["preview","import"]);
+  assert.equal(run("vpnWizard.selectedProfile.id"),"office");
+  assert.equal(run('vpnWizard.fields.get("vpn-tls-ca").input.value'),"office.pem");
+  assert.equal(run("vpnWizard.step"),portable ? 3 : 1);
+  assert.equal(run('vpnWizard.fields.get("vpn-peer-mode").input.value'),portable ? "relay" : "auto");
+});
+
+test("VPN export targets one enabled account and keeps the import code out of the download", async () => {
+  const {context} = await page();
+  const el = id => context.document.getElementById(id);
+  const dialog = el("vpn-bundle"), form = el("bundle-form");
+  dialog.showModal = () => dialog.open = true;
+  dialog.close = () => { dialog.open = false; dialog.onclose(); };
+  dialog.querySelectorAll = () => [];
+  form.reset = () => {};
+  context.Blob = Blob;
+  const calls = [], downloads = [];
+  context.saveAdminDownload = (blob,name) => downloads.push({blob,name});
+  context.api = async (path,opts) => {
+    assert.equal(path,"vpn-bundle");
+    calls.push(JSON.parse(opts.body));
+    return {file:"encrypted",code:"separate-code"};
+  };
+  vm.runInContext('state={role:"server",authenticated:true};renderVPNAccounts({revision:"rev",accounts:[{username:"alice"},{username:"bob",disabled:true}]})',context);
+  const rows = el("vpn-account-list").children;
+  assert.equal(rows[1].children[3].children[1].disabled,true);
+  rows[0].children[3].children[1].listeners.click();
+  const server = el("bundle-server");
+  server.placeholder = "quic://vpn.example.com:8444/vpn";
+  server.value = "";
+  server.listeners.keydown({key:"Tab",shiftKey:true});
+  assert.equal(server.value,"");
+  server.listeners.keydown({key:"Tab",preventDefault(){assert.fail("Tab should move focus")}});
+  assert.equal(server.value,server.placeholder);
+  assert.equal(calls.length,0);
+  server.value = "quic://vpn.example:8444/vpn";
+  server.listeners.keydown({key:"Tab"});
+  assert.equal(server.value,"quic://vpn.example:8444/vpn");
+  assert.equal(el("bundle-ice-row").hidden,true);
+  el("bundle-label").value = "office";
+  el("bundle-dns").value = "10.77.1.1";
+  el("bundle-peer").value = "auto";
+  el("bundle-peer").onchange();
+  assert.equal(el("bundle-ice-row").hidden,false);
+  assert.equal(el("bundle-peer-skip-row").hidden,false);
+  assert.equal(el("bundle-peer-skip").checked,false);
+  el("bundle-peer-skip").checked=true;
+  el("bundle-peer").value="relay";
+  el("bundle-peer").onchange();
+  assert.equal(el("bundle-peer-skip-row").hidden,true);
+  assert.equal(el("bundle-peer-skip").checked,false);
+  el("bundle-peer").value="auto";
+  el("bundle-peer").onchange();
+  assert.equal(el("bundle-ice-row").open,false);
+  assert.match(el("bundle-ice-summary").textContent,/自动（推荐）/);
+  await form.onsubmit({preventDefault(){}});
+  assert.deepEqual(calls,[{action:"export",username:"alice",revision:"rev",server:"quic://vpn.example:8444/vpn",
+    name:"office",options:{"vpn-peer-mode":"auto","vpn-ice-policy":"all","vpn-mtu":"1280","vpn-dns":"10.77.1.1"}}]);
+  assert.equal(await downloads[0].blob.text(),"encrypted");
+  assert.equal(downloads[0].name,"sgate-alice.sgate");
+  assert.equal(el("bundle-secret").value,"separate-code");
+  dialog.close();
+  assert.equal(el("bundle-secret").value,"");
+  rows[0].children[3].children[1].listeners.click();
+  el("bundle-peer").value="auto";
+  el("bundle-peer").onchange();
+  el("bundle-peer-skip").checked=true;
+  const sample=el("bundle-ice-json").textContent;
+  el("bundle-ice-file").files=[{name:"ice.json",size:sample.length,text:async()=>sample}];
+  el("bundle-ice-file").onchange();
+  assert.equal(el("bundle-ice-name").textContent,"ice.json");
+  await form.onsubmit({preventDefault(){}});
+  assert.equal(calls[1].ice,sample);
+  assert.equal(calls[1].peer_skip_verify,true);
+  dialog.close();
+});
+
+test("VPN server list imports once and refreshes without applying or switching", async () => {
+  const {context} = await page();
+  const el = id => context.document.getElementById(id);
+  const dialog = el("vpn-bundle"), form = el("bundle-form");
+  dialog.showModal = () => dialog.open = true;
+  dialog.close = () => { dialog.open = false; dialog.onclose(); };
+  dialog.querySelectorAll = el("vpn-profiles").querySelectorAll = () => [];
+  form.reset = () => {};
+  const calls = [];
+  context.api = async (path,opts) => {
+    calls.push(path);
+    if (path === "vpn-profiles") return {revision:"two",items:[{id:"p",name:"office",server:"quic://vpn.example:8444/vpn",network:"10.77.0.0/16", options:{"vpn-peer-mode":"auto"}}]};
+    assert.equal(path,"vpn-bundle");
+    assert.deepEqual(JSON.parse(opts.body), {action:"import",file:"encrypted",code:"code",revision:"one",name:""});
+    return {id:"p",name:"office"};
+  };
+  vm.runInContext('state={authenticated:true,role:"client"};profileRevision="one"',context);
+  el("profile-import").listeners.click();
+  el("bundle-file").files=[{size:120,text:async()=>"encrypted"}];
+  el("bundle-code").value="code";
+  const submit=()=>form.onsubmit({preventDefault(){}});
+  await Promise.all([submit(),submit()]);
+  assert.deepEqual(calls,["vpn-bundle","vpn-profiles"]);
+  assert.equal(el("profile-list").children.length,1);
+  assert.equal(dialog.open,false);
+  assert.match(el("profile-status").textContent,/office/);
+});
+
+test("quick import requires explicit consent for P2P testing packages", async () => {
+  const {context}=await page();
+  const el=id=>context.document.getElementById(id);
+  const dialog=el("vpn-bundle"), form=el("bundle-form");
+  dialog.showModal=()=>dialog.open=true;
+  dialog.close=()=>{dialog.open=false;dialog.onclose();};
+  dialog.querySelectorAll=el("vpn-profiles").querySelectorAll=()=>[];
+  form.reset=()=>{};
+  const calls=[];
+  context.api=async (path,opts)=>{
+    if(path==="vpn-profiles")return {revision:"two",items:[]};
+    const body=JSON.parse(opts.body);
+    calls.push(body.action);
+    if(body.action==="preview")return {server:"quic://vpn.example:8444/vpn",name:"office",peer_skip_verify:true};
+    assert.equal(body.confirm_peer_skip,true);
+    return {name:"office"};
+  };
+  vm.runInContext('state={authenticated:true,role:"client"};profileRevision="one"',context);
+  el("profile-import").listeners.click();
+  el("bundle-file").files=[{size:120,text:async()=>"sgate-vpn-v3.example"}];
+  el("bundle-code").value="code";
+  const submit=()=>form.onsubmit({preventDefault(){}});
+  await submit();
+  assert.equal(el("bundle-confirm-row").hidden,false);
+  await submit();
+  assert.deepEqual(calls,["preview"]);
+  el("bundle-confirm-skip").checked=true;
+  await submit();
+  assert.deepEqual(calls,["preview","import"]);
+  assert.equal(dialog.open,false);
+});
+
+test("server wizard generates both TLS paths once and validates the draft before continuing", async () => {
+  const {context, elements} = await optionalServerWizardPage();
+  const run = source => vm.runInContext(source,context);
+  context.options.push(...["vpn-tls-cert","vpn-tls-key"].map(key=>({key,value:"",group:"独立 VPN"})));
+  run('renderConfigFields(options,{},"server")');
+  const calls = [];
+  let finish;
+  context.api = async (path, options) => {
+    if (path === "vpn-server-files") return {"vpn-tls-cert":{path:""},"vpn-tls-key":{path:""}};
+    if (path === "vpn-accounts") return {accounts:[],revision:"a"};
+    calls.push([path,JSON.parse(options.body)]);
+    if (path === "vpn-test-certificate") return new Promise(resolve=>finish=resolve);
+    if (path === "vpn-server-validate") return {ok:true};
+    throw new Error(path);
+  };
+  await run('openVPNWizard()');
+  const gen = run('vpnWizard.testCertificate');
+  assert.equal(gen.panel.open,true);
+  assert.equal(gen.button.disabled,false);
+  await gen.button.listeners.click();
+  assert.equal(calls.length,0);
+  gen.host.value = "vpn.example.com";
+  gen.expires.value = "2001-03-01T12:00";
+  await gen.button.listeners.click();
+  assert.equal(calls.length,0);
+  gen.expires.value = "2099-01-02T08:17";
+  const pending = gen.button.listeners.click();
+  assert.equal(elements.get("vpn-wizard-next").disabled,true);
+  await gen.button.listeners.click();
+  assert.deepEqual(calls,[["vpn-test-certificate",{host:"vpn.example.com",expires:new Date(gen.expires.value).toISOString(),revision:"v1"}]]);
+  finish({host:gen.host.value,files:{"vpn-tls-cert":{path:"/srv/new.pem",revision:"c"},"vpn-tls-key":{path:"/srv/new.key",revision:"k"}}});
+  await pending;
+  assert.equal(elements.get("vpn-wizard-next").disabled,false);
+  assert.equal(run("vpnWizard.step"),0);
+  await elements.get("vpn-wizard-next").listeners.click();
+  assert.equal(run("vpnWizard.step"),1);
+  assert.equal(calls[1][0],"vpn-server-validate");
+  assert.equal(calls[1][1].fields["vpn-tls-cert"],"/srv/new.pem");
+  assert.equal(calls[1][1].fields["vpn-tls-key"],"/srv/new.key");
 });

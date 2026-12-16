@@ -161,6 +161,7 @@ func (c *controller) managementView() admin.View {
 		VPNRestartPending:    c.vpnRestartPending,
 		ManageTunnelAccounts: c.manageTunnelAccounts,
 		ManageVPNAccounts:    c.manageVPNAccounts,
+		VPNExportConfig:      c.vpnExportConfig,
 		ClientKeyPath:        c.clientKeyPath,
 		ServerVPNFilePaths:   c.serverVPNFilePaths,
 		SaveMeshAccess:       c.saveMeshAccess,

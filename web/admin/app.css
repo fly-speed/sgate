@@ -1680,6 +1680,7 @@ main:has(> #overview:not([hidden])) > footer {
 .config-parameter-help-link { display: inline-block; margin-left: 10px; font-family: var(--font, sans-serif); font-size: 12px; font-weight: 400; color: var(--green); text-underline-offset: 3px; }
 .config-parameter-help-link:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
 #config-parameter-help-body { padding: 0 20px 20px; font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
+.ice-json-example { white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; background: #f4f8f8; border-radius: 8px; user-select: text; }
 #config-parameter-help-body h3 { margin: 20px 0 8px; font-size: 14px; }
 #config-parameter-help-body p { margin: 8px 0; white-space: pre-line; }
 .parameter-help-related { list-style: none; padding: 0; }
@@ -1880,6 +1881,10 @@ main:has(> #overview:not([hidden])) > footer {
 }
 #profile-form .profile-trust label:has(input[type="checkbox"]):not([hidden]) { grid-column: 1 / -1; display: flex; align-items: center; }
 #profile-form .profile-trust input[type="checkbox"] { width: auto; }
+#profile-form .profile-trust label:has(#profile-ca, #profile-ca-file) { margin: 0; }
+#profile-ca, #profile-ca-file, #profile-pin { height: 44px; margin: 0; }
+#profile-ca-file { padding-block: 8px; }
+#profile-ca-file::file-selector-button { height: 26px; }
 #profile-trust-status { grid-column: 1 / -1; }
 
 #vpn-wizard-p2p .vpn-wizard-checkbox input[type="checkbox"] { width: 18px; min-height: 18px; margin: 0; }
@@ -2025,10 +2030,61 @@ main:has(> #overview:not([hidden])) > footer {
   #vpn-account-query { width: 100%; }
   .vpn-account-summary { grid-template-columns: auto 1fr auto; gap: 6px 12px; }
   .vpn-account-summary strong { grid-column: 1 / 3; }
-  .vpn-account-summary button { grid-column: 3; grid-row: 1 / 3; }
+  .vpn-account-summary .bundle-actions { grid-column: 1 / -1; }
 }
 
 .turn-control { grid-column: 1 / -1; padding: 14px 16px; background: #f4f8f7; border-radius: 8px; }
 .turn-control > label, .vpn-wizard-optional-fields .turn-control > label { display: flex; align-items: center; gap: 12px; cursor: pointer; font-weight: 600; font-size: 15px; margin: 0; }
 .turn-control input.vpn-mesh-switch { min-height: 24px; flex: none; }
 .turn-control p { margin: 8px 0 0; line-height: 1.65; font-size: 13px; }
+
+.bundle-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.bundle-fields, .bundle-fields label { display: grid; gap: 10px; min-width: 0; }
+#bundle-form { padding: 20px; gap: 16px; margin: 0; }
+#bundle-form label { margin: 0; gap: 7px; align-content: end; }
+#bundle-export { gap: 18px; }
+#bundle-error:empty { display: none; }
+#bundle-form input, #bundle-form select { margin: 0; width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font: inherit; }
+#bundle-form .bundle-check { display: flex; align-items: center; font-weight: 600; cursor: pointer; }
+#bundle-form .bundle-check input { width: 17px; height: 17px; min-height: 0; flex: none; padding: 0; accent-color: var(--green); }
+#bundle-form #bundle-peer-warning { font-size: 13px; margin-top: 6px; }
+#bundle-confirm-row, #bundle-peer-skip-row:has(input:checked) #bundle-peer-warning { color: #aa4118; }
+#bundle-form .muted { margin: 0; line-height: 1.65; }
+#bundle-info, #bundle-secret { white-space: pre-wrap; overflow-wrap: anywhere; background: #f1faf7; padding: 14px; line-height: 1.7; }
+#bundle-submit { justify-self: end; }
+
+.bundle-summary { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; background: #eff8f6; padding: 12px; border-radius: 8px; overflow-wrap: anywhere; }
+.bundle-summary strong { margin-right: auto; }
+.bundle-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px,100%),1fr)); gap: 14px; }
+#bundle-export summary { cursor: pointer; color: var(--green); font-size: 14px; }
+#bundle-export details[open] summary { margin-bottom: 12px; }
+
+#bundle-ice-row { border: 1px solid var(--border); padding: 14px; border-radius: 10px; }
+#bundle-ice-row > summary { font-weight: 600; }
+#bundle-ice-row .bundle-grid { margin-top: 12px; align-items: end; }
+#bundle-ice-source { display: grid; gap: 7px; min-width: 0; }
+.bundle-ice-picker { display: flex; align-items: center; gap: 6px; min-width: 0; }
+#bundle-ice-name { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 13px; }
+.bundle-ice-picker button { flex: none; min-height: 44px; margin: 0; padding: 0 10px; }
+#bundle-ice-example { margin-top: 14px; min-width: 0; }
+#bundle-ice-json { font-size: 12px; margin-bottom: 0; }
+@media (min-width: 680px) {
+  .bundle-address { grid-template-columns: 2fr 3fr; }
+  .bundle-path { grid-template-columns: 2fr 1fr; }
+  #bundle-ice-row { min-width: 140px; }
+}
+
+.vpn-test-certificate {
+  grid-column: 1 / -1;
+  min-width: 0;
+  background: #f4faf8;
+  border: 1px solid #d6e9e3;
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+.vpn-test-certificate summary { cursor: pointer; color: var(--green); font-weight: 600; font-size: 14px; }
+.vpn-test-certificate > small { display: block; margin: 8px 0 14px; line-height: 1.6; color: var(--muted); }
+.vpn-test-certificate > div { display: grid; gap: 12px; align-items: end; }
+@container (min-width: 630px) {
+  .vpn-test-certificate > div { grid-template-columns: minmax(0,1fr) minmax(250px,1fr) auto; }
+}

@@ -77,3 +77,10 @@ func (p *Prepared) WithServerAccounts(path string, accounts []tunnel.Account) (*
 	next.Fingerprint = next.serverFingerprint()
 	return &next, nil
 }
+
+// AccountsMatch prevents exporting credentials from an unapplied account file.
+func (c *Config) AccountsMatch(accounts []tunnel.Account) bool {
+	data, err := json.Marshal(accounts)
+	defer clear(data)
+	return err == nil && c.VerifyAccount != nil && c.accountRevision == sha256.Sum256(data)
+}

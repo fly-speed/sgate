@@ -60,6 +60,26 @@ func TestVPNClientFileImportStoresPrivateKeyWithoutChangingConfiguration(t *test
 		importFile("ca", "invalid", csrf).Code != 400 {
 		t.Fatal("invalid import was accepted")
 	}
+	for _, bad := range []string{"[]", "[{}]", "null", "[] []", `[{"urls":["turn:host:8449"]}]`, `[{"urls":["bad"]}]`, strings.Repeat(" ", 65536) + "[]"} {
+		if importFile("ice", bad, csrf).Code != 400 {
+			t.Fatal("invalid ICE upload accepted")
+		}
+	}
+	ice := `[{"urls":["stun:stun.example.com:3478"]},{"urls":["turn:relay.example.com:8449?transport=udp"],"username":"user","credential":"test-secret"}]`
+	if importFile("ice", ice, "").Code != 403 {
+		t.Fatal("missing CSRF accepted")
+	}
+	uploaded := importFile("ice", ice, csrf)
+	if uploaded.Code != 200 || strings.Contains(uploaded.Body.String(), "test-secret") {
+		t.Fatal("ICE upload failed or disclosed credentials")
+	}
+	icePath := object(t, uploaded)["path"].(string)
+	if data, err := os.ReadFile(icePath); err != nil || string(data) != ice {
+		t.Fatal("ICE upload mismatch")
+	}
+	if info, err := os.Stat(icePath); err != nil || info.Mode().Perm()&0077 != 0 {
+		t.Fatal("insecure ICE file")
+	}
 	for range 2 {
 		w := importFile("key", key+"\n", csrf)
 		if w.Code != 200 || strings.Contains(strings.ToLower(w.Body.String()), strings.ToLower(key)) {

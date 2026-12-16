@@ -20,6 +20,7 @@ import (
 // Profiles reference ordinary VPN files so the account editor and VPN loader
 // always use the same credentials. Never serialize this structure to the Web.
 type vpnProfile struct {
+	Options                                         map[string]string `json:",omitempty"`
 	ID, Name, Server, Network, KeyFile, Credentials string
 	RequireAccount                                  bool
 	CA                                              string
@@ -28,12 +29,18 @@ type vpnProfile struct {
 }
 
 func (p vpnProfile) edits() map[string]string {
-	return map[string]string{
+	edits := map[string]string{
 		"vpn-peer-skip-verify": strconv.FormatBool(p.PeerSkipVerify),
 		"vpn-tls-ca":           p.CA, "vpn-tls-skip-verify": strconv.FormatBool(p.SkipVerify != nil && *p.SkipVerify),
 		"vpn-server": p.Server, "vpn-network": p.Network, "vpn-key-file": p.KeyFile,
 		"vpn-credentials-file": p.Credentials, "vpn-require-account": strconv.FormatBool(p.RequireAccount),
 	}
+	for _, k := range profileVPNKeys {
+		if v, ok := p.Options[k]; ok {
+			edits[k] = v
+		}
+	}
+	return edits
 }
 
 // The P2P exception is independent of the relay-mode TLS preference.
@@ -52,7 +59,16 @@ func profileP2PEnabled(config []byte, draft map[string]string) bool {
 
 func (p vpnProfile) effectiveEdits(config []byte, draft map[string]string) map[string]string {
 	edits := p.edits()
+	// Explicit wizard choices take precedence over the saved profile.
+	for _, k := range profileVPNKeys {
+		if _, ok := draft[k]; ok {
+			delete(edits, k)
+		}
+	}
 	p2p := profileP2PEnabled(config, draft)
+	if mode, ok := edits["vpn-peer-mode"]; ok {
+		p2p = mode == "auto"
+	}
 	if p2p {
 		if value, ok := draft["vpn-peer-skip-verify"]; ok {
 			edits["vpn-peer-skip-verify"] = value
@@ -141,7 +157,7 @@ func (h *Handler) vpnProfiles(w http.ResponseWriter, r *http.Request) {
 		for i, p := range list {
 			account, _ := store.account(p)
 			username := account.Username
-			items = append(items, map[string]any{"peer_skip_verify": p.PeerSkipVerify, "ca": p.CA, "skip_verify": p.SkipVerify, "username": username, "id": p.ID, "name": p.Name, "server": p.Server, "network": p.Network, "active": i == active, "account": p.Credentials != ""})
+			items = append(items, map[string]any{"options": p.Options, "peer_skip_verify": p.PeerSkipVerify, "ca": p.CA, "skip_verify": p.SkipVerify, "username": username, "id": p.ID, "name": p.Name, "server": p.Server, "network": p.Network, "active": i == active, "account": p.Credentials != ""})
 		}
 		reply(w, 200, map[string]any{"revision": rev, "network": store.network, "items": items, "p2p_enabled": profileP2PEnabled(config, nil)})
 		return
@@ -199,7 +215,7 @@ func (h *Handler) vpnProfiles(w http.ResponseWriter, r *http.Request) {
 		if existing {
 			list[idx] = draft
 			if idx == active {
-				if !h.selectVPNProfile(w, config, draft, store.commit) {
+				if !h.selectVPNProfile(w, config, draft, false, store.commit) {
 					cleanup()
 				}
 				return
@@ -225,7 +241,7 @@ func (h *Handler) vpnProfiles(w http.ResponseWriter, r *http.Request) {
 		store.list = slices.Delete(list, idx, idx+1)
 		err = store.save()
 	case "select":
-		h.selectVPNProfile(w, config, list[idx], func(apply func() error) error {
+		h.selectVPNProfile(w, config, list[idx], true, func(apply func() error) error {
 			if e := store.save(); e != nil {
 				return e
 			}
@@ -243,12 +259,26 @@ func (h *Handler) vpnProfiles(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, map[string]bool{"ok": true})
 }
 
-func (h *Handler) selectVPNProfile(w http.ResponseWriter, config []byte, selected vpnProfile, commit func(func() error) error) bool {
+func (h *Handler) selectVPNProfile(w http.ResponseWriter, config []byte, selected vpnProfile, switching bool, commit func(func() error) error) bool {
 	if h.view.RestartVPN == nil {
 		problem(w, 409, "当前程序不支持单独重启 VPN，请更新程序。")
 		return false
 	}
 	edits := selected.effectiveEdits(config, nil)
+	// Selecting a profile on a new installation enables VPN alongside the proxy.
+	// Never change an existing VPN-only or combined runtime.
+	if switching && len(selected.Options) > 0 {
+		fields, _ := configFields(string(config))
+		mode := "disabled"
+		for _, field := range fields {
+			if field.Key == "vpn-mode" {
+				mode = field.Value
+			}
+		}
+		if mode == "disabled" {
+			edits["vpn-mode"] = "both"
+		}
+	}
 	if h.profileOverridden(edits) {
 		problem(w, 409, "命令行已指定 VPN 地址、网段或凭据，无法测试或切换")
 		return false
@@ -283,7 +313,11 @@ func (h *Handler) selectVPNProfile(w http.ResponseWriter, config []byte, selecte
 	h.startupRevision = h.restartDigest(baseline)
 	h.vpnAccountRestartPending = false
 	h.vpnLiveDeferred = nil
-	h.vpnRestartAttemptFields = []string{"vpn-peer-skip-verify", "vpn-tls-ca", "vpn-tls-skip-verify", "vpn-server", "vpn-network", "vpn-key-file", "vpn-credentials-file", "vpn-require-account"}
+	h.vpnRestartAttemptFields = nil
+	for key := range edits {
+		h.vpnRestartAttemptFields = append(h.vpnRestartAttemptFields, key)
+	}
+	slices.Sort(h.vpnRestartAttemptFields)
 	reply(w, 200, map[string]bool{"ok": true})
 	return true
 }
@@ -354,6 +388,44 @@ func (h *Handler) readVPNProfiles(config []byte) (*vpnProfileStore, error) {
 		}
 	}
 
+	// Once a package introduces a per-server preference, remember the current
+	// value for the other servers so switching back restores their settings.
+	scoped := map[string]string{}
+	for _, profile := range list {
+		for _, key := range profileVPNKeys {
+			if _, ok := profile.Options[key]; ok {
+				scoped[key] = ""
+			}
+		}
+	}
+	if len(scoped) > 0 {
+		for _, setting := range vpn.Settings("client") {
+			if _, ok := scoped[setting.Key]; ok {
+				scoped[setting.Key] = setting.Default
+			}
+		}
+		fields, _ := configFields(string(config))
+		for _, field := range fields {
+			if _, ok := scoped[field.Key]; ok {
+				scoped[field.Key] = field.Value
+			}
+		}
+		for i := range list {
+			if list[i].Options == nil {
+				list[i].Options = map[string]string{}
+			}
+			for key, value := range scoped {
+				// Never copy another server's TURN credentials into a new profile.
+				if key == "vpn-ice-servers-file" && i != active {
+					if _, ok := list[i].Options[key]; !ok {
+						list[i].Options[key] = ""
+					}
+				} else if _, ok := list[i].Options[key]; !ok || i == active {
+					list[i].Options[key] = value
+				}
+			}
+		}
+	}
 	return &vpnProfileStore{path: path, revision: rev, network: current.Network, raw: raw, list: list, active: active}, nil
 }
 func (s *vpnProfileStore) save() error {

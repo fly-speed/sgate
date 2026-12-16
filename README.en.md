@@ -2,7 +2,7 @@
 
 **Encrypted TCP port forwarding and an independent IPv4 VPN**
 
-Version `2.0.0` · [简体中文](README.md)
+Version `2.0.1` · [简体中文](README.md)
 
 Use sgate to reach selected TCP services such as SSH, databases, and internal web apps, or enable the IPv4 VPN to route traffic from multiple applications through a virtual network interface. The two modes can run together and are configurable from the web interface.
 
@@ -23,9 +23,9 @@ The client runs on **macOS, Linux, and Windows**. The server runs on **macOS and
 On **macOS or Ubuntu**, choose the release archive for your system and architecture. Use `arm64` for Apple Silicon or ARM64 Ubuntu, and `amd64` for Intel Macs or x86-64 Ubuntu. This example installs the Apple Silicon build under your home directory.
 
 ```sh
-shasum -a 256 -c sgate-2.0.0-macos-arm64.tar.gz.sha256  # On Ubuntu, use sha256sum -c
-tar -xzf sgate-2.0.0-macos-arm64.tar.gz
-cd sgate-2.0.0-macos-arm64
+shasum -a 256 -c sgate-2.0.1-macos-arm64.tar.gz.sha256  # On Ubuntu, use sha256sum -c
+tar -xzf sgate-2.0.1-macos-arm64.tar.gz
+cd sgate-2.0.1-macos-arm64
 PREFIX="$HOME/.local/sgate" ./install.sh
 ```
 
@@ -102,7 +102,7 @@ Use the [web setup wizard](#web-setup-wizard) below, or configure the VPN manual
 | `tcp://` | `vpn-tcp-listen` | TLS/TCP delivers data reliably and in order |
 | `wss://` | `vpn-tcp-listen` | WebSocket over TLS provides reliable, ordered delivery |
 
-For per-user access, configure **VPN accounts** on both ends. VPN credentials are separate from proxy credentials and web administrator accounts. Review `vpn-routes` and DNS settings before starting. The sample's two IPv4 `/1` routes cover the entire IPv4 address space. [VPN routing, permissions, and standalone CLI (Chinese)](docs/vpn.md) · [DTLS/UDP transport (Chinese)](docs/vpn-udp.md)
+For per-user access, create an account under **VPN accounts** on the server. On the client, enter the credentials under **VPN servers** or import the server profile. VPN credentials are separate from proxy credentials and web administrator accounts. Review `vpn-routes` and DNS settings before starting. The sample's two IPv4 `/1` routes cover the entire IPv4 address space. [VPN routing, permissions, and standalone CLI (Chinese)](docs/vpn.md) · [DTLS/UDP transport (Chinese)](docs/vpn-udp.md)
 
 ![Client VPN parameters, with save and connection test controls next to the VPN address](docs/images/vpn-settings.en.png)
 

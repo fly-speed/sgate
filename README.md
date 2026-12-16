@@ -2,7 +2,7 @@
 
 **加密 TCP 端口代理 · 独立 IPv4 VPN**
 
-当前版本 `2.0.0` · [English documentation](README.en.md)
+当前版本 `2.0.1` · [English documentation](README.en.md)
 
 sgate 用两个进程连接本地与远端网络。只需访问 SSH、数据库或内网 Web 服务时，映射所需 TCP 端口即可。希望应用按系统路由访问远端网络时，可以启用独立 VPN。两种模式可同时运行，并可通过 Web 管理界面配置和观察。
 
@@ -20,12 +20,12 @@ sgate 用两个进程连接本地与远端网络。只需访问 SSH、数据库�
 
 ## 快速安装
 
-**macOS / Ubuntu** 选择对应架构的 `sgate-2.0.0-<系统>-<架构>.tar.gz`。Apple Silicon 和 ARM64 Ubuntu 用 `arm64`，Intel Mac 和常见 x86_64 Ubuntu 用 `amd64`。解压后运行包内的安装脚本。以下用 Apple Silicon 和用户目录举例。
+**macOS / Ubuntu** 选择对应架构的 `sgate-2.0.1-<系统>-<架构>.tar.gz`。Apple Silicon 和 ARM64 Ubuntu 用 `arm64`，Intel Mac 和常见 x86_64 Ubuntu 用 `amd64`。解压后运行包内的安装脚本。以下用 Apple Silicon 和用户目录举例。
 
 ```sh
-shasum -a 256 -c sgate-2.0.0-macos-arm64.tar.gz.sha256  # Ubuntu 可用 sha256sum -c
-tar -xzf sgate-2.0.0-macos-arm64.tar.gz
-cd sgate-2.0.0-macos-arm64
+shasum -a 256 -c sgate-2.0.1-macos-arm64.tar.gz.sha256  # Ubuntu 可用 sha256sum -c
+tar -xzf sgate-2.0.1-macos-arm64.tar.gz
+cd sgate-2.0.1-macos-arm64
 PREFIX="$HOME/.local/sgate" ./install.sh
 ```
 
@@ -112,7 +112,7 @@ curl --noproxy '*' http://127.0.0.1:9000/
 3. 修改 URL 后，可以直接点保存图标右侧的「测试 VPN 连接」。测试使用当前表单，检查连接、认证和回显，无需保存，也不会接管系统路由。
 4. 保存并应用后，在客户端「实时概览」手动启动 VPN。进程启动或重启后仍需手动启动。停用时点击「停止 VPN」恢复网络设置。发现上次留下的恢复记录时，页面会提示先确认清理。
 
-启动前请检查 `vpn-routes` 和 DNS 设置。示例中的两条 IPv4 `/1` 路由覆盖全部 IPv4 地址。需要按用户授权时，两端在「VPN 账号」页配置专用凭据。服务端可新增、修改、禁用和删除账号。代理账号、VPN 账号与 Web 管理员账号分别管理。 [VPN 完整部署、权限与路由说明](docs/vpn.md)
+启动前请检查 `vpn-routes` 和 DNS 设置。示例中的两条 IPv4 `/1` 路由覆盖全部 IPv4 地址。需要按用户授权时，在服务端「VPN 账号」创建账号，在客户端「VPN 服务器」为对应服务器填写凭据或导入配置包。服务端可新增、修改、禁用和删除账号。代理账号、VPN 账号与 Web 管理员账号分别管理。 [VPN 完整部署、权限与路由说明](docs/vpn.md)
 
 ![客户端 VPN 参数页。VPN 地址右侧是保存和连接测试图标](docs/images/vpn-settings.png)
 

@@ -142,6 +142,7 @@ type View struct {
 	TestVPNProfile       func(context.Context, map[string]string, *vpn.ProbeCredentials) (vpn.ProbeResult, error)
 	TestVPN              func(context.Context, map[string]string) (vpn.ProbeResult, error)
 	ManageTunnelAccounts func(*TunnelAccountChange) (TunnelAccountsSnapshot, error)
+	VPNExportConfig      func() *vpn.Config
 	ManageVPNAccounts    func(*VPNAccountChange) (VPNAccountsSnapshot, error)
 	ClientKeyPath        func() (string, error)
 	ServerVPNFilePaths   func() (map[string]string, error)
