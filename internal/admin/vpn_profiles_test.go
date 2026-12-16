@@ -385,3 +385,58 @@ func TestPeerSkipVerifyProfileIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestProfileProbeP2PVerification(t *testing.T) {
+	h, cfg := adminFixture(t)
+	cookie, csrf := setupAccount(t, h, cfg)
+	const endpoint = "/api/vpn-profiles"
+	config := []byte("vpn-peer-mode = auto\nvpn-server = tcp://a.example:8444/vpn\nvpn-network = 10.77.0.0/16\n")
+	if err := os.WriteFile(h.view.AppConfigPath, config, 0600); err != nil {
+		t.Fatal(err)
+	}
+	list := func() map[string]any { return object(t, request(h, "GET", endpoint, nil, cookie, "", "")) }
+	data := list()
+	if data["p2p_enabled"] != true {
+		t.Fatal("expected P2P mode")
+	}
+	input := map[string]any{"action": "test", "name": "B", "revision": data["revision"], "server": "quic://b.example:8444/vpn", "network": "10.77.0.0/16", "skip_verify": true, "key": strings.Repeat("ab", 32)}
+	post := func() {
+		t.Helper()
+		if w := request(h, "POST", endpoint, input, cookie, csrf, ""); w.Code != 200 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	for _, skip := range []bool{false, true} {
+		input["peer_skip_verify"] = skip
+		called := false
+		h.view.TestVPNProfile = func(_ context.Context, f map[string]string, _ *vpn.ProbeCredentials) (vpn.ProbeResult, error) {
+			called = true
+			if (f["vpn-peer-skip-verify"] == "true") != skip || (f["vpn-tls-skip-verify"] == "true") != skip {
+				t.Fatal("wrong P2P policy")
+			}
+			return vpn.ProbeResult{OK: true}, nil
+		}
+		post()
+		if !called || list()["revision"] != data["revision"] {
+			t.Fatal("probe did not use an isolated draft")
+		}
+	}
+	input["action"] = "add"
+	post()
+	data = list()
+	items := data["items"].([]any)
+	p := items[1].(map[string]any)
+	if p["peer_skip_verify"] != true || items[0].(map[string]any)["peer_skip_verify"] != false {
+		t.Fatal("exception not isolated")
+	}
+	input["action"] = "edit"
+	input["id"] = p["id"]
+	input["revision"] = data["revision"]
+	input["key"] = ""
+	input["peer_skip_verify"] = false
+	input["ca"] = "trusted.pem"
+	post()
+	if list()["items"].([]any)[1].(map[string]any)["peer_skip_verify"] != false {
+		t.Fatal("exception not cleared")
+	}
+}

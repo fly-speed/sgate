@@ -341,8 +341,10 @@
             <label><span data-i18n="密码（可选）">密码（可选）</span><input id="profile-password" type="password" autocomplete="new-password" maxlength="1024"></label>
             <fieldset class="profile-trust">
               <legend data-i18n="服务端证书">服务端证书</legend>
-              <label id="profile-verification"><input id="profile-skip" type="checkbox"><span data-i18n="跳过主连接证书校验">跳过主连接证书校验</span></label>
-              <small class="muted" data-i18n="系统已信任时留空即可。私有证书可上传 CA 或核对指纹。P2P 默认校验服务端证书。">系统已信任时留空即可。私有证书可上传 CA 或核对指纹。P2P 默认校验服务端证书。</small>
+              <label id="profile-verification"><input id="profile-skip" type="checkbox"><span data-i18n="关闭 P2P 时跳过主连接证书校验">关闭 P2P 时跳过主连接证书校验</span></label>
+              <label id="profile-peer-verification"><input id="profile-peer-skip" type="checkbox"><span data-i18n="启用 P2P 时跳过主连接和控制连接的服务端证书校验（仅限测试）">启用 P2P 时跳过主连接和控制连接的服务端证书校验（仅限测试）</span></label>
+              <small id="profile-trust-status" class="muted"></small>
+              <small class="muted" data-i18n="证书须包含所用 IP 或域名。上传 CA 或固定指纹不能替代地址校验。">证书须包含所用 IP 或域名。上传 CA 或固定指纹不能替代地址校验。</small>
               <label><span data-i18n="自定义 CA 证书文件">自定义 CA 证书文件</span><input id="profile-ca" spellcheck="false"></label>
               <label><span data-i18n="上传 CA 证书">上传 CA 证书</span><input id="profile-ca-file" type="file" accept=".pem,.crt,.cer"></label>
               <button class="secondary" type="button" id="profile-pin" data-i18n="获取并核对证书指纹">获取并核对证书指纹</button>

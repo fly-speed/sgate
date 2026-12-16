@@ -37,8 +37,7 @@ func (p vpnProfile) edits() map[string]string {
 }
 
 // The P2P exception is independent of the relay-mode TLS preference.
-func (p vpnProfile) effectiveEdits(config []byte, draft map[string]string) map[string]string {
-	edits := p.edits()
+func profileP2PEnabled(config []byte, draft map[string]string) bool {
 	mode, ok := draft["vpn-peer-mode"]
 	if !ok {
 		fields, _ := configFields(string(config))
@@ -48,12 +47,18 @@ func (p vpnProfile) effectiveEdits(config []byte, draft map[string]string) map[s
 			}
 		}
 	}
-	if mode == "auto" {
+	return mode == "auto"
+}
+
+func (p vpnProfile) effectiveEdits(config []byte, draft map[string]string) map[string]string {
+	edits := p.edits()
+	p2p := profileP2PEnabled(config, draft)
+	if p2p {
 		if value, ok := draft["vpn-peer-skip-verify"]; ok {
 			edits["vpn-peer-skip-verify"] = value
 		}
 	}
-	if mode == "auto" && edits["vpn-peer-skip-verify"] != "true" && !strings.HasPrefix(strings.ToLower(p.Server), "udp://") {
+	if p2p && edits["vpn-peer-skip-verify"] != "true" && !strings.HasPrefix(strings.ToLower(p.Server), "udp://") {
 		edits["vpn-tls-skip-verify"] = "false"
 	}
 	return edits
@@ -138,7 +143,7 @@ func (h *Handler) vpnProfiles(w http.ResponseWriter, r *http.Request) {
 			username := account.Username
 			items = append(items, map[string]any{"peer_skip_verify": p.PeerSkipVerify, "ca": p.CA, "skip_verify": p.SkipVerify, "username": username, "id": p.ID, "name": p.Name, "server": p.Server, "network": p.Network, "active": i == active, "account": p.Credentials != ""})
 		}
-		reply(w, 200, map[string]any{"revision": rev, "network": store.network, "items": items})
+		reply(w, 200, map[string]any{"revision": rev, "network": store.network, "items": items, "p2p_enabled": profileP2PEnabled(config, nil)})
 		return
 	}
 	idx := slices.IndexFunc(list, func(p vpnProfile) bool { return p.ID == in.ID })
@@ -406,6 +411,7 @@ func (h *Handler) resolveVPNProfile(config []byte, ref *vpnProfileRef, fields ma
 }
 
 type vpnProfileInput struct {
+	PeerSkipVerify                                                       *bool `json:"peer_skip_verify"`
 	CA                                                                   *string
 	SkipVerify                                                           *bool `json:"skip_verify"`
 	Action, Revision, ID, Name, Server, Network, Key, Username, Password string
@@ -440,6 +446,9 @@ func (s *vpnProfileStore) prepare(p *vpnProfile, in *vpnProfileInput, existing b
 	// Never carry a testing exception to a different endpoint or a newly trusted certificate.
 	if p.Server != strings.TrimSpace(in.Server) || (in.CA != nil && strings.TrimSpace(*in.CA) != p.CA) {
 		p.PeerSkipVerify = false
+	}
+	if in.PeerSkipVerify != nil {
+		p.PeerSkipVerify = *in.PeerSkipVerify
 	}
 	if in.CA != nil {
 		p.CA = strings.TrimSpace(*in.CA)

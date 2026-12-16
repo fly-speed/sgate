@@ -1878,8 +1878,9 @@ main:has(> #overview:not([hidden])) > footer {
   border: 1px solid var(--border);
   border-radius: 8px;
 }
-#profile-form #profile-verification { grid-column: 1 / -1; display: flex; align-items: center; }
-#profile-form #profile-skip { width: auto; }
+#profile-form .profile-trust label:has(input[type="checkbox"]):not([hidden]) { grid-column: 1 / -1; display: flex; align-items: center; }
+#profile-form .profile-trust input[type="checkbox"] { width: auto; }
+#profile-trust-status { grid-column: 1 / -1; }
 
 #vpn-wizard-p2p .vpn-wizard-checkbox input[type="checkbox"] { width: 18px; min-height: 18px; margin: 0; }
 #vpn-wizard-p2p .vpn-wizard-verification small { line-height: 1.55; }
