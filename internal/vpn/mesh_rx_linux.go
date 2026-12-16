@@ -17,6 +17,7 @@ type meshBatchSocket struct {
 	reader  *ip4.PacketConn
 	metrics atomic.Pointer[meshQUICMetrics]
 	window  meshReadWindow
+	width   int
 }
 
 func (*meshBatchSocket) MeshReadBatchSize() int { return 32 }
@@ -26,7 +27,18 @@ func (s *meshBatchSocket) ReadBatch(ms []ip4.Message, flags int) (int, error) {
 	if d := s.window.delay(m); d > 0 {
 		time.Sleep(d)
 	}
+	// x/net prepares one message header and iovec for every offered
+	// slot. Pay for the full vector only after a burst fills a short read.
+	if s.width == 0 {
+		s.width = 4
+	}
+	ms = ms[:min(len(ms), s.width)]
 	n, err := s.reader.ReadBatch(ms, flags)
+	if n == len(ms) {
+		s.width = 32
+	} else if n <= 2 && s.window.lastBatch <= 2 {
+		s.width = 4
+	}
 	size := 0
 	if n > 0 && err == nil {
 		if m != nil {

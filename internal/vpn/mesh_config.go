@@ -115,9 +115,10 @@ func (m *MeshConfig) owner(ip netip.Addr) (MeshMember, bool) {
 	if m.addresses != nil {
 		nodes = m.addresses.table.Load().members
 	}
-	for _, n := range nodes {
+	for i := range nodes {
+		n := &nodes[i]
 		if n.IP == ip || n.Pool.Contains(ip) {
-			return n, true
+			return *n, true
 		}
 	}
 	return MeshMember{}, false

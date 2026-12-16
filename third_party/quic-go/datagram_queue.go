@@ -115,7 +115,7 @@ func (h *datagramQueue) Receive(ctx context.Context) ([]byte, error) {
 		h.rcvMx.Lock()
 		if len(h.rcvQueue) > 0 {
 			data := h.rcvQueue[0]
-			h.rcvQueue = h.rcvQueue[1:]
+			h.consume(1)
 			h.rcvMx.Unlock()
 			return data, nil
 		}
@@ -134,4 +134,42 @@ func (h *datagramQueue) Receive(ctx context.Context) ([]byte, error) {
 func (h *datagramQueue) CloseWithError(e error) {
 	h.closeErr = e
 	close(h.closed)
+}
+
+// consume releases payload references but reuses the backing array on
+// the common full drain. Caller holds rcvMx.
+func (h *datagramQueue) consume(n int) {
+	clear(h.rcvQueue[:n])
+	if n == len(h.rcvQueue) {
+		h.rcvQueue = h.rcvQueue[:0]
+		return
+	}
+	h.rcvQueue = h.rcvQueue[n:]
+}
+
+// ReceiveBatch waits only for the first packet. Never probe an empty
+// queue using a canceled context. Hand off to another reader on a prefix.
+func (h *datagramQueue) ReceiveBatch(ctx context.Context, dst [][]byte) (int, error) {
+	for {
+		h.rcvMx.Lock()
+		if n := copy(dst, h.rcvQueue); n > 0 {
+			h.consume(n)
+			if len(h.rcvQueue) > 0 {
+				select {
+				case h.rcvd <- struct{}{}:
+				default:
+				}
+			}
+			h.rcvMx.Unlock()
+			return n, nil
+		}
+		h.rcvMx.Unlock()
+		select {
+		case <-h.rcvd:
+		case <-h.closed:
+			return 0, h.closeErr
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	}
 }

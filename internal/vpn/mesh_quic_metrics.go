@@ -15,6 +15,8 @@ import (
 var meshPendingQUICMetrics sync.Map
 
 type meshQUICMetrics struct {
+	gapRequests, gapRetries, gapDelivered                               atomic.Uint64
+	smallFrames, smallPackets, smallRecovered                           atomic.Uint64
 	lastLoss                                                            atomic.Int64
 	repairSent, repairFirst, repairDuplicates, repairLateOriginal       atomic.Uint64
 	localSYN                                                            atomic.Bool
@@ -30,6 +32,12 @@ type meshQUICMetrics struct {
 }
 
 type MeshQUICSnapshot struct {
+	GapRequests         uint64 `json:"small_gap_requests,omitempty"`
+	GapRetries          uint64 `json:"small_gap_retries,omitempty"`
+	GapDelivered        uint64 `json:"small_gap_late_batches,omitempty"`
+	SmallFrames         uint64 `json:"small_udp_batches_sent,omitempty"`
+	SmallPackets        uint64 `json:"small_udp_packets_sent,omitempty"`
+	SmallRecovered      uint64 `json:"small_udp_recovered_packets,omitempty"`
 	RepairSent          uint64 `json:"repair_sent,omitempty"`
 	RepairFirst         uint64 `json:"repair_first,omitempty"`
 	RepairDuplicates    uint64 `json:"repair_duplicates,omitempty"`
@@ -71,6 +79,8 @@ func (m *meshQUICMetrics) snapshot() *MeshQUICSnapshot {
 		algorithm = "cubic"
 	}
 	return &MeshQUICSnapshot{
+		GapRequests: m.gapRequests.Load(), GapRetries: m.gapRetries.Load(), GapDelivered: m.gapDelivered.Load(),
+		SmallFrames: m.smallFrames.Load(), SmallPackets: m.smallPackets.Load(), SmallRecovered: m.smallRecovered.Load(),
 		RepairSent: m.repairSent.Load(), RepairFirst: m.repairFirst.Load(), RepairDuplicates: m.repairDuplicates.Load(), RepairLateOriginal: m.repairLateOriginal.Load(),
 		ReadBatches: m.readBatches.Load(), ReadMessages: m.readMessages.Load(), ACKTimers: m.ackTimers.Load(), ACKBatches: m.ackBatches.Load(),
 		DatagramPackets: m.datagramPackets.Load(), DatagramFrames: m.datagramFrames.Load(), CongestionControl: algorithm, ReorderingThreshold: m.reorderThreshold.Load(), ReorderingLoss: m.reorderLoss.Load(), TimeLoss: m.timeLoss.Load(), GSO: m.gso.Load(), ECNCE: m.ecnCE.Load(), ECNState: m.ecnState.Load(), CWND: m.cwnd.Load(), InFlight: m.inflight.Load(), PeakCWND: m.peakCWND.Load(), PeakInFlight: m.peakInFlight.Load(), RTTUS: m.rtt.Load(), MinRTTUS: m.minRTT.Load(), LatestRTTUS: m.latestRTT.Load(), MTU: m.mtu.Load(), Sent: m.sent.Load(), Acked: m.acked.Load(), Lost: m.lost.Load(), PTO: m.pto.Load(), FlowBlocked: m.flowBlocked.Load()}

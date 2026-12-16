@@ -53,8 +53,12 @@ func TestQUICBatchDrainsQueuedDatagramsWithoutWaiting(t *testing.T) {
 	var storage [32][]byte
 	at := 1
 	for at < 24 {
-		batch, err := c.receiveDatagrams(ctx, storage[:0])
-		if err != nil || len(batch) == 0 || len(batch) > reliableBatchPackets {
+		limit := 3
+		if at > 6 {
+			limit = len(storage)
+		}
+		batch, err := c.receiveDatagrams(ctx, storage[:0:limit])
+		if err != nil || len(batch) == 0 || len(batch) > min(limit, reliableBatchPackets) {
 			t.Fatal("invalid receive burst", len(batch), err)
 		}
 		for _, p := range batch {
@@ -79,3 +83,13 @@ func TestQUICBatchDrainsQueuedDatagramsWithoutWaiting(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// quic-go v0.54 delivers queued DATAGRAMs before consulting the waiting context.
+// An already cancelled context therefore probes its existing receive queue
+// without a timer, extra goroutine or waiting for another flow. Keep the real
+// QUIC regression test when upgrading that dependency.
+var quicDrainContext = func() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}()

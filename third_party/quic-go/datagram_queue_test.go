@@ -159,3 +159,58 @@ func TestDatagramQueueClose(t *testing.T) {
 		t.Fatal("timeout")
 	}
 }
+
+func TestDatagramQueueBatchPrefixAndClose(t *testing.T) {
+	q := newDatagramQueue(func() {}, utils.DefaultLogger)
+	for i := 0; i < 6; i++ {
+		q.HandleDatagramFrame(&wire.DatagramFrame{Data: []byte{byte(i)}})
+	}
+	var dst [4][]byte
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	n, err := q.ReceiveBatch(ctx, dst[:])
+	require.NoError(t, err)
+	require.Equal(t, 4, n)
+	first := dst[0]
+	q.CloseWithError(context.Canceled)
+	n, err = q.ReceiveBatch(ctx, dst[:])
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	require.Equal(t, []byte{4}, dst[0])
+	require.Equal(t, []byte{5}, dst[1])
+	require.Equal(t, []byte{0}, first)
+	n, err = q.ReceiveBatch(ctx, dst[:])
+	require.ErrorIs(t, err, context.Canceled)
+	require.Zero(t, n)
+}
+
+func BenchmarkDatagramQueueDrain(b *testing.B) {
+	for _, batch := range []bool{false, true} {
+		name := "single"
+		if batch {
+			name = "batch"
+		}
+		b.Run(name, func(b *testing.B) {
+			q := newDatagramQueue(func() {}, utils.DefaultLogger)
+			frame := &wire.DatagramFrame{Data: make([]byte, 640)}
+			var dst [8][]byte
+			ctx := context.Background()
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				for range dst {
+					q.HandleDatagramFrame(frame)
+				}
+				if batch {
+					n, err := q.ReceiveBatch(ctx, dst[:])
+					if n != len(dst) || err != nil {
+						b.Fatal(n, err)
+					}
+				} else {
+					for j := range dst {
+						dst[j], _ = q.Receive(ctx)
+					}
+				}
+			}
+		})
+	}
+}

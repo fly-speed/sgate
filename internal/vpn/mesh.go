@@ -26,6 +26,8 @@ func (h meshHello) heartbeatInterval() time.Duration {
 }
 
 type meshHello struct {
+	GapRepair      bool                      `json:"small_gap_v1,omitempty"`
+	SmallBatch     bool                      `json:"small_batch_v1,omitempty"`
 	SmallRepair    bool                      `json:"small_repair_v1,omitempty"`
 	SplitTCP       bool                      `json:"split_tcp_v1,omitempty"`
 	TCPStream      bool                      `json:"tcp_stream,omitempty"`
@@ -382,7 +384,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 		return false
 	}
 	st.SetDeadline(time.Now().Add(8 * time.Second))
-	h := meshHello{SmallRepair: c.wire == "quic", SplitTCP: c.wire == "quic", TCPStream: c.wire == "quic", Preference: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
+	h := meshHello{GapRepair: c.wire == "quic", SmallBatch: c.wire == "quic", SmallRepair: c.wire == "quic", SplitTCP: c.wire == "quic", TCPStream: c.wire == "quic", Preference: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
 	if h.SelectionNonce == "" {
 		return false
 	}
@@ -488,6 +490,13 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 	st.SetDeadline(time.Time{})
 	l := newOverlayTransportLink(c.connection, st, m.s.cfg.Stats)
 	l.meshQUIC = c.metrics
+	l.smallBatch = h.SmallBatch && remote.SmallBatch && c.metrics != nil && h.TCPStream && remote.TCPStream
+	if l.smallBatch {
+		l.schedule = &meshSmallSchedule{wake: make(chan struct{}, 1)}
+		if h.GapRepair && remote.GapRepair {
+			l.history = &meshHistory{requests: make(chan meshGap, 4)}
+		}
+	}
 	l.smallRepair = h.SmallRepair && remote.SmallRepair && c.metrics != nil
 	if h.TCPStream && remote.TCPStream {
 		stage = "tcp_stream_negotiation"
@@ -513,6 +522,23 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 	// Legacy peers still send every five seconds; never shorten their budget.
 	l.heartbeat = remote.heartbeatInterval()
 	l.allow = func(p []byte) bool { return m.s.meshOutboundAllowed(p, n) }
+	// A local datagram can outlive its chosen next hop while batching.
+	// Transfer unsent packets only, once, and validate the new link twice.
+	l.reroute = func(p []byte) bool {
+		src, dst, ok := ipv4(p, m.s.cfg.MTU)
+		if !ok || src != m.s.cfg.Mesh.local().IP {
+			return false
+		}
+		dest, ok := m.s.cfg.Mesh.owner(dst)
+		if !ok {
+			return false
+		}
+		r, ok := m.route(dest.ID)
+		if !ok || r.next == n.ID || r.link == l || r.link.allow == nil || !r.link.allow(p) {
+			return false
+		}
+		return r.link.enqueueIP(p, false, nil, true)
+	}
 	m.mu.Lock()
 	if usedGrant != nil {
 		policy := m.s.cfg.Mesh.accessPolicy()

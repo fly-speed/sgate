@@ -6,6 +6,9 @@ import (
 	"io"
 	"os"
 	"sync"
+	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // Reuse WireGuard's maintained GSO splitter/checksum implementation without
@@ -19,6 +22,8 @@ type linuxGSODevice interface {
 }
 type linuxGSOTUN struct {
 	native          linuxGSODevice
+	writer          syscall.RawConn
+	shortWriter     linuxShortWriter
 	readMu, writeMu sync.Mutex
 	buffers         [][]byte
 	sizes           []int
@@ -98,6 +103,9 @@ func (d *linuxGSOTUN) Read(p []byte) (int, error) {
 func (d *linuxGSOTUN) Write(p []byte) (int, error) {
 	d.writeMu.Lock()
 	defer d.writeMu.Unlock()
+	return d.writeLocked(p)
+}
+func (d *linuxGSOTUN) writeLocked(p []byte) (int, error) {
 	// Incoming VPN records already have complete checksums. A zeroed 10-byte
 	// virtio header requests ordinary delivery, without checksum/segment offload.
 	const header = 10
@@ -133,6 +141,18 @@ func (d *linuxGSOTUN) WritePackets(packets [][]byte) (int, error) {
 	d.writeMu.Lock()
 	defer d.writeMu.Unlock()
 	const header = 10
+	// Distinct short UDP flows cannot be combined by GRO. Avoid building
+	// a second array of large buffers and probing TCP and UDP GRO tables.
+	if distinctShortUDP(packets) {
+		if d.writer == nil {
+			w, err := d.native.File().SyscallConn()
+			if err != nil {
+				return 0, err
+			}
+			d.writer = w
+		}
+		return d.shortWriter.write(d.writer, packets)
+	}
 	if d.groBuffers == nil {
 		d.groBuffers = make([][]byte, reliableBatchPackets)
 		arena := make([]byte, reliableBatchPackets*(65535+header))
@@ -175,4 +195,64 @@ func (d *linuxGSOTUN) WritePackets(packets [][]byte) (int, error) {
 		return 0, io.ErrNoProgress
 	}
 	return len(packets), nil
+}
+
+func distinctShortUDP(packets [][]byte) bool {
+	var keys [reliableBatchPackets][12]byte
+	for i, p := range packets {
+		if !meshSmallUDP(p) {
+			return false
+		}
+		key := [12]byte(p[12:24])
+		for j := 0; j < i; j++ {
+			if keys[j] == key {
+				return false
+			}
+		}
+		keys[i] = key
+	}
+	return true
+}
+
+// Hold the poll descriptor once per batch. TUN still needs a separate
+// write for every IP packet. Resume at the first unwritten packet when
+// the runtime poller wakes us after EAGAIN. Protected by writeMu.
+type linuxShortWriter struct {
+	scratch [10 + repairLimit]byte
+	packets [][]byte
+	done    int
+	err     error
+}
+
+func (w *linuxShortWriter) write(raw syscall.RawConn, packets [][]byte) (int, error) {
+	w.packets, w.done, w.err = packets, 0, nil
+	err := raw.Write(w.drain)
+	w.packets = nil
+	if w.err != nil {
+		return w.done, w.err
+	}
+	return w.done, err
+}
+func (w *linuxShortWriter) drain(fd uintptr) bool {
+	for w.done < len(w.packets) {
+		p := w.packets[w.done]
+		copy(w.scratch[10:], p)
+		n, err := unix.Write(int(fd), w.scratch[:10+len(p)])
+		if err == unix.EINTR {
+			continue
+		}
+		if err == unix.EAGAIN {
+			return false
+		}
+		if err != nil {
+			w.err = err
+			return true
+		}
+		if n != 10+len(p) {
+			w.err = io.ErrShortWrite
+			return true
+		}
+		w.done++
+	}
+	return true
 }

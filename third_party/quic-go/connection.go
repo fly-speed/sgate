@@ -2655,6 +2655,17 @@ func (c *Conn) ReceiveDatagram(ctx context.Context) ([]byte, error) {
 	return c.datagramQueue.Receive(ctx)
 }
 
+// ReceiveDatagrams receives up to len(dst) DATAGRAMs without waiting for a full batch.
+func (c *Conn) ReceiveDatagrams(ctx context.Context, dst [][]byte) (int, error) {
+	if len(dst) == 0 {
+		return 0, errors.New("empty datagram destination")
+	}
+	if !c.config.EnableDatagrams {
+		return 0, errors.New("datagram support disabled")
+	}
+	return c.datagramQueue.ReceiveBatch(ctx, dst)
+}
+
 // LocalAddr returns the local address of the QUIC connection.
 func (c *Conn) LocalAddr() net.Addr { return c.conn.LocalAddr() }
 

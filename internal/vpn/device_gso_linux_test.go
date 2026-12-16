@@ -146,3 +146,53 @@ func TestLinuxGSOBorrowedSegments(t *testing.T) {
 		}
 	}
 }
+
+func TestDistinctShortUDP(t *testing.T) {
+	a := smallPacket("10.77.1.1", "10.77.2.1")
+	b := bytes.Clone(a)
+	b[21]++
+	if !distinctShortUDP([][]byte{a, b}) {
+		t.Fatal("different source ports should bypass GRO")
+	}
+	c := bytes.Clone(a)
+	c[28]++
+	if distinctShortUDP([][]byte{a, b, c}) {
+		t.Fatal("same flow with different payload must retain GRO")
+	}
+	tcp, dns := bytes.Clone(b), bytes.Clone(b)
+	tcp[9] = 6
+	dns[22], dns[23] = 0, 53
+	for _, other := range [][]byte{a[:19], tcp, dns} {
+		if distinctShortUDP([][]byte{a, other}) {
+			t.Fatal("unexpected fast path for non-UDP or truncated packet")
+		}
+	}
+}
+
+func TestLinuxShortBatchBoundaries(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	d := newLinuxGSOTUN(&fakeLinuxGSO{file: w})
+	p := smallPacket("10.77.1.1", "10.77.2.1")
+	q := bytes.Clone(p)
+	q[21]++
+	for i := 0; i < 2; i++ {
+		if n, e := d.WritePackets([][]byte{p, q}); n != 2 || e != nil {
+			t.Fatal(n, e)
+		}
+		for _, want := range [][]byte{p, q} {
+			got := make([]byte, 10+len(want))
+			if _, e := io.ReadFull(r, got); e != nil || !bytes.Equal(got[10:], want) || !bytes.Equal(got[:10], make([]byte, 10)) {
+				t.Fatal("virtio packet", e)
+			}
+		}
+	}
+	w.Close()
+	if n, e := d.WritePackets([][]byte{p, q}); n != 0 || e == nil {
+		t.Fatal("closed descriptor", n, e)
+	}
+}
