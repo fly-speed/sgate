@@ -727,6 +727,7 @@ func (s *Server) Serve(parent context.Context) error {
 	go func() {
 		defer s.wg.Done()
 		reader := newDevicePacketReader(s.dev)
+		var localHosts meshHostBatch
 		var targets [reliableBatchPackets]*peer
 		var storage [reliableBatchPackets][]byte
 		for {
@@ -742,6 +743,11 @@ func (s *Server) Serve(parent context.Context) error {
 					cancel()
 				}
 				return
+			}
+			if s.mesh != nil && len(packets) == 1 {
+				if link := localHosts.tunHost(s, packets[0]); link != nil && link.send(packets[0]) {
+					continue
+				}
 			}
 			s.mu.Lock()
 			if s.mesh != nil && len(packets) > 1 && s.sendMeshTUNBatch(packets) {

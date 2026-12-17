@@ -28,6 +28,9 @@ func listenOverlay(addr string, tlsConfig *tls.Config, config *quic.Config) (*ov
 	if err != nil {
 		return nil, err
 	}
+	if config != nil && config.InlineSinglePackets {
+		socket = meshFastSocket(socket)
+	}
 	transport := &quic.Transport{Conn: socket}
 	listener, err := transport.Listen(tlsConfig, config)
 	if err != nil {
@@ -56,8 +59,10 @@ type overlayLink struct {
 	trafficTX, trafficRX atomic.Uint64
 	smallRepair          bool
 	smallBatch           bool
+	wideBatch            bool
 	schedule             *meshSmallSchedule
 	history              *meshHistory
+	repairStream         controlChannel
 	meshQUIC             *meshQUICMetrics
 	meshTCP              *meshTCPStream
 	tcpQueue             chan *overlayPacket
@@ -69,7 +74,9 @@ type overlayLink struct {
 	controls             chan peerMessage
 	stats                *Stats
 	allow                func([]byte) bool
-	reroute              func([]byte) bool
+	meshServer           *Server
+	meshNext             string
+	reroute              func([]byte, string, uint8) bool
 	wire                 string
 	heartbeat            time.Duration
 	routing              bool
@@ -87,13 +94,14 @@ type overlayLink struct {
 	onProbe              func([]byte)
 }
 type overlayPacket struct {
-	queuedAt   time.Time
-	transit    bool
-	redirected bool
-	urgent     bool
-	next       *overlayPacket // owned by meshTCPQueue only, cleared before delivery
-	data       [1500]byte
-	n          int
+	queuedAt  time.Time
+	transit   bool
+	ingress   string
+	redirects uint8
+	urgent    bool
+	next      *overlayPacket // owned by meshTCPQueue only, cleared before delivery
+	data      [1500]byte
+	n         int
 }
 
 var overlayTrafficGeneration atomic.Uint64
@@ -129,9 +137,9 @@ func (l *overlayLink) sendPacket(p []byte, transit bool) bool {
 	return l.forwardPacket(p, transit, nil)
 }
 func (l *overlayLink) forwardPacket(p []byte, transit bool, downstream *meshTCPStream) bool {
-	return l.enqueueIP(p, transit, downstream, false)
+	return l.enqueueIP(p, transit, downstream, 0, "")
 }
-func (l *overlayLink) enqueueIP(p []byte, transit bool, downstream *meshTCPStream, redirected bool) bool {
+func (l *overlayLink) enqueueIP(p []byte, transit bool, downstream *meshTCPStream, redirects uint8, ingress string) bool {
 	if len(p) > 1500 {
 		return false
 	}
@@ -141,8 +149,9 @@ func (l *overlayLink) enqueueIP(p []byte, transit bool, downstream *meshTCPStrea
 	default:
 	}
 	packet := overlayPackets.Get().(*overlayPacket)
-	packet.transit = transit
-	packet.redirected = redirected
+	packet.ingress = ingress
+	packet.transit = transit || ingress != ""
+	packet.redirects = redirects
 	packet.n = len(p)
 	if transit {
 		if !meshTransitPacket(packet.data[:packet.n], p) {
@@ -188,18 +197,26 @@ func (l *overlayLink) enqueueIP(p []byte, transit bool, downstream *meshTCPStrea
 	}
 	// Transit timing reflects the previous hop's aggregation, not
 	// local application response time. Keep explicit priority markings.
-	urgent := false
-	if l.schedule != nil {
+	packet.queuedAt = time.Time{}
+	urgent := redirects != 0
+	if l.schedule != nil && !urgent {
 		if transit {
 			urgent = !meshSmallUDP(p) || p[1]>>2 == 46 || p[1]>>2 == 40
+			if !urgent && len(outgoing) >= 8 {
+				packet.queuedAt = time.Now()
+			}
 		} else {
-			urgent = l.schedule.urgent(p, time.Now())
+			now := time.Now()
+			urgent = l.schedule.urgent(p, now)
+			if !urgent || meshSmallUDP(p) {
+				packet.queuedAt = now
+			}
 		}
 	}
 	packet.urgent = urgent
 	select {
 	case outgoing <- packet:
-		if l.schedule != nil && (len(outgoing) == 10 || urgent) {
+		if l.schedule != nil && !l.schedule.gate.notify(l, urgent, transit || ingress != "") && (len(outgoing) == 10 || urgent) {
 			select {
 			case l.schedule.wake <- struct{}{}:
 			default:
@@ -221,6 +238,8 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 	stop := context.AfterFunc(ctx, func() { l.noteEnd("context", ctx.Err()); l.conn.CloseWithError(0, "overlay stopped") })
 	defer stop()
 	var receiveMu sync.Mutex
+	var gapTimer meshGapTimer
+	defer gapTimer.stop(&receiveMu)
 	var wg sync.WaitGroup
 	wg.Add(3)
 	for _, lane := range l.meshTCP.streams() {
@@ -254,7 +273,10 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 			select {
 			case <-l.conn.Context().Done():
 				return
-			case <-tick:
+			case now := <-tick:
+				if l.multiHop && l.meshServer != nil && l.meshServer.mesh != nil {
+					l.meshServer.mesh.checkStall(l, now)
+				}
 				m = peerMessage{Kind: "mesh-keepalive"}
 			case m = <-l.controls:
 			}
@@ -286,6 +308,9 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 		defer l.conn.CloseWithError(0, "overlay sender stopped")
 		var id uint64
 		var small meshSmallSender
+		var batch meshHostBatch
+		var idle meshIdleRepair
+		defer idle.stop()
 		var repair meshRepairSender
 		defer repair.stop()
 		singleP := runtime.GOMAXPROCS(0) == 1
@@ -310,10 +335,30 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 		if l.packetPipe != nil {
 			limit = min(limit, l.packetPipe.batchBytes()/(1500+3))
 		}
+		var carry meshCarry
+		defer carry.discard()
+		var gateTick <-chan time.Time
+		if l.smallBatch {
+			defer l.schedule.gate.release()
+		}
 		for {
+			var first *overlayPacket
+			var started time.Time
+			var carried int
+			q := l.queue
+			if gateTick != nil {
+				q = nil
+			}
 			select {
 			case <-l.conn.Context().Done():
 				return
+			case gap := <-idle.next(l.history):
+				now := time.Now()
+				l.history.pending = gap
+				l.history.expires = now.Add(time.Second)
+				l.history.retry(l, now)
+			case <-idle.tick:
+				idle.wake(l, small.seq, time.Now())
 			case <-repair.tick:
 				repair.tick = nil
 				if len(l.queue) == 0 && time.Since(repair.last) < 60*time.Millisecond && repairRoom(l.meshQUIC) {
@@ -329,7 +374,21 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 				} else if l.conn.SendDatagram(b) != nil {
 					return
 				}
-			case first := <-l.queue:
+			case first = <-q:
+			case <-gateTick:
+				started = l.schedule.gate.release()
+				gateTick = nil
+				if carry.n > 0 {
+					carried = carry.take(owned[:])
+					first = owned[0]
+					break
+				}
+				select {
+				case first = <-l.queue:
+				default:
+				}
+			}
+			if first != nil {
 				owned[0] = first
 				var delay time.Duration
 				// Transit ACKs were already batched at the source. Drain the
@@ -354,15 +413,53 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 				}
 				var n int
 				if l.smallBatch && meshSmallUDP(first.data[:first.n]) {
-					n = small.collect(ctx, l, owned[:limit], ackTimer)
+					if started.IsZero() {
+						n = small.collect(ctx, l, owned[:limit], ackTimer)
+					} else {
+						small.observe(started)
+						prefix := max(0, carried-1)
+						n = prefix + collectMeshACKBatch(ctx, l.queue, owned[prefix:limit], 0, nil)
+					}
 				} else {
 					n = collectMeshACKBatch(ctx, l.queue, owned[:limit], delay, ackTimer)
 				}
 				accepted := packets[:0]
+				routes, addresses := batch.routes, batch.addresses
+				if n > 1 && l.meshServer != nil {
+					batch.refresh(l.meshServer)
+				}
+				hasTCP := false
+				// Protect the first batch validated against a new routing snapshot.
+				small.priority = routes != batch.routes || addresses != batch.addresses
+				if n > 8 && l.smallBatch && singleP && !small.priority && small.streak >= 3 && l.history != nil && ackTimer != nil {
+					gateTick = carry.hold(l, owned[:n], ackTimer, time.Now())
+					n -= carry.n
+				}
 				for _, item := range owned[:n] {
+					if item.urgent || item.redirects != 0 {
+						small.priority = true
+						if item.urgent && !item.queuedAt.IsZero() && l.meshQUIC != nil {
+							wait := time.Since(item.queuedAt)
+							l.meshQUIC.priorityCount.Add(1)
+							l.meshQUIC.priorityUS.Add(uint64(wait.Microseconds()))
+							if wait >= 2*time.Millisecond {
+								l.meshQUIC.prioritySlow.Add(1)
+							}
+						}
+					}
 					p := item.data[:item.n]
-					if l.allow != nil && !l.allow(p) {
-						if !item.transit && !item.redirected && l.reroute != nil && meshSmallUDP(p) && l.reroute(p) {
+					// Bind the decision to this writer, route snapshot and node IP pair.
+					// Client traffic always repeats account and policy checks.
+					ok := true
+					if l.meshServer != nil && n > 1 && len(p) <= mtu && meshSmallUDP(p) {
+						if _, hit := batch.lookup(l.meshServer, meshHostPair(p)); !hit {
+							ok = l.meshServer.meshOutboundAllowed(p, l.meshNext, &batch)
+						}
+					} else if l.allow != nil {
+						ok = l.allow(p)
+					}
+					if !ok {
+						if (!item.transit || item.ingress != "") && l.reroute != nil && meshSmallUDP(p) && l.reroute(p, item.ingress, item.redirects) {
 							continue
 						}
 						l.stats.drops.Add(1)
@@ -371,9 +468,10 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 					if reliable == nil && (l.packetPipe == nil || len(p) < 20 || p[9] != 6) {
 						clampTCPMSS(p, mtu)
 					}
+					hasTCP = hasTCP || len(p) > 9 && p[9] == 6
 					accepted = append(accepted, p)
 				}
-				if l.meshTCP != nil {
+				if hasTCP && l.meshTCP != nil {
 					before := len(accepted)
 					accepted = coalesceMeshACKs(accepted)
 					l.meshTCP.acksCoalesced.Add(uint64(before - len(accepted)))
@@ -397,11 +495,15 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 						}
 					}
 
+					beforeSmall := small.seq
 					for remaining := accepted; len(remaining) > 0; {
 						p := remaining[0]
 						if l.smallBatch && meshSmallUDP(p) && (small.streak >= 3 || len(remaining) > 1 && meshSmallUDP(remaining[1])) {
 							var used int
 							used, err = small.send(l, remaining, time.Now())
+							if carried > 0 && len(remaining) == len(accepted) && len(accepted) == n && err == nil && used > carried {
+								l.meshQUIC.merged.Add(1)
+							}
 							if err != nil {
 								break
 							}
@@ -421,6 +523,12 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 							repair.remember(workspace[:headerSize+len(p)])
 						}
 					}
+					// The writer cannot process a tail timeout mid-drain.
+					// Arm once for the final frame, even if this relay batch
+					// spanned several QUIC datagrams.
+					if err == nil && l.history != nil && small.seq != beforeSmall {
+						idle.sent(&small)
+					}
 					if err == nil && udp != nil {
 						for len(batch) > 0 {
 							n := min(len(batch), reliableBatchPackets)
@@ -430,7 +538,9 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 							batch = batch[n:]
 						}
 					}
-					clear(frameStorage[:])
+					if udp != nil {
+						clear(frameStorage[:])
+					}
 
 				}
 				if err == nil {
@@ -439,21 +549,29 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 						if l.direct {
 							l.stats.directTX.Add(uint64(len(p)))
 						} else if !isPathProbeIP(p) {
-							l.stats.overlayTX.Add(uint64(len(p)))
 							if l.meshControl {
 								meshBytes += uint64(len(p))
+							} else {
+								l.stats.overlayTX.Add(uint64(len(p)))
 							}
 						}
 					}
 					if meshBytes > 0 {
+						l.stats.overlayTX.Add(meshBytes)
 						l.trafficTX.Add(meshBytes)
 					}
+				}
+				if gateTick == nil && l.smallBatch && singleP && small.streak >= 3 && meshSmallUDP(first.data[:first.n]) && ackTimer != nil {
+					now := time.Now()
+					dense := small.count >= 2 && (l.history == nil || !l.history.busy()) && now.Sub(small.saved) < 8*time.Millisecond && now.UnixNano()-l.meshQUIC.lastLoss.Load() > int64(time.Second)
+					gateTick = l.schedule.gate.park(l.queue, ackTimer, &small, dense, l.smallFrameLimit())
+
 				}
 				for _, item := range owned[:n] {
 					overlayPackets.Put(item)
 				}
 				clear(owned[:n])
-				clear(packets[:])
+				clear(packets[:n])
 				if err != nil {
 					l.noteEnd("packet_send", err)
 					return
@@ -471,7 +589,7 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 		batchReceiver, _ := l.conn.(interface {
 			receiveDatagrams(context.Context, [][]byte) ([][]byte, error)
 		})
-		var dataStorage, packetStorage [reliableBatchPackets][]byte
+		var dataStorage, packetStorage, overflow [reliableBatchPackets][]byte
 		deliver := func(packets [][]byte, meshBytes uint64) {
 			if meshBytes > 0 {
 				l.trafficRX.Add(meshBytes)
@@ -491,6 +609,7 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 			defer receiveMu.Unlock()
 			packets := packetStorage[:0]
 			var meshBytes uint64
+			usedOverflow := false
 			now := time.Now()
 			for _, b := range data {
 				if l.history != nil && len(b) > 0 && b[0] == meshGapType {
@@ -498,15 +617,23 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 					continue
 				}
 				if l.smallBatch && len(b) > 0 && b[0] == meshSmallType {
-					deliver(packets, meshBytes)
-					packets, meshBytes = packetStorage[:0], 0
-					group, ok := smallRX.decode(b, mtu, packets, l.meshQUIC)
+					// Consecutive frames already returned by the same QUIC read
+					// can share a route lookup batch and TUN descriptor acquisition.
+					// Decode independently so an invalid frame cannot consume a
+					// sequence or corrupt the preceding borrowed slices.
+					scratch := packetStorage[:0]
+					merge := len(packets) > 0
+					if merge {
+						scratch = overflow[:0]
+						usedOverflow = true
+					}
+					group, ok := smallRX.decode(b, mtu, scratch, l.meshQUIC)
 					if !ok {
 						l.stats.drops.Add(1)
 						continue
 					}
 					if l.history != nil {
-						smallRX.feedback(l)
+						smallRX.feedbackAt(l, now)
 					}
 					var size uint64
 					for _, ip := range group {
@@ -514,8 +641,21 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 						size += uint64(len(ip))
 					}
 					l.stats.overlayRX.Add(size)
-					deliver(group, size)
+					if len(packets)+len(group) > reliableBatchPackets {
+						deliver(packets, meshBytes)
+						packets, meshBytes = packetStorage[:0], 0
+					}
+					if !merge {
+						packets = group
+					} else {
+						packets = append(packets, group...)
+					}
+					meshBytes += size
 					continue
+				}
+				if len(packets) == reliableBatchPackets {
+					deliver(packets, meshBytes)
+					packets, meshBytes = packetStorage[:0], 0
 				}
 				if len(b) == 10 && b[0] == 3 && l.onProbe != nil {
 					l.onProbe(b)
@@ -548,8 +688,24 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 					packets = append(packets, p)
 				}
 			}
+			// A later datagram in this same read may already have healed
+			// the gap. Make one timer decision per receive batch.
+			if l.history != nil && (gapTimer.timer != nil || smallRX.count != 0 || smallRX.finalCount != 0 || smallRX.singleWitness()) {
+				gapTimer.start(&receiveMu, &smallRX, l)
+			}
 			deliver(packets, meshBytes)
 			clear(packetStorage[:])
+			if usedOverflow {
+				clear(overflow[:])
+			}
+		}
+		if l.repairStream != nil {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer l.repairStream.CancelRead(0)
+				readMeshRepairs(l.repairStream, consume)
+			}()
 		}
 		for _, lane := range l.meshTCP.streams() {
 			wg.Add(1)

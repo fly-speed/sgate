@@ -21,9 +21,10 @@ func meshQUICConfig() *quic.Config {
 	c := quicConfig()
 	c.UseCubicCongestionControl = true
 	c.CoalesceDatagrams = true
+	c.InlineSinglePackets = true
 	c.PacketReorderingThreshold = 20
 	c.Tracer = meshQUICTracerProfile(c.UseCubicCongestionControl, c.PacketReorderingThreshold)
-	c.MaxIncomingStreams = 1 + meshLaneCount
+	c.MaxIncomingStreams = 2 + meshLaneCount // control, TCP lanes and negotiated repair stream
 	c.InitialStreamReceiveWindow = 256 << 10
 	c.MaxStreamReceiveWindow = 8 << 20
 	c.InitialConnectionReceiveWindow = 512 << 10
@@ -69,6 +70,14 @@ func openMeshTCPStream(ctx context.Context, c connection, dial, split bool) (*me
 }
 
 func openMeshLane(auth context.Context, c connection, dial bool) (*meshTCPStream, error) {
+	stream, err := openMeshStream(auth, c, dial, meshTCPPreface)
+	if err != nil {
+		return nil, err
+	}
+	return &meshTCPStream{stream: stream, queue: newMeshTCPQueue()}, nil
+}
+
+func openMeshStream(auth context.Context, c connection, dial bool, preface string) (controlChannel, error) {
 	var stream controlChannel
 	var err error
 	if dial {
@@ -82,20 +91,20 @@ func openMeshLane(auth context.Context, c connection, dial bool) (*meshTCPStream
 	deadline, _ := auth.Deadline()
 	stream.SetDeadline(deadline)
 	exchange := func() error {
-		b := make([]byte, len(meshTCPPreface))
+		b := make([]byte, len(preface))
 		if dial {
-			if _, err := io.WriteString(stream, meshTCPPreface); err != nil {
+			if _, err := io.WriteString(stream, preface); err != nil {
 				return err
 			}
 		}
 		if _, err := io.ReadFull(stream, b); err != nil {
 			return err
 		}
-		if string(b) != meshTCPPreface {
-			return errors.New("invalid mesh TCP preface")
+		if string(b) != preface {
+			return errors.New("invalid mesh stream preface")
 		}
 		if !dial {
-			_, err := io.WriteString(stream, meshTCPPreface)
+			_, err := io.WriteString(stream, preface)
 			return err
 		}
 		return nil
@@ -104,7 +113,7 @@ func openMeshLane(auth context.Context, c connection, dial bool) (*meshTCPStream
 		return nil, err
 	}
 	stream.SetDeadline(time.Time{})
-	return &meshTCPStream{stream: stream, queue: newMeshTCPQueue()}, nil
+	return stream, nil
 }
 
 // Validate a TUN segmentation burst before admitting any packet. Mixed

@@ -35,10 +35,11 @@ type sealer interface {
 }
 
 type payload struct {
-	streamFrames []ackhandler.StreamFrame
-	frames       []ackhandler.Frame
-	ack          *wire.AckFrame
-	length       protocol.ByteCount
+	drainedDatagrams bool
+	streamFrames     []ackhandler.StreamFrame
+	frames           []ackhandler.Frame
+	ack              *wire.AckFrame
+	length           protocol.ByteCount
 }
 
 type longHeaderPacket struct {
@@ -58,6 +59,7 @@ type shortHeaderPacket struct {
 	Length               protocol.ByteCount
 	IsPathMTUProbePacket bool
 	IsPathProbePacket    bool
+	drainedDatagrams     bool
 
 	// used for logging
 	DestConnID      protocol.ConnectionID
@@ -648,8 +650,16 @@ func (p *packetPacker) composeNextPacket(
 
 	var hasAck bool
 	var pl payload
+	// A pending mesh DATAGRAM can carry a delayed ACK without a
+	// standalone send. Leave space for typical ACK ranges. Large ACKs
+	// still use the normal fit check, retaining the unsent head.
+	var head *wire.DatagramFrame
+	if p.datagramQueue != nil {
+		head = p.datagramQueue.Peek()
+	}
 	if ackAllowed {
-		if ack := p.acks.GetAckFrame(protocol.Encryption1RTT, now, !hasRetransmission && !hasData); ack != nil {
+		piggyback := p.coalesceDatagrams && head != nil && head.Length(v)+64 <= maxPayloadSize
+		if ack := p.acks.GetAckFrame(protocol.Encryption1RTT, now, !hasRetransmission && !hasData && !piggyback); ack != nil {
 			pl.ack = ack
 			pl.length += ack.Length(v)
 			hasAck = true
@@ -658,11 +668,7 @@ func (p *packetPacker) composeNextPacket(
 
 	if p.datagramQueue != nil {
 		added := false
-		for {
-			f := p.datagramQueue.Peek()
-			if f == nil {
-				break
-			}
+		for f := head; f != nil; {
 			size := f.Length(v)
 			if size > maxPayloadSize-pl.length {
 				// Preserve a frame that fits an empty packet. Only drop an
@@ -675,11 +681,14 @@ func (p *packetPacker) composeNextPacket(
 			}
 			pl.frames = append(pl.frames, ackhandler.Frame{Frame: f})
 			pl.length += size
-			p.datagramQueue.Pop()
+			f = p.datagramQueue.popAndPeek()
 			added = true
 			if !p.coalesceDatagrams {
 				break
 			}
+			// No other work at this packing instant. Later enqueues call
+			// scheduleSending independently. Never skip a partial drain.
+			pl.drainedDatagrams = f == nil && ackAllowed && !hasData && !hasRetransmission
 		}
 	}
 
@@ -962,6 +971,7 @@ func (p *packetPacker) appendShortHeaderPacket(
 		Length:               protocol.ByteCount(len(raw)),
 		DestConnID:           connID,
 		IsPathMTUProbePacket: isMTUProbePacket,
+		drainedDatagrams:     pl.drainedDatagrams,
 	}, nil
 }
 

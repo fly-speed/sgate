@@ -363,6 +363,7 @@ func quicConfig(stats ...*Stats) *quic.Config {
 }
 
 type Stats struct {
+	meshHeld, meshReleased, meshRejected, meshDrained         atomic.Uint64
 	interactiveTX, interactiveRX, interactiveFallback         atomic.Uint64
 	diagnostic                                                atomic.Pointer[diagnosticSession]
 	directQueueDrops, directQueuePeak, directWriteWait        atomic.Uint64
@@ -423,6 +424,10 @@ type Snapshot struct {
 	PTO              uint64  `json:"quic_pto_events"`
 	TX               uint64  `json:"tx_ip_bytes"`
 	RX               uint64  `json:"rx_ip_bytes"`
+	MeshDrained      uint64  `json:"mesh_route_drained,omitempty"`
+	MeshHeld         uint64  `json:"mesh_route_held,omitempty"`
+	MeshReleased     uint64  `json:"mesh_route_released,omitempty"`
+	MeshRejected     uint64  `json:"mesh_route_rejected,omitempty"`
 	Drops            uint64  `json:"dropped_packets"`
 	AuthRejected     uint64  `json:"auth_rejected"`
 	Connections      uint64  `json:"connections_total"`
@@ -430,7 +435,7 @@ type Snapshot struct {
 }
 
 func (s *Stats) Snapshot() Snapshot {
-	return Snapshot{InteractiveTX: s.interactiveTX.Load(), InteractiveRX: s.interactiveRX.Load(), InteractiveFallback: s.interactiveFallback.Load(), DirectQueueDrops: s.directQueueDrops.Load(), DirectQueuePeak: s.directQueuePeak.Load(), DirectWriteWaitMS: float64(s.directWriteWait.Load()) / 1e6, NetworkChanges: s.networkChanges.Load(), OverlayTX: s.overlayTX.Load(), OverlayRX: s.overlayRX.Load(), DirectTX: s.directTX.Load(), DirectRX: s.directRX.Load(), DirectActive: s.directActive.Load(), UDPTX: s.udpTX.Load(), UDPRX: s.udpRX.Load(), UDPQueueDrops: s.udpQueueDrops.Load(), MSSClamped: s.mssClamped.Load(), FragmentExpired: s.fragmentExpired.Load(), FragmentEvicted: s.fragmentEvicted.Load(), CongestionWindow: s.cwnd.Load(), Inflight: s.inflight.Load(), TunWriteMaxMS: float64(s.tunWriteMax.Load()) / 1e6, AdmissionBlocked: s.admissionBlocked.Load(), QueuePeak: s.queuePeak.Load(), QueueWaitMaxMS: float64(s.queueWaitMax.Load()) / 1e6, QueueExpired: s.queueExpired.Load(), QueueOverflow: s.queueOverflow.Load(), SendWaitMaxMS: float64(s.sendWaitMax.Load()) / 1e6, AdmissionWaitMS: float64(s.admissionWait.Load()) / 1e6, NoiseTX: s.noiseTX.Load(), NoiseRX: s.noiseRX.Load(), NoiseSkipped: s.noiseSkipped.Load(), NoiseUnsupported: s.noiseUnsupported.Load(), RTT: float64(s.rtt.Load()) / 1e6, Lost: s.lost.Load(), PTO: s.pto.Load(), TX: s.tx.Load(), RX: s.rx.Load(), Drops: s.drops.Load(), AuthRejected: s.auth.Load(), Connections: s.connections.Load(), Active: s.active.Load()}
+	return Snapshot{MeshDrained: s.meshDrained.Load(), MeshHeld: s.meshHeld.Load(), MeshReleased: s.meshReleased.Load(), MeshRejected: s.meshRejected.Load(), InteractiveTX: s.interactiveTX.Load(), InteractiveRX: s.interactiveRX.Load(), InteractiveFallback: s.interactiveFallback.Load(), DirectQueueDrops: s.directQueueDrops.Load(), DirectQueuePeak: s.directQueuePeak.Load(), DirectWriteWaitMS: float64(s.directWriteWait.Load()) / 1e6, NetworkChanges: s.networkChanges.Load(), OverlayTX: s.overlayTX.Load(), OverlayRX: s.overlayRX.Load(), DirectTX: s.directTX.Load(), DirectRX: s.directRX.Load(), DirectActive: s.directActive.Load(), UDPTX: s.udpTX.Load(), UDPRX: s.udpRX.Load(), UDPQueueDrops: s.udpQueueDrops.Load(), MSSClamped: s.mssClamped.Load(), FragmentExpired: s.fragmentExpired.Load(), FragmentEvicted: s.fragmentEvicted.Load(), CongestionWindow: s.cwnd.Load(), Inflight: s.inflight.Load(), TunWriteMaxMS: float64(s.tunWriteMax.Load()) / 1e6, AdmissionBlocked: s.admissionBlocked.Load(), QueuePeak: s.queuePeak.Load(), QueueWaitMaxMS: float64(s.queueWaitMax.Load()) / 1e6, QueueExpired: s.queueExpired.Load(), QueueOverflow: s.queueOverflow.Load(), SendWaitMaxMS: float64(s.sendWaitMax.Load()) / 1e6, AdmissionWaitMS: float64(s.admissionWait.Load()) / 1e6, NoiseTX: s.noiseTX.Load(), NoiseRX: s.noiseRX.Load(), NoiseSkipped: s.noiseSkipped.Load(), NoiseUnsupported: s.noiseUnsupported.Load(), RTT: float64(s.rtt.Load()) / 1e6, Lost: s.lost.Load(), PTO: s.pto.Load(), TX: s.tx.Load(), RX: s.rx.Load(), Drops: s.drops.Load(), AuthRejected: s.auth.Load(), Connections: s.connections.Load(), Active: s.active.Load()}
 }
 
 // ValidateConfig permits command entrypoints to reject unsafe input before TUN setup.

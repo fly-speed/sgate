@@ -287,3 +287,37 @@ func TestMeshEmptyMemberFileCanApplyAndStart(t *testing.T) {
 		t.Fatal("empty remote membership changed local identity or VPN IP")
 	}
 }
+
+func TestMeshTransitGatewayHint(t *testing.T) {
+	a := MeshMember{ID: "a", IP: netip.MustParseAddr("10.77.0.1"), Pool: netip.MustParsePrefix("10.77.16.0/24")}
+	b := MeshMember{ID: "b", IP: netip.MustParseAddr("10.77.0.2"), Pool: netip.MustParsePrefix("10.77.17.0/24")}
+	c := MeshMember{ID: "c", Relay: true}
+	live, err := NewLiveSettings(LiveConfig{AllowClientToClient: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{cfg: Config{Live: live, Mesh: &MeshConfig{ID: "b", Members: []MeshMember{a, b, c}}}}
+	m := &meshNetwork{s: s}
+	client := a.Pool.Addr().Next()
+	for _, tc := range []struct {
+		kind        string
+		hint, relay bool
+		src, dst    netip.Addr
+		ok          bool
+	}{
+		{"request", true, true, client, b.IP, true},
+		{"request", true, false, client, b.IP, false},
+		{"request", false, true, client, b.IP, false},
+		{"request", true, true, client, a.IP, false},
+		{"request", true, true, b.Pool.Addr().Next(), b.IP, false},
+		{"signal", true, true, client, b.IP, false},
+		{"grant", true, true, client, b.IP, false},
+	} {
+		c.Relay = tc.relay
+		inner := peerMessage{Kind: tc.kind, Prewarm: tc.hint, Peer: peerDescriptor{IP: tc.src}, To: tc.dst}
+		err := m.forwardControl(c, peerMessage{Kind: "mesh-forward", MeshOrigin: a.ID, MeshDestination: b.ID, MeshForward: &inner})
+		if (err == nil) != tc.ok {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+	}
+}

@@ -470,7 +470,7 @@ func (c *Conn) preSetup() {
 	c.largestRcvdAppData = protocol.InvalidPacketNumber
 	c.initialStream = newInitialCryptoStream(c.perspective == protocol.PerspectiveClient)
 	c.handshakeStream = newCryptoStream()
-	c.sendQueue = newSendQueue(c.conn)
+	c.sendQueue = newConfiguredSendQueue(c.conn, c.config.InlineSinglePackets)
 	c.retransmissionQueue = newRetransmissionQueue()
 	c.frameParser = *wire.NewFrameParser(
 		c.config.EnableDatagrams,
@@ -797,7 +797,7 @@ func (c *Conn) switchToNewPath(tr *Transport, now time.Time) {
 	c.mtuDiscoverer.Reset(now, initialPacketSize, maxPacketSize)
 	c.conn = newSendConn(tr.conn, c.conn.RemoteAddr(), packetInfo{}, utils.DefaultLogger) // TODO: find a better way
 	c.sendQueue.Close()
-	c.sendQueue = newSendQueue(c.conn)
+	c.sendQueue = newConfiguredSendQueue(c.conn, c.config.InlineSinglePackets)
 	go func() {
 		if err := c.sendQueue.Run(); err != nil {
 			c.destroyImpl(err)
@@ -2170,6 +2170,14 @@ func (c *Conn) sendPackets(now time.Time) error {
 		return nil
 	}
 
+	// ACK-only traffic can leave no alarm and no pending ACK. Skip
+	// empty packing only when the tracker confirms nothing is due.
+	if c.config.CoalesceDatagrams && ackhandler.CanDefer1RTTAck(c.receivedPacketHandler, now) &&
+		c.datagramQueue != nil && c.datagramQueue.Peek() == nil &&
+		!c.retransmissionQueue.HasData(protocol.Encryption1RTT) && !c.framer.HasData() {
+		return nil
+	}
+
 	if c.conn.capabilities().GSO {
 		return c.sendPacketsWithGSO(now)
 	}
@@ -2180,7 +2188,8 @@ func (c *Conn) sendPacketsWithoutGSO(now time.Time) error {
 	for {
 		buf := getPacketBuffer()
 		ecn := c.sentPacketHandler.ECNMode(true)
-		if _, err := c.appendOneShortHeaderPacket(buf, c.maxPacketSize(), ecn, now); err != nil {
+		_, drained, err := c.appendOneShortHeaderPacket(buf, c.maxPacketSize(), ecn, now)
+		if err != nil {
 			if err == errNothingToPack {
 				buf.Release()
 				return nil
@@ -2198,7 +2207,7 @@ func (c *Conn) sendPacketsWithoutGSO(now time.Time) error {
 			c.resetPacingDeadline()
 			return nil
 		}
-		if sendMode != ackhandler.SendAny {
+		if drained || sendMode != ackhandler.SendAny {
 			return nil
 		}
 		// Prioritize receiving of packets over sending out more packets.
@@ -2219,7 +2228,7 @@ func (c *Conn) sendPacketsWithGSO(now time.Time) error {
 	ecn := c.sentPacketHandler.ECNMode(true)
 	for {
 		var dontSendMore bool
-		size, err := c.appendOneShortHeaderPacket(buf, maxSize, ecn, now)
+		size, drained, err := c.appendOneShortHeaderPacket(buf, maxSize, ecn, now)
 		if err != nil {
 			if err != errNothingToPack {
 				return err
@@ -2236,7 +2245,7 @@ func (c *Conn) sendPacketsWithGSO(now time.Time) error {
 			if sendMode == ackhandler.SendPacingLimited {
 				c.resetPacingDeadline()
 			}
-			if sendMode != ackhandler.SendAny {
+			if drained || sendMode != ackhandler.SendAny {
 				dontSendMore = true
 			}
 		}
@@ -2352,16 +2361,16 @@ func (c *Conn) sendProbePacket(sendMode ackhandler.SendMode, now time.Time) erro
 
 // appendOneShortHeaderPacket appends a new packet to the given packetBuffer.
 // If there was nothing to pack, the returned size is 0.
-func (c *Conn) appendOneShortHeaderPacket(buf *packetBuffer, maxSize protocol.ByteCount, ecn protocol.ECN, now time.Time) (protocol.ByteCount, error) {
+func (c *Conn) appendOneShortHeaderPacket(buf *packetBuffer, maxSize protocol.ByteCount, ecn protocol.ECN, now time.Time) (protocol.ByteCount, bool, error) {
 	startLen := buf.Len()
 	p, err := c.packer.AppendPacket(buf, maxSize, now, c.version)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	size := buf.Len() - startLen
 	c.logShortHeaderPacket(p.DestConnID, p.Ack, p.Frames, p.StreamFrames, p.PacketNumber, p.PacketNumberLen, p.KeyPhase, ecn, size, false)
 	c.registerPackedShortHeaderPacket(p, ecn, now)
-	return size, nil
+	return size, p.drainedDatagrams, nil
 }
 
 func (c *Conn) registerPackedShortHeaderPacket(p shortHeaderPacket, ecn protocol.ECN, now time.Time) {
@@ -2642,8 +2651,12 @@ func (c *Conn) SendDatagram(p []byte) error {
 	if protocol.ByteCount(len(p)) > maxDataLen {
 		return &DatagramTooLargeError{MaxDatagramPayloadSize: int64(maxDataLen)}
 	}
-	f.Data = make([]byte, len(p))
-	copy(f.Data, p)
+	// Clone exactly this payload before publishing it. Keep allocation
+	// and copy adjacent so Go can fuse them without a separate zero fill.
+	payload := p
+	data := make([]byte, len(payload))
+	copy(data, payload)
+	f.Data = data
 	return c.datagramQueue.Add(f)
 }
 

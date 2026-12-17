@@ -41,11 +41,13 @@ func (v MeshQualitySnapshot) score() int {
 // direction. Sequence numbers prevent concurrent topology refreshes from
 // reverting it. Link replacement starts a new independent sequence.
 type meshMetric struct {
-	Seq   uint64 `json:"seq"`
-	Score int    `json:"score"`
-	Cost  int    `json:"cost"`
+	Degraded bool   `json:"degraded,omitempty"`
+	Seq      uint64 `json:"seq"`
+	Score    int    `json:"score"`
+	Cost     int    `json:"cost"`
 }
 type meshQuality struct {
+	stall                   meshStall
 	local                   MeshQualitySnapshot
 	outgoing, peer          meshMetric
 	received, last, changed time.Time
@@ -170,7 +172,13 @@ func (m *meshNetwork) probeQuality(l *overlayLink, msg peerMessage) {
 	defer m.mu.Unlock()
 	q := &l.quality
 	if msg.ProbeSequence == q.probeID && !q.probe.IsZero() {
-		q.probeRTT = time.Since(q.probe)
+		now := time.Now()
+		q.probeRTT = now.Sub(q.probe)
+		if q.probeRTT <= 500*time.Millisecond {
+			q.stall.tcpReply = now
+		} else {
+			q.stall.tcpReply = time.Time{}
+		}
 		q.probe = time.Time{}
 	}
 }

@@ -118,7 +118,7 @@ func configWithNonZeroNonFunctionFields(t *testing.T) *Config {
 			f.Set(reflect.ValueOf(time.Second))
 		case "PacketReorderingThreshold":
 			f.Set(reflect.ValueOf(uint64(20)))
-		case "EnableDatagrams", "UseCubicCongestionControl", "CoalesceDatagrams":
+		case "EnableDatagrams", "UseCubicCongestionControl", "CoalesceDatagrams", "InlineSinglePackets":
 			f.Set(reflect.ValueOf(true))
 		case "DisableVersionNegotiationPackets":
 			f.Set(reflect.ValueOf(true))

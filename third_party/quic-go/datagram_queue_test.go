@@ -214,3 +214,40 @@ func BenchmarkDatagramQueueDrain(b *testing.B) {
 		})
 	}
 }
+
+func TestDatagramQueueParsedOwnership(t *testing.T) {
+	q := newDatagramQueue(func() {}, utils.DefaultLogger)
+	parser := wire.NewFrameParser(true, false)
+	buf := []byte{3, 1, 2, 3}
+	for i := 0; i < 2; i++ {
+		buf[1] = byte(i)
+		frame, _, err := parser.ParseDatagramFrame(0x31, buf, 1)
+		require.NoError(t, err)
+		q.HandleDatagramFrame(frame)
+	}
+	clear(buf)
+	first, err := q.Receive(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, []byte{0, 2, 3}, first)
+	clear(first)
+	second, err := q.Receive(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, []byte{1, 2, 3}, second)
+}
+
+func BenchmarkParsedDatagram(b *testing.B) {
+	q := newDatagramQueue(func() {}, utils.DefaultLogger)
+	parser := wire.NewFrameParser(true, false)
+	packet := make([]byte, 640)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		f, _, err := parser.ParseDatagramFrame(0x30, packet, 1)
+		if err != nil {
+			b.Fatal(err)
+		}
+		q.HandleDatagramFrame(f)
+		if _, err = q.Receive(context.Background()); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

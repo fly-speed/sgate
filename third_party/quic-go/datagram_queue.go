@@ -17,9 +17,10 @@ const (
 type datagramQueue struct {
 	sendMx    sync.Mutex
 	sendQueue ringbuffer.RingBuffer[*wire.DatagramFrame]
-	sent      chan struct{} // used to notify Add that a datagram was dequeued
+	sendWait  *sync.Cond // created only when the queue first fills
 
 	rcvMx    sync.Mutex
+	readers  int // includes readers between unlock and select
 	rcvQueue [][]byte
 	rcvd     chan struct{} // used to notify Receive that a new datagram was received
 
@@ -35,7 +36,6 @@ func newDatagramQueue(hasData func(), logger utils.Logger) *datagramQueue {
 	return &datagramQueue{
 		hasData: hasData,
 		rcvd:    make(chan struct{}, 1),
-		sent:    make(chan struct{}, 1),
 		closed:  make(chan struct{}),
 		logger:  logger,
 	}
@@ -47,25 +47,26 @@ func newDatagramQueue(hasData func(), logger utils.Logger) *datagramQueue {
 func (h *datagramQueue) Add(f *wire.DatagramFrame) error {
 	h.sendMx.Lock()
 
-	for {
-		if h.sendQueue.Len() < maxDatagramSendQueueLen {
-			h.sendQueue.PushBack(f)
-			h.sendMx.Unlock()
-			h.hasData()
-			return nil
-		}
-		select {
-		case <-h.sent: // drain the queue so we don't loop immediately
-		default:
-		}
-		h.sendMx.Unlock()
+	for h.sendQueue.Len() >= maxDatagramSendQueueLen {
 		select {
 		case <-h.closed:
+			h.sendMx.Unlock()
 			return h.closeErr
-		case <-h.sent:
+		default:
 		}
-		h.sendMx.Lock()
+		if h.sendWait == nil {
+			h.sendWait = sync.NewCond(&h.sendMx)
+		}
+		h.sendWait.Wait()
 	}
+	if h.closeErr != nil {
+		h.sendMx.Unlock()
+		return h.closeErr
+	}
+	h.sendQueue.PushBack(f)
+	h.sendMx.Unlock()
+	h.hasData()
+	return nil
 }
 
 // Peek gets the next DATAGRAM frame for sending.
@@ -79,29 +80,34 @@ func (h *datagramQueue) Peek() *wire.DatagramFrame {
 	return h.sendQueue.PeekFront()
 }
 
-func (h *datagramQueue) Pop() {
+func (h *datagramQueue) Pop() { h.popAndPeek() }
+
+// The packet packer is the only consumer. Inspect the next frame under
+// the same lock as Pop, including when the last frame drains the queue.
+func (h *datagramQueue) popAndPeek() *wire.DatagramFrame {
 	h.sendMx.Lock()
 	defer h.sendMx.Unlock()
 	_ = h.sendQueue.PopFront()
-	select {
-	case h.sent <- struct{}{}:
-	default:
+	if h.sendWait != nil {
+		h.sendWait.Signal()
 	}
+	if h.sendQueue.Empty() {
+		return nil
+	}
+	return h.sendQueue.PeekFront()
 }
 
-// HandleDatagramFrame handles a received DATAGRAM frame.
+// HandleDatagramFrame takes ownership of the payload. ParseDatagramFrame
+// already made an independent copy, and tracing retains only its length.
+// Never pass memory borrowed from the packet buffer here.
 func (h *datagramQueue) HandleDatagramFrame(f *wire.DatagramFrame) {
-	data := make([]byte, len(f.Data))
-	copy(data, f.Data)
+	data := f.Data
 	var queued bool
 	h.rcvMx.Lock()
 	if len(h.rcvQueue) < maxDatagramRcvQueueLen {
 		h.rcvQueue = append(h.rcvQueue, data)
 		queued = true
-		select {
-		case h.rcvd <- struct{}{}:
-		default:
-		}
+		h.notifyReaderLocked()
 	}
 	h.rcvMx.Unlock()
 	if !queued && h.logger.Debug() {
@@ -109,31 +115,31 @@ func (h *datagramQueue) HandleDatagramFrame(f *wire.DatagramFrame) {
 	}
 }
 
-// Receive gets a received DATAGRAM frame.
-func (h *datagramQueue) Receive(ctx context.Context) ([]byte, error) {
-	for {
-		h.rcvMx.Lock()
-		if len(h.rcvQueue) > 0 {
-			data := h.rcvQueue[0]
-			h.consume(1)
-			h.rcvMx.Unlock()
-			return data, nil
-		}
-		h.rcvMx.Unlock()
+// No notification token is needed when the next reader can take data
+// immediately. A partial drain hands any remainder to another waiter.
+func (h *datagramQueue) notifyReaderLocked() {
+	if h.readers > 0 {
 		select {
-		case <-h.rcvd:
-			continue
-		case <-h.closed:
-			return nil, h.closeErr
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		case h.rcvd <- struct{}{}:
+		default:
 		}
 	}
 }
 
+func (h *datagramQueue) Receive(ctx context.Context) ([]byte, error) {
+	var one [1][]byte
+	_, err := h.ReceiveBatch(ctx, one[:])
+	return one[0], err
+}
+
 func (h *datagramQueue) CloseWithError(e error) {
+	h.sendMx.Lock()
 	h.closeErr = e
 	close(h.closed)
+	if h.sendWait != nil {
+		h.sendWait.Broadcast()
+	}
+	h.sendMx.Unlock()
 }
 
 // consume releases payload references but reuses the backing array on
@@ -150,26 +156,32 @@ func (h *datagramQueue) consume(n int) {
 // ReceiveBatch waits only for the first packet. Never probe an empty
 // queue using a canceled context. Hand off to another reader on a prefix.
 func (h *datagramQueue) ReceiveBatch(ctx context.Context, dst [][]byte) (int, error) {
-	for {
-		h.rcvMx.Lock()
-		if n := copy(dst, h.rcvQueue); n > 0 {
-			h.consume(n)
-			if len(h.rcvQueue) > 0 {
-				select {
-				case h.rcvd <- struct{}{}:
-				default:
-				}
-			}
-			h.rcvMx.Unlock()
-			return n, nil
-		}
+	h.rcvMx.Lock()
+	for len(h.rcvQueue) == 0 {
+		h.readers++
 		h.rcvMx.Unlock()
+		var err error
+		var stopped bool
 		select {
 		case <-h.rcvd:
 		case <-h.closed:
-			return 0, h.closeErr
+			stopped = true
+			err = h.closeErr
 		case <-ctx.Done():
-			return 0, ctx.Err()
+			err = ctx.Err()
+		}
+		h.rcvMx.Lock()
+		h.readers--
+		if stopped || err != nil {
+			h.rcvMx.Unlock()
+			return 0, err
 		}
 	}
+	n := copy(dst, h.rcvQueue)
+	h.consume(n)
+	if len(h.rcvQueue) > 0 {
+		h.notifyReaderLocked()
+	}
+	h.rcvMx.Unlock()
+	return n, nil
 }

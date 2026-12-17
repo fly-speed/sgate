@@ -39,8 +39,12 @@ func parseDatagramFrame(b []byte, typ FrameType, _ protocol.Version) (*DatagramF
 	} else {
 		length = uint64(len(b))
 	}
-	f.Data = make([]byte, length)
-	copy(f.Data, b)
+	// Clone exactly this payload before publishing it. Keep allocation
+	// and copy adjacent so Go can fuse them without a separate zero fill.
+	payload := b[:length]
+	data := make([]byte, len(payload))
+	copy(data, payload)
+	f.Data = data
 	return f, startLen - len(b) + int(length), nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -24,6 +25,7 @@ type linuxGSOTUN struct {
 	native          linuxGSODevice
 	writer          syscall.RawConn
 	shortWriter     linuxShortWriter
+	single          [1][]byte
 	readMu, writeMu sync.Mutex
 	buffers         [][]byte
 	sizes           []int
@@ -106,6 +108,14 @@ func (d *linuxGSOTUN) Write(p []byte) (int, error) {
 	return d.writeLocked(p)
 }
 func (d *linuxGSOTUN) writeLocked(p []byte) (int, error) {
+	if d.shortWriter.nonblock && meshSmallUDP(p) {
+		// An isolated packet must not wait for a second datagram to use the
+		// same poll-aware writer. Write returns bytes, WritePackets returns packets.
+		d.single[0] = p
+		n, err := d.writeShortLocked(d.single[:])
+		d.single[0] = nil
+		return n * len(p), err
+	}
 	// Incoming VPN records already have complete checksums. A zeroed 10-byte
 	// virtio header requests ordinary delivery, without checksum/segment offload.
 	const header = 10
@@ -144,14 +154,7 @@ func (d *linuxGSOTUN) WritePackets(packets [][]byte) (int, error) {
 	// Distinct short UDP flows cannot be combined by GRO. Avoid building
 	// a second array of large buffers and probing TCP and UDP GRO tables.
 	if distinctShortUDP(packets) {
-		if d.writer == nil {
-			w, err := d.native.File().SyscallConn()
-			if err != nil {
-				return 0, err
-			}
-			d.writer = w
-		}
-		return d.shortWriter.write(d.writer, packets)
+		return d.writeShortLocked(packets)
 	}
 	if d.groBuffers == nil {
 		d.groBuffers = make([][]byte, reliableBatchPackets)
@@ -198,18 +201,25 @@ func (d *linuxGSOTUN) WritePackets(packets [][]byte) (int, error) {
 }
 
 func distinctShortUDP(packets [][]byte) bool {
-	var keys [reliableBatchPackets][12]byte
+	// Different port fingerprints prove distinct flows. On collision
+	// compare the original tuples, keeping GRO eligibility exact.
+	var seen uint64
 	for i, p := range packets {
 		if !meshSmallUDP(p) {
 			return false
 		}
+		bit := uint64(1) << ((p[21] ^ p[23]) & 63)
+		if seen&bit == 0 {
+			seen |= bit
+			continue
+		}
 		key := [12]byte(p[12:24])
 		for j := 0; j < i; j++ {
-			if keys[j] == key {
+			if [12]byte(packets[j][12:24]) == key {
 				return false
 			}
 		}
-		keys[i] = key
+
 	}
 	return true
 }
@@ -218,15 +228,20 @@ func distinctShortUDP(packets [][]byte) bool {
 // write for every IP packet. Resume at the first unwritten packet when
 // the runtime poller wakes us after EAGAIN. Protected by writeMu.
 type linuxShortWriter struct {
-	scratch [10 + repairLimit]byte
-	packets [][]byte
-	done    int
-	err     error
+	callback func(uintptr) bool
+	nonblock bool
+	scratch  [10 + repairLimit]byte
+	packets  [][]byte
+	done     int
+	err      error
 }
 
 func (w *linuxShortWriter) write(raw syscall.RawConn, packets [][]byte) (int, error) {
 	w.packets, w.done, w.err = packets, 0, nil
-	err := raw.Write(w.drain)
+	if w.callback == nil {
+		w.callback = w.drain
+	}
+	err := raw.Write(w.callback)
 	w.packets = nil
 	if w.err != nil {
 		return w.done, w.err
@@ -237,7 +252,19 @@ func (w *linuxShortWriter) drain(fd uintptr) bool {
 	for w.done < len(w.packets) {
 		p := w.packets[w.done]
 		copy(w.scratch[10:], p)
-		n, err := unix.Write(int(fd), w.scratch[:10+len(p)])
+		var n int
+		var err error
+		if w.nonblock {
+			// A single short packet per nonblocking TUN write. EAGAIN returns
+			// control to RawConn.Write so readiness and close remain interruptible.
+			count, _, errno := unix.RawSyscall(unix.SYS_WRITE, fd, uintptr(unsafe.Pointer(&w.scratch[0])), uintptr(10+len(p)))
+			n = int(count)
+			if errno != 0 {
+				err = errno
+			}
+		} else {
+			n, err = unix.Write(int(fd), w.scratch[:10+len(p)])
+		}
 		if err == unix.EINTR {
 			continue
 		}
@@ -255,4 +282,15 @@ func (w *linuxShortWriter) drain(fd uintptr) bool {
 		w.done++
 	}
 	return true
+}
+
+func (d *linuxGSOTUN) writeShortLocked(packets [][]byte) (int, error) {
+	if d.writer == nil {
+		w, err := d.native.File().SyscallConn()
+		if err != nil {
+			return 0, err
+		}
+		d.writer = w
+	}
+	return d.shortWriter.write(d.writer, packets)
 }

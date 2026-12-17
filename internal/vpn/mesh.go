@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,7 +27,9 @@ func (h meshHello) heartbeatInterval() time.Duration {
 }
 
 type meshHello struct {
+	ReliableRepair bool                      `json:"small_reliable_repair_v1,omitempty"`
 	GapRepair      bool                      `json:"small_gap_v1,omitempty"`
+	WideBatch      bool                      `json:"small_batch_1120,omitempty"`
 	SmallBatch     bool                      `json:"small_batch_v1,omitempty"`
 	SmallRepair    bool                      `json:"small_repair_v1,omitempty"`
 	SplitTCP       bool                      `json:"split_tcp_v1,omitempty"`
@@ -48,6 +51,8 @@ type meshHello struct {
 	RoutingHash    string                    `json:"routing_hash,omitempty"`
 }
 type meshNetwork struct {
+	publishMu        sync.Mutex
+	unstable         map[string]time.Time
 	s                *Server
 	listener         *meshListener
 	mu               sync.Mutex
@@ -57,6 +62,11 @@ type meshNetwork struct {
 	lastError        map[string]string
 	wg               sync.WaitGroup
 	routes           atomic.Pointer[meshRouteTable]
+	pendingIP        []meshPendingIP
+	settling         map[string]time.Time
+	drains           map[string]meshDrain
+	retiringDirect   map[string]meshRetiredLink
+	routeWake        chan struct{}
 	dialTransport    meshDialFunc
 	preferencePolicy *meshPreferencePolicy
 	preferenceProbe  func(context.Context, MeshMember, string) bool
@@ -188,7 +198,7 @@ func (s *Server) MeshNodes() []MeshSnapshot {
 				}
 			}
 			if direct := m.links[n.ID]; direct != nil && direct.conn.Context().Err() == nil {
-				snapshot.LinkCost = meshEdgeCost(direct.quality.outgoing.Cost)
+				snapshot.LinkCost = direct.quality.edgeCost()
 				if direct.quality.outgoing.Seq > 0 {
 					v := direct.quality.local
 					snapshot.Quality = &v
@@ -236,7 +246,7 @@ func listenMesh(s *Server) (*meshNetwork, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &meshNetwork{s: s, listener: l, links: map[string]*overlayLink{}, lastError: map[string]string{}}, nil
+	return &meshNetwork{s: s, listener: l, routeWake: make(chan struct{}, 1), links: map[string]*overlayLink{}, lastError: map[string]string{}}, nil
 }
 func (m *meshNetwork) serve(ctx context.Context) {
 	defer m.wg.Wait()
@@ -384,7 +394,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 		return false
 	}
 	st.SetDeadline(time.Now().Add(8 * time.Second))
-	h := meshHello{GapRepair: c.wire == "quic", SmallBatch: c.wire == "quic", SmallRepair: c.wire == "quic", SplitTCP: c.wire == "quic", TCPStream: c.wire == "quic", Preference: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
+	h := meshHello{WideBatch: c.wire == "quic", ReliableRepair: c.wire == "quic", GapRepair: c.wire == "quic", SmallBatch: c.wire == "quic", SmallRepair: c.wire == "quic", SplitTCP: c.wire == "quic", TCPStream: c.wire == "quic", Preference: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
 	if h.SelectionNonce == "" {
 		return false
 	}
@@ -492,6 +502,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 	l.meshQUIC = c.metrics
 	l.smallBatch = h.SmallBatch && remote.SmallBatch && c.metrics != nil && h.TCPStream && remote.TCPStream
 	if l.smallBatch {
+		l.wideBatch = h.WideBatch && remote.WideBatch
 		l.schedule = &meshSmallSchedule{wake: make(chan struct{}, 1)}
 		if h.GapRepair && remote.GapRepair {
 			l.history = &meshHistory{requests: make(chan meshGap, 4)}
@@ -510,6 +521,16 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 		// ACKs remain independent of reliable data-stream loss recovery.
 		l.queue = make(chan *overlayPacket, meshTCPDatagramQueueSize)
 	}
+	if l.history != nil && h.ReliableRepair && remote.ReliableRepair {
+		stage = "repair_stream_negotiation"
+		auth, cancel := context.WithTimeout(ctx, 8*time.Second)
+		l.repairStream, e = openMeshStream(auth, c.connection, dial, "sgate-mesh-repair-v1\n")
+		cancel()
+		if e != nil {
+			return false
+		}
+		l.history.reliable = l.repairStream
+	}
 	l.wire = c.wire
 	l.preference = h.Preference && remote.Preference
 	l.selectionID = selectionID
@@ -521,23 +542,36 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 	l.routing = l.namedRouting || remote.RoutingHash != "" && remote.RoutingHash == h.RoutingHash
 	// Legacy peers still send every five seconds; never shorten their budget.
 	l.heartbeat = remote.heartbeatInterval()
-	l.allow = func(p []byte) bool { return m.s.meshOutboundAllowed(p, n) }
-	// A local datagram can outlive its chosen next hop while batching.
-	// Transfer unsent packets only, once, and validate the new link twice.
-	l.reroute = func(p []byte) bool {
+	l.meshServer = m.s
+	l.meshNext = n.ID
+	l.allow = func(p []byte) bool { return m.s.meshOutboundAllowed(p, l.meshNext, nil) }
+	// A queued datagram can outlive its chosen next hop while batching.
+	// During convergence, two consecutive cost advertisements may move
+	// the route out and back within one batch. Allow one extra transfer
+	// only for local node pairs. Redirects bypass aggregation deadlines.
+	l.reroute = func(p []byte, ingress string, redirects uint8) bool {
 		src, dst, ok := ipv4(p, m.s.cfg.MTU)
-		if !ok || src != m.s.cfg.Mesh.local().IP {
+		if !ok || (ingress == "" && src != m.s.cfg.Mesh.local().IP) {
 			return false
 		}
 		dest, ok := m.s.cfg.Mesh.owner(dst)
-		if !ok {
+		if !ok || redirects >= 2 || (redirects == 1 && (ingress != "" || dst != dest.IP)) {
 			return false
 		}
 		r, ok := m.route(dest.ID)
 		if !ok || r.next == n.ID || r.link == l || r.link.allow == nil || !r.link.allow(p) {
 			return false
 		}
-		return r.link.enqueueIP(p, false, nil, true)
+		if ingress != "" {
+			// Only redirect server traffic whose incoming path is still trusted.
+			// Never send it back up that path. The queued copy already spent one TTL.
+			origin, known := m.s.cfg.Mesh.owner(src)
+			back, valid := m.route(origin.ID)
+			if !known || src != origin.IP || dst != dest.IP || !valid || back.next != ingress || !back.link.routing || !r.link.routing || !meshDisjoint(back, r) {
+				return false
+			}
+		}
+		return r.link.enqueueIP(p, false, nil, redirects+1, ingress)
 	}
 	m.mu.Lock()
 	if usedGrant != nil {
@@ -566,6 +600,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 	}
 	m.initiators[n.ID] = initiator
 	l.started = time.Now()
+	m.restoreStallLocked(n.ID, l)
 	m.links[n.ID] = l
 	if upgraded {
 		if m.upgradeAfter == nil {
@@ -587,6 +622,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 	defer func() {
 		m.mu.Lock()
 		if m.links[n.ID] == l {
+			m.rememberStallLocked(n.ID, l, time.Now())
 			delete(m.links, n.ID)
 			delete(m.initiators, n.ID)
 		}
@@ -594,7 +630,11 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 		m.mu.Unlock()
 		m.publishTopology()
 	}()
-	l.run(ctx, m.s.cfg.MTU, func(p []byte) { m.s.receiveMesh(n, p) }, func(msg peerMessage) error {
+	// The link serializes batch delivery with receiveMu. Keep the scratch
+	// slice per session, never per datagram, and release borrowed views after write.
+	var hostStorage [reliableBatchPackets][]byte
+	var incomingHosts meshHostBatch
+	l.run(ctx, m.s.cfg.MTU, func(p []byte) { m.s.receiveMeshPacket(n, p, nil, l, true) }, func(msg peerMessage) error {
 		if msg.Kind == "mesh-keepalive" && remote.Heartbeat {
 			m.probeQuality(l, msg)
 			return nil
@@ -622,7 +662,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 		}
 		resolved, _ := m.s.cfg.Mesh.member(n.ID)
 		return m.s.meshPeerMessage(resolved, msg)
-	}, func(packets [][]byte) { m.s.receiveMeshBatch(n, packets) })
+	}, func(packets [][]byte) { m.s.receiveMeshBatch(n, packets, l, hostStorage[:0], &incomingHosts) })
 	reason := l.endReason.Load()
 	if ctx.Err() != nil {
 		reason = &overlayEndReason{"context", "canceled"}
@@ -660,7 +700,7 @@ func (m *meshNetwork) message(id string, msg peerMessage) bool {
 	return route.link.control(msg) == nil
 }
 
-func (s *Server) meshOutboundAllowed(p []byte, n MeshMember) bool {
+func (s *Server) meshOutboundAllowed(p []byte, next string, batch *meshHostBatch) bool {
 	src, dst, ok := ipv4(p, s.cfg.MTU)
 	if !ok {
 		return false
@@ -672,7 +712,7 @@ func (s *Server) meshOutboundAllowed(p []byte, n MeshMember) bool {
 	}
 	own := s.cfg.Mesh.local()
 	route, exists := s.mesh.route(dest.ID)
-	if !exists || route.next != n.ID {
+	if !exists || route.next != next {
 		return false
 	}
 	if origin.ID != own.ID {
@@ -688,28 +728,61 @@ func (s *Server) meshOutboundAllowed(p []byte, n MeshMember) bool {
 			return false
 		}
 	}
+	if src == origin.IP && dst == dest.IP {
+		if batch != nil {
+			batch.remember(meshHostPair(p), route.link, route.expires)
+		}
+		return true
+	}
 	return !(src != origin.IP && dst != dest.IP && origin.Pool.Contains(src) && dest.Pool.Contains(dst)) || s.cfg.Live.Snapshot().AllowClientToClient
 }
 
 func (s *Server) receiveMesh(n MeshMember, p []byte) {
-	s.receiveMeshPacket(n, p, nil)
+	s.receiveMeshPacket(n, p, nil, nil, false)
 }
-func (s *Server) receiveMeshBatch(n MeshMember, packets [][]byte) {
-	var storage [reliableBatchPackets][]byte
-	host := storage[:0]
-	for _, p := range packets {
-		s.receiveMeshPacket(n, p, &host)
+func (s *Server) receiveMeshBatch(n MeshMember, packets [][]byte, incoming *overlayLink, host [][]byte, batch *meshHostBatch) {
+	batch.refresh(s)
+	var relay string
+	if n.Relay {
+		relay = n.ID
 	}
-	if len(host) > 0 {
-		s.writeMu.Lock()
-		_, err := writeDevicePackets(s.dev, host)
-		s.writeMu.Unlock()
-		if err != nil {
-			s.cfg.Stats.drops.Add(uint64(len(host)))
+	for _, p := range packets {
+		if len(packets) > 1 && len(p) <= s.cfg.MTU && meshSmallUDP(p) {
+			if next, ok := batch.lookupFrom(s, meshHostPair(p), incoming, relay); ok {
+				if next == nil {
+					host = append(host, p)
+				} else if !next.enqueueIP(p, true, nil, 0, n.ID) {
+					s.cfg.Stats.drops.Add(1)
+				}
+				continue
+			}
+			s.receiveMeshChecked(n, p, &host, incoming, true, batch)
+		} else {
+			s.receiveMeshPacket(n, p, &host, incoming, true)
 		}
 	}
+	s.deliverMeshHost(host)
 }
-func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte) {
+
+// The device owns no buffers after WritePackets returns. Never replay
+// an accepted prefix after a partial batch write.
+func (s *Server) deliverMeshHost(host [][]byte) {
+	if len(host) == 0 {
+		return
+	}
+	s.writeMu.Lock()
+	n, err := writeDevicePackets(s.dev, host)
+	s.writeMu.Unlock()
+	clear(host)
+	if err != nil && n < len(host) {
+		s.cfg.Stats.drops.Add(uint64(len(host) - n))
+	}
+}
+func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte, incoming *overlayLink, hold bool) {
+	s.receiveMeshChecked(n, p, host, incoming, hold, nil)
+}
+
+func (s *Server) receiveMeshChecked(n MeshMember, p []byte, host *[][]byte, incoming *overlayLink, hold bool, batch *meshHostBatch) {
 	src, dst, ok := ipv4(p, s.cfg.MTU)
 	local := s.cfg.Mesh.local()
 	origin, sourceOK := s.cfg.Mesh.owner(src)
@@ -725,14 +798,31 @@ func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte) {
 			s.cfg.Stats.drops.Add(1)
 			return
 		}
-		s.mesh.mu.Lock()
-		link := s.mesh.links[n.ID]
+		// The immutable route table binds the authenticated connection to
+		// its next hop. Recheck membership explicitly for delayed delivery.
+		link := incoming
+		if link == nil || !hold {
+			s.mesh.mu.Lock()
+			link = s.mesh.links[n.ID]
+			s.mesh.mu.Unlock()
+		}
 		routing := link != nil && link.routing
-		s.mesh.mu.Unlock()
 		reverse, reverseOK := s.mesh.route(origin.ID)
-		if !routing || !reverseOK || reverse.next != n.ID {
-			s.cfg.Stats.drops.Add(1)
-			return
+		if !routing || !reverseOK || reverse.next != n.ID || (incoming != nil && (incoming != link || reverse.link != link)) {
+			localUDP := hold && routing && incoming == link && reverseOK && reverse.next != n.ID && src == origin.IP && dst == local.IP && meshSmallUDP(p)
+			if !localUDP || !s.mesh.takeDrain(incoming, n.ID, origin.ID) {
+				if localUDP && s.mesh.holdIP(incoming, n.ID, origin.ID, p) {
+					return
+				}
+				s.cfg.Stats.meshRejected.Add(1)
+				s.cfg.Stats.drops.Add(1)
+				return
+			}
+		} else if batch != nil && batch.used < len(batch.entries) && incoming != nil && src == origin.IP && dst == local.IP {
+			// Only remember the current authenticated reverse path. Never
+			// cache a handover exception or consume a drain permit twice.
+			batch.entries[batch.used] = meshHostEntry{pair: meshHostPair(p), inbound: incoming, relay: n.ID, until: reverse.expires}
+			batch.used++
 		}
 	}
 	if src != origin.IP && dst != dest.IP && origin.Pool.Contains(src) && dest.Pool.Contains(dst) && !s.cfg.Live.Snapshot().AllowClientToClient {
@@ -754,13 +844,19 @@ func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte) {
 				downstream = rev.link.meshTCP
 			}
 		}
-		if !route.link.forwardPacket(p, true, downstream) {
+		if batch != nil && origin.ID == n.ID && src == origin.IP && dst == dest.IP {
+			batch.remember(meshHostPair(p), route.link, route.expires)
+		}
+		if !route.link.enqueueIP(p, true, downstream, 0, n.ID) {
 			s.cfg.Stats.drops.Add(1)
 		}
 		return
 	}
 
 	if dst == local.IP {
+		if !hold && incoming != nil {
+			s.cfg.Stats.meshReleased.Add(1)
+		}
 		// A download served by this host has no forwarding hop to bound
 		// its backlog. Apply the same feedback before handing the reverse
 		// SYN/ACKs to TUN, only for direct peer hosts on WAN QUIC links.
@@ -770,6 +866,9 @@ func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte) {
 			}
 		}
 		if host != nil {
+			if batch != nil && origin.ID == n.ID && src == origin.IP {
+				batch.remember(meshHostPair(p), nil, time.Time{})
+			}
 			*host = append(*host, p)
 			return
 		}
@@ -789,4 +888,16 @@ func (s *Server) receiveMeshPacket(n MeshMember, p []byte, host *[][]byte) {
 		s.cfg.Stats.drops.Add(1)
 	}
 	s.mu.Unlock()
+}
+
+func meshDisjoint(back, forward meshRoute) bool {
+	if back.next == forward.next || len(back.path) == 0 || len(forward.path) == 0 {
+		return false
+	}
+	for _, id := range back.path {
+		if slices.Contains(forward.path, id) {
+			return false
+		}
+	}
+	return true
 }

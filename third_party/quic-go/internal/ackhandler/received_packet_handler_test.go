@@ -166,3 +166,17 @@ func TestPacketDuplicateDetection(t *testing.T) {
 	require.NoError(t, handler.ReceivedPacket(4, protocol.ECNNon, protocol.Encryption1RTT, sendTime, true))
 	require.True(t, handler.IsPotentiallyDuplicate(4, protocol.Encryption1RTT))
 }
+
+func TestCanDefer1RTTAck(t *testing.T) {
+	h := newReceivedPacketHandler(nil, utils.DefaultLogger).(*receivedPacketHandler)
+	now := time.Now()
+	require.True(t, CanDefer1RTTAck(h, now))
+	require.False(t, CanDefer1RTTAck(nil, now))
+	h.appDataPackets.ackAlarm = now.Add(time.Millisecond)
+	require.True(t, CanDefer1RTTAck(h, now))
+	require.False(t, CanDefer1RTTAck(h, h.appDataPackets.ackAlarm))
+	h.appDataPackets.ackQueued = true
+	require.False(t, CanDefer1RTTAck(h, now))
+	h.appDataPackets.ackAlarm = time.Time{}
+	require.False(t, CanDefer1RTTAck(h, now))
+}

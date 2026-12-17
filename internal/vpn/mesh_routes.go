@@ -169,10 +169,12 @@ func meshPathLess(local string, a, b []string) bool {
 // Called with m.mu held; data forwarding reads the immutable table atomically.
 func (m *meshNetwork) rebuildRoutesLocked() {
 	nodes := m.s.cfg.Mesh.routingMembers()
+	prev := m.routes.Load()
+	var incumbents map[string]meshRoute
 	table := &meshRouteTable{routes: make(map[string]meshRoute, len(nodes))}
 	for id, l := range m.links {
 		if l.conn.Context().Err() == nil {
-			cost := meshEdgeCost(l.quality.outgoing.Cost)
+			cost := l.quality.edgeCost()
 			table.routes[id] = meshRoute{cost: cost, firstCost: cost, link: l, next: id, hops: 1, path: []string{id}}
 		}
 	}
@@ -191,7 +193,7 @@ func (m *meshNetwork) rebuildRoutesLocked() {
 			if _, known := m.s.cfg.Mesh.member(dst); !known {
 				return
 			}
-			first := meshEdgeCost(l.quality.outgoing.Cost)
+			first := l.quality.edgeCost()
 			cost := first
 			for i := 1; i < len(path); i++ {
 				c := meshDefaultCost
@@ -199,6 +201,18 @@ func (m *meshNetwork) rebuildRoutesLocked() {
 					c = meshEdgeCost(observations[i-1].Cost)
 				}
 				cost += c
+			}
+			// Keep only freshly validated offers for the current two-hop path.
+			// A withdrawn advertisement or replaced session must never be pinned.
+			if prev != nil && len(path) == 2 && l.multiHop && first < meshMaxCost && cost-first < meshMaxCost && l.quality.peer.Seq > 0 {
+				if old, ok := prev.routes[dst]; ok && old.link == l && old.hops == 2 && old.next == via.ID && now.Before(old.expires) {
+					if incumbents == nil {
+						incumbents = make(map[string]meshRoute)
+					}
+					old.cost, old.firstCost, old.expires = cost, first, expires
+					old.observations, old.observedAt = observations, observedAt
+					incumbents[dst] = old
+				}
 			}
 			r, exists := table.routes[dst]
 			if exists && (r.cost < cost || r.cost == cost && !meshPathLess(m.s.cfg.Mesh.ID, path, r.path)) {
@@ -225,7 +239,12 @@ func (m *meshNetwork) rebuildRoutesLocked() {
 			}
 		}
 	}
+	m.settleRelayCostsLocked(table, incumbents, now)
+	m.updateDrainsLocked(table, now)
 	m.routes.Store(table)
+	if len(m.pendingIP) > 0 {
+		m.signalHandoverLocked()
+	}
 }
 func (m *meshNetwork) route(id string) (meshRoute, bool) {
 	table := m.routes.Load()
@@ -236,6 +255,11 @@ func (m *meshNetwork) route(id string) (meshRoute, bool) {
 	return r, ok && r.link.conn.Context().Err() == nil && (r.expires.IsZero() || time.Now().Before(r.expires))
 }
 func (m *meshNetwork) publishTopology() {
+	// Concurrent heartbeat, cost and membership changes can publish to the
+	// same control queue. Order snapshot construction through enqueue so a
+	// delayed older path list cannot overwrite a newer advertisement.
+	// Packet forwarding never takes this lock.
+	m.publishMu.Lock()
 	m.mu.Lock()
 	var bits uint64
 	for i, n := range m.s.cfg.Mesh.legacyRoutingMembers() {
@@ -270,18 +294,45 @@ func (m *meshNetwork) publishTopology() {
 			_ = l.control(peerMessage{Kind: "mesh-topology", MeshNeighbors: bits})
 		}
 	}
+	m.publishMu.Unlock()
 	m.publishAddresses(links)
 }
 func (m *meshNetwork) watchTopology(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
+	var timeout <-chan time.Time
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-m.routeWake:
+		case <-timeout:
 		case now := <-ticker.C:
 			m.refreshQuality(now)
 			m.publishTopology()
+			continue
+		}
+		timeout = nil
+		timer.Stop()
+		m.mu.Lock()
+		due := m.nextRelayChangeLocked()
+		m.mu.Unlock()
+		if !due.IsZero() && !time.Now().Before(due) {
+			m.publishTopology()
+			m.mu.Lock()
+			due = m.nextRelayChangeLocked()
+			m.mu.Unlock()
+		}
+		next := m.drainHandover(time.Now())
+		if !due.IsZero() && (next.IsZero() || due.Before(next)) {
+			next = due
+		}
+		if !next.IsZero() {
+			timer.Reset(time.Until(next))
+			timeout = timer.C
 		}
 	}
 }
@@ -510,7 +561,11 @@ func (m *meshNetwork) forwardControl(from MeshMember, msg peerMessage) error {
 	}
 	switch inner.Kind {
 	case "request", "grant", "signal":
-		if !origin.Pool.Contains(inner.Peer.IP) || !destination.Pool.Contains(inner.To) {
+		// Discovery addresses its prewarm request to the remote gateway,
+		// which may be outside that node's client pool. The originating
+		// client, relay permissions and full path still require validation.
+		gatewayHint := inner.Kind == "request" && inner.Prewarm && destination.IP.Is4() && inner.To == destination.IP
+		if !origin.Pool.Contains(inner.Peer.IP) || (!gatewayHint && !destination.Pool.Contains(inner.To)) {
 			return errors.New("invalid transit source or destination")
 		}
 	case "revoke":
@@ -584,3 +639,49 @@ func meshTransitPacket(dst, src []byte) bool {
 // Kept at the socket boundary so fault tests can cut one directed adjacency
 // without mutating production route tables or affecting other node links.
 type meshDialFunc func(context.Context, MeshMember, string, *tls.Config, *Stats) (*meshConnection, error)
+
+// Independent cost advertisements can briefly disagree about which
+// equal-length path wins. Coalesce small changes on healthy two-hop
+// paths only. Direct paths, withdrawals and large impairments bypass it.
+const meshRelaySettle = 45 * time.Millisecond
+
+func (m *meshNetwork) settleRelayCostsLocked(table *meshRouteTable, incumbents map[string]meshRoute, now time.Time) {
+	if m.routeWake == nil {
+		return
+	}
+	var pending map[string]time.Time
+	for id, old := range incumbents {
+		best := table.routes[id]
+		if best.hops != 2 || best.link == old.link || !best.link.multiHop || best.link.quality.peer.Seq == 0 || old.cost-best.cost > 30 {
+			continue
+		}
+		// Bound the wait per destination even if competing relays alternate.
+		due := m.settling[id]
+		fresh := due.IsZero()
+		if fresh {
+			due = now.Add(meshRelaySettle)
+		}
+		if !now.Before(due) || !old.expires.After(due) || !best.expires.After(due) {
+			continue
+		}
+		if pending == nil {
+			pending = make(map[string]time.Time)
+		}
+		pending[id] = due
+		if fresh {
+			m.signalHandoverLocked()
+		}
+		table.routes[id] = old
+	}
+	m.settling = pending
+}
+
+func (m *meshNetwork) nextRelayChangeLocked() time.Time {
+	var first time.Time
+	for _, candidate := range m.settling {
+		if first.IsZero() || candidate.Before(first) {
+			first = candidate
+		}
+	}
+	return first
+}

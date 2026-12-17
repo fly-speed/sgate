@@ -1,0 +1,78 @@
+package quic
+
+import (
+	"github.com/quic-go/quic-go/internal/protocol"
+	"golang.org/x/sys/unix"
+	"net"
+)
+
+// Only plain IPv4 UDP sockets and the explicitly opted-in mesh reader
+// permit raw writes. Never bypass an arbitrary PacketConn wrapper.
+func newInlineWriter(conn sendConn) inlineWrite {
+	sc, ok := conn.(*sconn)
+	if !ok {
+		return nil
+	}
+	c, ok := sc.rawConn.(*oobConn)
+	if !ok {
+		return nil
+	}
+	var udp *net.UDPConn
+	switch x := c.OOBCapablePacketConn.(type) {
+	case *net.UDPConn:
+		udp = x
+	case interface{ MeshWriteSocket() *net.UDPConn }:
+		udp = x.MeshWriteSocket()
+	default:
+		return nil
+	}
+	if udp == nil {
+		return nil
+	}
+	raw, err := udp.SyscallConn()
+	if err != nil {
+		return nil
+	}
+	family := 0
+	if raw.Control(func(fd uintptr) { family, _ = unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_DOMAIN) }) != nil || family != unix.AF_INET {
+		return nil
+	}
+	// Reuse the callback and sockaddr. Only the single producer touches
+	// this scratch space; Control pins the descriptor until sendmsg returns.
+	var dst unix.SockaddrInet4
+	var data, oob []byte
+	var writeErr error
+	write := func(fd uintptr) {
+		writeErr = meshSendmsg(fd, data, oob, &dst)
+	}
+	return func(p []byte, ecn protocol.ECN) (bool, error) {
+		// Keep the initial permission retry on the original path.
+		if !sc.wroteFirstPacket {
+			return false, nil
+		}
+		ai := sc.remoteAddrInfo.Load()
+		addr, ok := ai.addr.(*net.UDPAddr)
+		if !ok || addr.IP.To4() == nil {
+			return false, nil
+		}
+		dst.Port = addr.Port
+		copy(dst.Addr[:], addr.IP.To4())
+		data, oob = p, ai.oob
+		if ecn != protocol.ECNUnsupported {
+			oob = appendIPv4ECNMsg(oob, ecn)
+		}
+		err := raw.Control(write)
+		data, oob = nil, nil
+		if err != nil {
+			return false, err
+		}
+		switch writeErr {
+		case nil:
+			return true, nil
+		case unix.EINTR, unix.EAGAIN:
+			return false, nil
+		default:
+			return false, writeErr
+		}
+	}
+}

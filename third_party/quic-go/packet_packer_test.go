@@ -988,3 +988,30 @@ func TestPackPathProbePacket(t *testing.T) {
 	require.True(t, p.IsPathProbePacket)
 	require.False(t, p.IsPathMTUProbePacket)
 }
+
+func TestMeshDatagramDelayedACK(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		size  int
+		piggy bool
+	}{
+		{"empty", 0, false}, {"batch", 1080, true}, {"nearMTU", 1140, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tp := newTestPacketPacker(t, gomock.NewController(t), protocol.PerspectiveServer)
+			tp.packer.coalesceDatagrams = true
+			if tt.size > 0 {
+				require.NoError(t, tp.datagramQueue.Add(&wire.DatagramFrame{DataLenPresent: true, Data: make([]byte, tt.size)}))
+			}
+			tp.framer.EXPECT().HasData()
+			call := tp.ackFramer.EXPECT().GetAckFrame(protocol.Encryption1RTT, gomock.Any(), !tt.piggy)
+			if tt.piggy {
+				call.Return(&wire.AckFrame{AckRanges: []wire.AckRange{{Largest: 100}}})
+			}
+			pl := tp.packer.composeNextPacket(1150, false, true, time.Now(), protocol.Version1)
+			require.Equal(t, tt.piggy, pl.ack != nil)
+			require.Equal(t, tt.size > 0, len(pl.frames) == 1)
+			require.Nil(t, tp.datagramQueue.Peek())
+		})
+	}
+}

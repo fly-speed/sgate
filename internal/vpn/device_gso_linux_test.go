@@ -154,6 +154,11 @@ func TestDistinctShortUDP(t *testing.T) {
 	if !distinctShortUDP([][]byte{a, b}) {
 		t.Fatal("different source ports should bypass GRO")
 	}
+	collision := bytes.Clone(a)
+	collision[21] ^= 64
+	if !distinctShortUDP([][]byte{a, collision, b}) || distinctShortUDP([][]byte{a, collision, b, bytes.Clone(collision)}) {
+		t.Fatal("fingerprint collision must fall back to the complete tuple")
+	}
 	c := bytes.Clone(a)
 	c[28]++
 	if distinctShortUDP([][]byte{a, b, c}) {
@@ -180,6 +185,14 @@ func TestLinuxShortBatchBoundaries(t *testing.T) {
 	p := smallPacket("10.77.1.1", "10.77.2.1")
 	q := bytes.Clone(p)
 	q[21]++
+	d.shortWriter.nonblock = true
+	if n, e := d.Write(p); n != len(p) || e != nil || d.single[0] != nil || d.writer == nil {
+		t.Fatal("single write", n, e)
+	}
+	got := make([]byte, 10+len(p))
+	if _, err := io.ReadFull(r, got); err != nil || !bytes.Equal(got, append(make([]byte, 10), p...)) {
+		t.Fatal("single packet", err)
+	}
 	for i := 0; i < 2; i++ {
 		if n, e := d.WritePackets([][]byte{p, q}); n != 2 || e != nil {
 			t.Fatal(n, e)

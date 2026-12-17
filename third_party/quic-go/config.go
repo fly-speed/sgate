@@ -115,6 +115,7 @@ func populateConfig(config *Config) *Config {
 	return &Config{
 		PacketReorderingThreshold:        reorderingThreshold,
 		CoalesceDatagrams:                config.CoalesceDatagrams,
+		InlineSinglePackets:              config.InlineSinglePackets,
 		UseCubicCongestionControl:        config.UseCubicCongestionControl,
 		GetConfigForClient:               config.GetConfigForClient,
 		Versions:                         versions,

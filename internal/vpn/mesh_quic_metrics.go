@@ -15,7 +15,12 @@ import (
 var meshPendingQUICMetrics sync.Map
 
 type meshQUICMetrics struct {
-	gapRequests, gapRetries, gapDelivered                               atomic.Uint64
+	spills, carries, merged                                             atomic.Uint64
+	priorityCount, priorityUS, prioritySlow                             atomic.Uint64
+	relayAdmissions, deniedFeedback                                     atomic.Uint64
+	batchStarts, detourRepairs                                          atomic.Uint64
+	consecutivePTO                                                      atomic.Uint32
+	gapRequests, gapRetries, gapReliable, gapDelivered                  atomic.Uint64
 	smallFrames, smallPackets, smallRecovered                           atomic.Uint64
 	lastLoss                                                            atomic.Int64
 	repairSent, repairFirst, repairDuplicates, repairLateOriginal       atomic.Uint64
@@ -32,7 +37,18 @@ type meshQUICMetrics struct {
 }
 
 type MeshQUICSnapshot struct {
+	Spills              uint64 `json:"small_frame_overflows,omitempty"`
+	Carries             uint64 `json:"small_tail_holds,omitempty"`
+	Merged              uint64 `json:"small_tail_merges,omitempty"`
+	PriorityCount       uint64 `json:"small_priority_count,omitempty"`
+	PriorityUS          uint64 `json:"small_priority_wait_us,omitempty"`
+	PrioritySlow        uint64 `json:"small_priority_ge2ms,omitempty"`
+	BatchStarts         uint64 `json:"small_producer_timers,omitempty"`
+	RelayAdmissions     uint64 `json:"small_relay_admissions,omitempty"`
+	DeniedFeedback      uint64 `json:"small_feedback_denied,omitempty"`
+	DetourRepairs       uint64 `json:"small_detour_admissions,omitempty"`
 	GapRequests         uint64 `json:"small_gap_requests,omitempty"`
+	GapReliable         uint64 `json:"small_gap_reliable,omitempty"`
 	GapRetries          uint64 `json:"small_gap_retries,omitempty"`
 	GapDelivered        uint64 `json:"small_gap_late_batches,omitempty"`
 	SmallFrames         uint64 `json:"small_udp_batches_sent,omitempty"`
@@ -79,7 +95,11 @@ func (m *meshQUICMetrics) snapshot() *MeshQUICSnapshot {
 		algorithm = "cubic"
 	}
 	return &MeshQUICSnapshot{
-		GapRequests: m.gapRequests.Load(), GapRetries: m.gapRetries.Load(), GapDelivered: m.gapDelivered.Load(),
+		GapRequests: m.gapRequests.Load(), GapRetries: m.gapRetries.Load(), GapReliable: m.gapReliable.Load(), GapDelivered: m.gapDelivered.Load(),
+		RelayAdmissions: m.relayAdmissions.Load(), DeniedFeedback: m.deniedFeedback.Load(),
+		PriorityCount: m.priorityCount.Load(), PriorityUS: m.priorityUS.Load(), PrioritySlow: m.prioritySlow.Load(),
+		Spills: m.spills.Load(), Carries: m.carries.Load(), Merged: m.merged.Load(),
+		BatchStarts: m.batchStarts.Load(), DetourRepairs: m.detourRepairs.Load(),
 		SmallFrames: m.smallFrames.Load(), SmallPackets: m.smallPackets.Load(), SmallRecovered: m.smallRecovered.Load(),
 		RepairSent: m.repairSent.Load(), RepairFirst: m.repairFirst.Load(), RepairDuplicates: m.repairDuplicates.Load(), RepairLateOriginal: m.repairLateOriginal.Load(),
 		ReadBatches: m.readBatches.Load(), ReadMessages: m.readMessages.Load(), ACKTimers: m.ackTimers.Load(), ACKBatches: m.ackBatches.Load(),
@@ -131,6 +151,7 @@ func meshQUICTracer(ctx context.Context, _ logging.Perspective, _ quic.Connectio
 			}
 		},
 		UpdatedPTOCount: func(n uint32) {
+			m.consecutivePTO.Store(n)
 			if n > 0 {
 				m.pto.Add(1)
 			}

@@ -116,6 +116,9 @@ type Config struct {
 	// CoalesceDatagrams packs already queued DATAGRAM frames into available
 	// packet space without waiting. The zero value keeps one frame per packet.
 	CoalesceDatagrams bool
+	// InlineSinglePackets lets Linux mesh sockets attempt one nonblocking
+	// IPv4 write before handing a single packet to the asynchronous sender.
+	InlineSinglePackets bool
 	// PacketReorderingThreshold is the application-data packet threshold used
 	// for loss detection. Zero preserves the upstream value (3). Values from
 	// 3 through 64 allow a caller to tolerate observed path reordering. Initial

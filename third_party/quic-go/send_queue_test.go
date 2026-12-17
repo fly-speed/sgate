@@ -181,3 +181,42 @@ func TestSendQueueSendProbe(t *testing.T) {
 	c.EXPECT().WriteTo([]byte("foobar"), addr)
 	q.SendProbe(getPacketWithContents([]byte("foobar")), addr)
 }
+
+func TestSendQueueInlineOrder(t *testing.T) {
+	c := NewMockSendConn(gomock.NewController(t))
+	q := newSendQueue(c).(*sendQueue)
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	calls := 0
+	q.inline = func(p []byte, ecn protocol.ECN) (bool, error) {
+		calls++
+		return calls == 1, nil
+	}
+	gomock.InOrder(
+		c.EXPECT().Write([]byte("blocked"), uint16(0), protocol.ECT1).Do(func([]byte, uint16, protocol.ECN) error { close(entered); <-unblock; return nil }),
+		c.EXPECT().Write([]byte("next"), uint16(0), protocol.ECT1),
+		c.EXPECT().Write([]byte("segmented"), uint16(4), protocol.ECT1))
+	done := make(chan error, 1)
+	go func() { done <- q.Run() }()
+	q.Send(getPacketWithContents([]byte("inline")), 1300, protocol.ECT1)
+	q.Send(getPacketWithContents([]byte("blocked")), 0, protocol.ECT1)
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("sender stalled")
+	}
+	q.Send(getPacketWithContents([]byte("next")), 0, protocol.ECT1)
+	close(unblock)
+	require.Eventually(t, func() bool { return q.pending.Load() == 0 }, time.Second, time.Millisecond)
+	q.Send(getPacketWithContents([]byte("segmented")), 4, protocol.ECT1)
+	q.Close()
+	require.NoError(t, <-done)
+	require.Equal(t, 2, calls)
+}
+
+func TestSendQueueInlineError(t *testing.T) {
+	c := NewMockSendConn(gomock.NewController(t))
+	q := newSendQueue(c).(*sendQueue)
+	q.inline = func([]byte, protocol.ECN) (bool, error) { return false, assert.AnError }
+	q.Send(getPacketWithContents([]byte("fail")), 0, protocol.ECT1)
+	require.ErrorIs(t, q.Run(), assert.AnError)
+}

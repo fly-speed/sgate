@@ -15,7 +15,7 @@ func TestSGATEDatagramCoalescingKeepsBoundariesAndRemainder(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			tp := newTestPacketPacker(t, ctrl, protocol.PerspectiveServer)
 			tp.packer.coalesceDatagrams = enabled
-			tp.ackFramer.EXPECT().GetAckFrame(protocol.Encryption1RTT, gomock.Any(), true).AnyTimes()
+			tp.ackFramer.EXPECT().GetAckFrame(protocol.Encryption1RTT, gomock.Any(), !enabled).AnyTimes()
 			tp.pnManager.EXPECT().PeekPacketNumber(protocol.Encryption1RTT).Return(protocol.PacketNumber(42), protocol.PacketNumberLen2).AnyTimes()
 			tp.pnManager.EXPECT().PopPacketNumber(protocol.Encryption1RTT).Return(protocol.PacketNumber(42)).AnyTimes()
 			tp.sealingManager.EXPECT().Get1RTTSealer().Return(newMockShortHeaderSealer(ctrl), nil).AnyTimes()
@@ -31,6 +31,7 @@ func TestSGATEDatagramCoalescingKeepsBoundariesAndRemainder(t *testing.T) {
 			packet, err := tp.packer.AppendPacket(buffer, 1000, time.Now(), protocol.Version1)
 			require.NoError(t, err)
 			require.Len(t, packet.Frames, want)
+			require.False(t, packet.drainedDatagrams)
 			require.LessOrEqual(t, len(buffer.Data), 1000)
 			for _, f := range packet.Frames {
 				require.Len(t, f.Frame.(*wire.DatagramFrame).Data, 100)
@@ -43,6 +44,7 @@ func TestSGATEDatagramCoalescingKeepsBoundariesAndRemainder(t *testing.T) {
 				next, err := tp.packer.AppendPacket(buffer2, 1000, time.Now(), protocol.Version1)
 				require.NoError(t, err)
 				require.Len(t, next.Frames, 1)
+				require.True(t, next.drainedDatagrams)
 				require.Len(t, next.Frames[0].Frame.(*wire.DatagramFrame).Data, 900)
 				require.Nil(t, tp.datagramQueue.Peek())
 				buffer2.Release()
@@ -50,6 +52,30 @@ func TestSGATEDatagramCoalescingKeepsBoundariesAndRemainder(t *testing.T) {
 				require.Len(t, tp.datagramQueue.Peek().Data, 100)
 			}
 			buffer.Release()
+		})
+	}
+}
+
+func TestSGATEDatagramDrainNeedsIdleSender(t *testing.T) {
+	for _, mode := range []string{"empty", "last", "stream", "retry", "ack-deferred", "disabled"} {
+		t.Run(mode, func(t *testing.T) {
+			tp := newTestPacketPacker(t, gomock.NewController(t), protocol.PerspectiveServer)
+			tp.packer.coalesceDatagrams = mode != "disabled"
+			tp.framer.EXPECT().HasData().Return(mode == "stream")
+			if mode == "stream" {
+				tp.framer.EXPECT().Append(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil, protocol.ByteCount(0))
+			}
+			if mode == "retry" {
+				tp.retransmissionQueue.addAppData(&wire.PingFrame{})
+			}
+			if mode != "ack-deferred" {
+				tp.ackFramer.EXPECT().GetAckFrame(protocol.Encryption1RTT, gomock.Any(), gomock.Any()).Return(nil)
+			}
+			if mode != "empty" {
+				require.NoError(t, tp.datagramQueue.Add(&wire.DatagramFrame{DataLenPresent: true, Data: []byte{1}}))
+			}
+			pl := tp.packer.composeNextPacket(1024, false, mode != "ack-deferred", time.Now(), protocol.Version1)
+			require.Equal(t, mode == "last", pl.drainedDatagrams)
 		})
 	}
 }

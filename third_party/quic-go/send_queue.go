@@ -2,6 +2,7 @@ package quic
 
 import (
 	"net"
+	"sync/atomic"
 
 	"github.com/quic-go/quic-go/internal/protocol"
 )
@@ -16,12 +17,19 @@ type sender interface {
 }
 
 type queueEntry struct {
-	buf     *packetBuffer
-	gsoSize uint16
-	ecn     protocol.ECN
+	writeErr error
+	buf      *packetBuffer
+	gsoSize  uint16
+	ecn      protocol.ECN
 }
 
+type inlineWrite func([]byte, protocol.ECN) (bool, error)
+
 type sendQueue struct {
+	// Only the connection loop calls Send. pending counts queued AND
+	// in-progress writes so a later successful fast write cannot overtake one.
+	inline      inlineWrite
+	pending     atomic.Int32
 	queue       chan queueEntry
 	closeCalled chan struct{} // runStopped when Close() is called
 	runStopped  chan struct{} // runStopped when the run loop returns
@@ -33,9 +41,15 @@ var _ sender = &sendQueue{}
 
 const sendQueueCapacity = 8
 
-func newSendQueue(conn sendConn) sender {
+func newSendQueue(conn sendConn) sender { return newConfiguredSendQueue(conn, false) }
+func newConfiguredSendQueue(conn sendConn, enabled bool) sender {
+	var inline inlineWrite
+	if enabled {
+		inline = newInlineWriter(conn)
+	}
 	return &sendQueue{
 		conn:        conn,
+		inline:      inline,
 		runStopped:  make(chan struct{}),
 		closeCalled: make(chan struct{}),
 		available:   make(chan struct{}, 1),
@@ -47,8 +61,20 @@ func newSendQueue(conn sendConn) sender {
 // Callers need to make sure that there's actually space in the send queue by calling WouldBlock.
 // Otherwise Send will panic.
 func (h *sendQueue) Send(p *packetBuffer, gsoSize uint16, ecn protocol.ECN) {
+	e := queueEntry{buf: p, gsoSize: gsoSize, ecn: ecn}
+	if h.inline != nil {
+		if (gsoSize == 0 || len(p.Data) <= int(gsoSize)) && h.pending.Load() == 0 {
+			sent, err := h.inline(p.Data, ecn)
+			if sent {
+				p.Release()
+				return
+			}
+			e.writeErr = err
+		}
+		h.pending.Add(1)
+	}
 	select {
-	case h.queue <- queueEntry{buf: p, gsoSize: gsoSize, ecn: ecn}:
+	case h.queue <- e:
 		// clear available channel if we've reached capacity
 		if len(h.queue) == sendQueueCapacity {
 			select {
@@ -87,7 +113,12 @@ func (h *sendQueue) Run() error {
 			// make sure that all queued packets are actually sent out
 			shouldClose = true
 		case e := <-h.queue:
-			if err := h.conn.Write(e.buf.Data, e.gsoSize, e.ecn); err != nil {
+			err := e.writeErr
+			if err == nil {
+				err = h.conn.Write(e.buf.Data, e.gsoSize, e.ecn)
+			}
+			e.buf.Release()
+			if err != nil {
 				// This additional check enables:
 				// 1. Checking for "datagram too large" message from the kernel, as such,
 				// 2. Path MTU discovery,and
@@ -96,7 +127,9 @@ func (h *sendQueue) Run() error {
 					return err
 				}
 			}
-			e.buf.Release()
+			if h.inline != nil {
+				h.pending.Add(-1)
+			}
 			select {
 			case h.available <- struct{}{}:
 			default:

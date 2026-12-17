@@ -9,7 +9,7 @@ import (
 	"os"
 
 	"golang.org/x/sys/unix"
-	wgtun "golang.zx2c4.com/wireguard/tun"
+	wgtun "sgate/third_party/wgtun"
 )
 
 func OpenTUN(name string) (*TUN, error) {
@@ -61,7 +61,9 @@ func openLinuxTUN(name string, offload bool) (*TUN, error) {
 			for range native.Events() {
 			}
 		}()
-		return &TUN{name: req.Name(), backend: newLinuxGSOTUN(native)}, nil
+		backend := newLinuxGSOTUN(native)
+		backend.shortWriter.nonblock = true // SetNonblock above, fd owned for life of TUN.
+		return &TUN{name: req.Name(), backend: backend}, nil
 	}
 	raw, err := file.SyscallConn()
 	if err != nil {

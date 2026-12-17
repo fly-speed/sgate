@@ -123,3 +123,14 @@ func (h *receivedPacketHandler) IsPotentiallyDuplicate(pn protocol.PacketNumber,
 	}
 	panic("unexpected encryption level")
 }
+
+// CanDefer1RTTAck reports whether GetAckFrame(now, true) would return
+// nil without consuming the ACK state. Unknown implementations must pack.
+func CanDefer1RTTAck(handler ReceivedPacketHandler, now time.Time) bool {
+	h, ok := handler.(*receivedPacketHandler)
+	if !ok {
+		return false
+	}
+	t := &h.appDataPackets
+	return !t.ackQueued && (t.ackAlarm.IsZero() || t.ackAlarm.After(now))
+}

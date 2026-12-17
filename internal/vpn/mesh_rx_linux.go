@@ -14,11 +14,15 @@ import (
 // The dialer owns a dedicated socket. Never delay a shared listener.
 type meshBatchSocket struct {
 	*net.UDPConn
-	reader  *ip4.PacketConn
+	reader interface {
+		ReadBatch([]ip4.Message, int) (int, error)
+	}
 	metrics atomic.Pointer[meshQUICMetrics]
 	window  meshReadWindow
 	width   int
 }
+
+func (s *meshBatchSocket) MeshWriteSocket() *net.UDPConn { return s.UDPConn }
 
 func (*meshBatchSocket) MeshReadBatchSize() int { return 32 }
 
@@ -73,7 +77,14 @@ func dialMeshQUIC(ctx context.Context, address string, t *tls.Config) (*quic.Con
 	if err != nil {
 		return nil, nil, err
 	}
-	s := &meshBatchSocket{UDPConn: udp, reader: ip4.NewPacketConn(udp)}
+	s := &meshBatchSocket{UDPConn: udp}
+	if fast, ok := meshFastSocket(udp).(interface {
+		ReadBatch([]ip4.Message, int) (int, error)
+	}); ok {
+		s.reader = fast
+	} else {
+		s.reader = ip4.NewPacketConn(udp)
+	}
 	c, err := quic.Dial(ctx, s, dest, t, meshQUICConfig())
 	if err != nil {
 		udp.Close()
