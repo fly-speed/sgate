@@ -188,3 +188,28 @@ func TestWANQueueWithoutLoss(t *testing.T) {
 	require.False(t, c.wanQueueInflated())
 	require.EqualValues(t, 12, c.wanBatchCap(now))
 }
+
+func TestDelayedWindowRecoveryAlpha(t *testing.T) {
+	s := newTestCubicSender(true)
+	c := s.sender
+	now := time.Now()
+	mtu := c.maxDatagramSize
+	c.congestionWindow = 8 * mtu
+	s.rttStats.UpdateRTT(60*time.Millisecond, 0)
+	normal := c.cubic.alpha()
+	require.Equal(t, normal, c.recoveryAlpha(8*mtu, now))
+	c.burst.lastLoss = now
+	require.Equal(t, normal, c.recoveryAlpha(8*mtu, now))
+	for i := 0; i < 40; i++ {
+		s.rttStats.UpdateRTT(220*time.Millisecond, 0)
+	}
+	require.Equal(t, float32(1), c.recoveryAlpha(8*mtu, now))
+	require.Equal(t, normal, c.recoveryAlpha(6*mtu, now))
+	require.Equal(t, normal, c.recoveryAlpha(8*mtu, now.Add(time.Second)))
+	require.Equal(t, normal, c.recoveryAlpha(8*mtu, now.Add(-time.Millisecond)))
+	c.congestionWindow = 12 * mtu
+	require.Equal(t, normal, c.recoveryAlpha(12*mtu, now))
+	c.congestionWindow = 8 * mtu
+	s.rttStats.UpdateRTT(280*time.Millisecond, 0)
+	require.Equal(t, normal, c.recoveryAlpha(8*mtu, now))
+}

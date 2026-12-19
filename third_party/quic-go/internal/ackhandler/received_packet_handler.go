@@ -134,3 +134,11 @@ func CanDefer1RTTAck(handler ReceivedPacketHandler, now time.Time) bool {
 	t := &h.appDataPackets
 	return !t.ackQueued && (t.ackAlarm.IsZero() || t.ackAlarm.After(now))
 }
+
+// SetDatagramOnly marks the next 1-RTT packet on the connection loop.
+// Only mesh connections opt in. STREAM and control packets use normal ACKs.
+func SetDatagramOnly(handler ReceivedPacketHandler, only bool) {
+	if h, ok := handler.(*receivedPacketHandler); ok {
+		h.appDataPackets.datagramOnly = only
+	}
+}

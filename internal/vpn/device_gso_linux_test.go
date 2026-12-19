@@ -209,3 +209,112 @@ func TestLinuxShortBatchBoundaries(t *testing.T) {
 		t.Fatal("closed descriptor", n, e)
 	}
 }
+
+func BenchmarkDistinctShortUDP(b *testing.B) {
+	for _, tc := range []struct {
+		name             string
+		srcStep, dstStep int
+	}{
+		{"both", 1, 1}, {"source", 1, 0}, {"destination", 0, 1},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			var packets [reliableBatchPackets][]byte
+			for i := range packets {
+				p := smallPacket("10.77.1.1", "10.77.2.1")
+				p[21] = byte(100 + tc.srcStep*i)
+				p[23] = byte(200 + tc.dstStep*i)
+				packets[i] = p
+			}
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if !distinctShortUDP(packets[:]) {
+					b.Fatal("merged different flows")
+				}
+			}
+		})
+	}
+}
+
+type borrowedLinuxFixture struct {
+	fakeLinuxGSO
+	view []byte
+}
+
+func (f *borrowedLinuxFixture) ReadBorrowed(bufs [][]byte, sizes []int) (int, []byte, error) {
+	if f.calls == 0 {
+		f.calls++
+		sizes[0] = len(f.view)
+		return 1, f.view, nil
+	}
+	n, err := f.Read(bufs, sizes, 0)
+	return n, nil, err
+}
+func TestLinuxBorrowedThenSplit(t *testing.T) {
+	f := &borrowedLinuxFixture{view: make([]byte, 92, 200)}
+	d := newLinuxGSOTUN(f)
+	r := newDevicePacketReader(&TUN{backend: d})
+	p, e := r.read()
+	if e != nil || len(p) != 1 || cap(p[0]) != 92 || &p[0][0] != &f.view[0] {
+		t.Fatal("view lost", e)
+	}
+	for j := 0; j < 40; j += 16 {
+		p, e = r.read()
+		if e != nil || len(p) != min(16, 40-j) || p[0][24] != byte(j) {
+			t.Fatal("bad split", j, e)
+		}
+	}
+	if _, e = r.read(); e != io.EOF || f.calls != 2 {
+		t.Fatal("lost pending error", e)
+	}
+}
+
+func TestMeshBorrowedPrefixDelivery(t *testing.T) {
+	for _, prefix := range []int{0, 3, 7, 8, 24} {
+		native := &fakeLinuxGSO{}
+		dev := newLinuxGSOTUN(native)
+		dev.count, dev.pending = meshReadSlots, io.EOF
+		for i := 0; i < dev.count; i++ {
+			p := smallPacket("10.77.4.1", "10.77.2.1")
+			p[28] = byte(i)
+			dev.sizes[i] = copy(dev.buffers[i], p)
+		}
+		r := newDevicePacketReader(&TUN{backend: dev})
+		r.enableMeshPrefix()
+		batch, e := r.read()
+		if e != nil || len(batch) != meshReadSlots {
+			t.Fatal(len(batch), e)
+		}
+		n := prefix
+		for batch = r.limitFallback(batch[prefix:]); ; batch, e = r.read() {
+			if e == io.EOF {
+				break
+			}
+			if e != nil || len(batch) > reliableBatchPackets {
+				t.Fatal(len(batch), e)
+			}
+			for _, p := range batch {
+				if int(p[28]) != n {
+					t.Fatal("out of order", prefix, n, p[28])
+				}
+				n++
+			}
+		}
+		if n != meshReadSlots || native.calls != 0 {
+			t.Fatal(n, native.calls)
+		}
+	}
+}
+func TestMeshBorrowedTCPBoundaries(t *testing.T) {
+	native := &fakeLinuxGSO{}
+	r := newDevicePacketReader(&TUN{backend: newLinuxGSOTUN(native)})
+	r.enableMeshPrefix()
+	for _, want := range []int{16, 16, 8} {
+		p, e := r.read()
+		if e != nil || len(p) != want {
+			t.Fatal(len(p), e)
+		}
+	}
+	if _, e := r.read(); e != io.EOF || native.calls != 1 {
+		t.Fatal(e, native.calls)
+	}
+}

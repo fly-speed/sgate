@@ -130,3 +130,61 @@ deadline changes and shutdown. A single notification covers a burst.
 Before a send pass, consume any outstanding send notification that an
 immediate receive or pacing turn bypassed. Producers can still signal
 after this point. See TestReceiveStreamNoIdleWakeup.
+
+### Mesh DATAGRAM ACK pairing
+
+After handshake confirmation, CoalesceDatagrams connections may piggyback
+an ACK for two in-order 1-RTT packets whose ACK-eliciting frames are all
+DATAGRAMs. Require at least 4 ms spacing and wait at most another 6 ms
+(11 ms if the previous in-order DATAGRAM ACK was taken early by a
+reverse send). Never extend the original ACK alarm. A timer ACK resets
+the extra allowance. The third packet, gaps, ECN-CE,
+control and stream traffic retain normal ACK scheduling. SentShortHeaderAck
+distinguishes standalone ACKs from those combined with other frames.
+
+### Mesh relay DATAGRAM handoff
+
+Conn.SetDatagramHandoff lets a single waiting mesh reader delegate an
+in-order frame when the receive queue is empty. The sole producer
+releases the queue lock while the hook runs. Removal waits for an active
+callback. The hook must never reenter QUIC or wait for readiness.
+After a partial local TUN write, sgate commits the sequence, retains the
+undelivered suffix and uses queue delivery to wake its regular reader.
+See sgate_handoff_test.go and internal/vpn/mesh_inline_relay_test.go.
+
+### Connection close notification
+
+The connection loop uses the existing buffered send notification to wake
+on close. The first close error remains authoritative even if notifications
+coalesce. The loop checks the error at entry, on send wake and after the
+pre-send drain. No change to the application close frame or retry policy.
+
+### Borrowed receive payloads
+
+The connection parser lends a capacity-limited DATAGRAM payload to the
+synchronous handoff. Hooks must not mutate or retain the slice. The queue
+copies a declined payload before packet reuse. The TUN partial-write path
+copies only the unwritten suffix, and relay enqueues own their storage.
+The regular ParseDatagramFrame API still returns independent bytes.
+
+For dedicated connected Linux IPv4 mesh dialers, newConn can opt in
+to a socket ECT(0) default. This requires ECN support enabled at the
+socket layer and an unset TOS. Inline ECT(0) packets with no ancillary
+data use sendto on amd64. The QUIC ECN state machine still chooses each
+mark. Non-ECT, ECT(1), and control sends override the default explicitly.
+Listeners and ordinary application sockets do not opt in.
+
+On Linux amd64, meshdiag builds count inline mesh sendmsg and sendto attempts and
+errors across sockets. These counters cover only the inline IPv4 path,
+including retries. They do not measure delivery or network loss. Ordinary
+builds inline the instrumentation as no-ops.
+
+For coalesced DATAGRAM sends with pending stream or retransmission work,
+admit the first fitting DATAGRAM and defer subsequent frames that would
+leave less than 256 bytes. This preserves FIFO order and gives repairs
+and route updates room without a separate wakeup or congestion bypass.
+
+On dedicated connected IPv4 mesh dialers with the ECT(0) socket default,
+16 consecutive unmarked inline packets trigger a one-time attempt to
+restore IP_TOS to zero. Later probes use explicit ECN control messages.
+The shared listener and QUIC ECN validation state are unchanged.

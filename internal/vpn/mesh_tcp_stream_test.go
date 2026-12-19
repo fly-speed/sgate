@@ -99,7 +99,7 @@ func TestMeshTCPStreamLegacyHelloAndWindowIsolation(t *testing.T) {
 		t.Fatal("legacy peer unexpectedly enabled new framing")
 	}
 	base, mesh := quicConfig(), meshQUICConfig()
-	if base.CoalesceDatagrams || !mesh.CoalesceDatagrams || base.PacketReorderingThreshold != 0 || mesh.PacketReorderingThreshold != 20 || base.UseCubicCongestionControl || !mesh.UseCubicCongestionControl || base.MaxIncomingStreams != 1 || base.MaxStreamReceiveWindow != 8192 || mesh.MaxIncomingStreams != 2+meshLaneCount || mesh.MaxStreamReceiveWindow < 8<<20 {
+	if base.CoalesceDatagrams || !mesh.CoalesceDatagrams || base.PacketReorderingThreshold != 0 || mesh.PacketReorderingThreshold != 20 || base.UseCubicCongestionControl || !mesh.UseCubicCongestionControl || base.MaxIncomingStreams != 1 || base.MaxStreamReceiveWindow != 8192 || mesh.MaxIncomingStreams != 3+meshLaneCount || mesh.MaxStreamReceiveWindow < 8<<20 {
 		t.Fatal("mesh window configuration leaked into client VPN")
 	}
 }

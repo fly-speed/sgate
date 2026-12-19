@@ -727,6 +727,9 @@ func (s *Server) Serve(parent context.Context) error {
 	go func() {
 		defer s.wg.Done()
 		reader := newDevicePacketReader(s.dev)
+		if s.mesh != nil {
+			reader.enableMeshPrefix()
+		}
 		var localHosts meshHostBatch
 		var targets [reliableBatchPackets]*peer
 		var storage [reliableBatchPackets][]byte
@@ -744,11 +747,18 @@ func (s *Server) Serve(parent context.Context) error {
 				}
 				return
 			}
-			if s.mesh != nil && len(packets) == 1 {
-				if link := localHosts.tunHost(s, packets[0]); link != nil && link.send(packets[0]) {
+			if s.mesh != nil && len(packets) > 1 && meshSmallUDP(packets[0]) {
+				packets = localHosts.enqueueLocalPrefix(s, packets)
+				if len(packets) == 0 {
 					continue
 				}
 			}
+			if s.mesh != nil && len(packets) == 1 {
+				if link := localHosts.tunHost(s, packets[0]); link != nil && link.enqueueSmall(packets[0], false, "") {
+					continue
+				}
+			}
+			packets = reader.limitFallback(packets)
 			s.mu.Lock()
 			if s.mesh != nil && len(packets) > 1 && s.sendMeshTUNBatch(packets) {
 				s.mu.Unlock()

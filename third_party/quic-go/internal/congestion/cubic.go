@@ -149,6 +149,10 @@ func (c *Cubic) CongestionWindowAfterAck(
 	delayMin time.Duration,
 	eventTime time.Time,
 ) protocol.ByteCount {
+	return c.afterAck(ackedBytes, currentCongestionWindow, delayMin, eventTime, c.alpha())
+}
+
+func (c *Cubic) afterAck(ackedBytes, currentCongestionWindow protocol.ByteCount, delayMin time.Duration, eventTime time.Time, alpha float32) protocol.ByteCount {
 	c.ackedBytesCount += ackedBytes
 
 	if c.epoch.IsZero() {
@@ -193,7 +197,7 @@ func (c *Cubic) CongestionWindowAfterAck(
 	// congestion windows (less than 25), the formula below will
 	// increase slightly slower than linearly per estimated tcp window
 	// of bytes.
-	c.estimatedTCPcongestionWindow += protocol.ByteCount(float32(c.ackedBytesCount) * c.alpha() * float32(maxDatagramSize) / float32(c.estimatedTCPcongestionWindow))
+	c.estimatedTCPcongestionWindow += protocol.ByteCount(float32(c.ackedBytesCount) * alpha * float32(maxDatagramSize) / float32(c.estimatedTCPcongestionWindow))
 	c.ackedBytesCount = 0
 
 	// We have a new cubic congestion window.

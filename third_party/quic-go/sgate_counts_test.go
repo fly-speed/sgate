@@ -26,3 +26,25 @@ func TestShortHeaderCounters(t *testing.T) {
 		}
 	}
 }
+
+func TestShortHeaderACKClasses(t *testing.T) {
+	var pure, mixed int
+	tracer := &logging.ConnectionTracer{SentShortHeaderAck: func(only bool) {
+		if only {
+			pure++
+		} else {
+			mixed++
+		}
+	}}
+	c := Conn{logger: utils.DefaultLogger, tracer: logging.NewMultiplexedConnectionTracer(tracer, &logging.ConnectionTracer{})}
+	ack := &wire.AckFrame{AckRanges: []wire.AckRange{{Smallest: 1, Largest: 1}}}
+	c.logShortHeaderPacket(protocol.ConnectionID{}, ack, nil, nil, 1, 1, 0, 0, 64, false)
+	for _, frame := range []wire.Frame{&wire.PingFrame{}, &wire.DatagramFrame{}} {
+		frames := []ackhandler.Frame{{Frame: frame}}
+		c.logShortHeaderPacket(protocol.ConnectionID{}, ack, frames, nil, 1, 1, 0, 0, 64, false)
+		c.logShortHeaderPacket(protocol.ConnectionID{}, nil, frames, nil, 1, 1, 0, 0, 64, false)
+	}
+	if pure != 1 || mixed != 2 {
+		t.Fatalf("pure %d mixed %d", pure, mixed)
+	}
+}

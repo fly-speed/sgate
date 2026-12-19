@@ -447,8 +447,25 @@ func (c *cubicSender) maybeIncreaseCwnd(
 			c.numAckedPackets = 0
 		}
 	} else {
-		c.congestionWindow = min(c.maxCongestionWindow(), c.cubic.CongestionWindowAfterAck(ackedBytes, c.congestionWindow, c.rttStats.MinRTT(), eventTime))
+		c.congestionWindow = min(c.maxCongestionWindow(), c.cubic.afterAck(ackedBytes, c.congestionWindow, c.rttStats.MinRTT(), eventTime, c.recoveryAlpha(priorInFlight, eventTime)))
 	}
+}
+
+// On a delayed but steady path, repeated cutbacks can leave a small
+// window below the demand of even a low-rate datagram flow. After exiting
+// recovery allow the Reno estimate to grow by up to one MSS per window
+// of newly acknowledged bytes. Never seed credit from a previous path.
+func (c *cubicSender) recoveryAlpha(flight protocol.ByteCount, now time.Time) float32 {
+	alpha := c.cubic.alpha()
+	if c.reno || c.congestionWindow >= 12*c.maxDatagramSize || flight+c.maxDatagramSize < c.congestionWindow || c.burst.lastLoss.IsZero() {
+		return alpha
+	}
+	rtt, latest := c.rttStats.SmoothedRTT(), c.rttStats.LatestRTT()
+	age := now.Sub(c.burst.lastLoss)
+	if rtt >= 150*time.Millisecond && latest >= rtt-rtt/16 && latest <= rtt+rtt/32 && age >= 0 && age <= min(time.Second, 4*rtt) {
+		return max(alpha, 1)
+	}
+	return alpha
 }
 
 func (c *cubicSender) isCwndLimited(bytesInFlight protocol.ByteCount) bool {

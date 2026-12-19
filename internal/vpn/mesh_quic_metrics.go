@@ -15,14 +15,48 @@ import (
 var meshPendingQUICMetrics sync.Map
 
 type meshQUICMetrics struct {
+	pairedGapAt                                                         atomic.Int64
+	burstDeadline                                                       atomic.Int64
+	gapShortConfirm                                                     atomic.Uint64
+	pathFrames, pathFallback                                            atomic.Uint64
+	alarmRepair                                                         atomic.Uint64
+	alarmTimeout                                                        atomic.Uint64
+	alarmBurst                                                          atomic.Uint64
+	alarmStall                                                          atomic.Uint64
+	alarmShared                                                         atomic.Uint64
+	alarmDeferred                                                       atomic.Uint64
+	credit                                                              atomic.Pointer[chan struct{}]
+	creditBytes                                                         atomic.Uint64
+	gapCreditWake, gapPartialWake                                       atomic.Uint64
+	streamCovered                                                       atomic.Uint64
+	gapMerged                                                           atomic.Uint64
+	gapLocalFull                                                        atomic.Uint64
+	gapStreamHead                                                       atomic.Uint64
+	gapBlocked                                                          atomic.Uint64
+	gapBurstStream                                                      atomic.Uint64
+	gapCooldown                                                         atomic.Uint64
+	gapMiss                                                             atomic.Uint64
+	gapUncovered                                                        atomic.Uint64
+	gapStreamExpired                                                    atomic.Uint64
+	gapExpired                                                          atomic.Uint64
+	gapFull                                                             atomic.Uint64
+	gapReceived                                                         atomic.Uint64
+	ackOnly, ackWithData                                                atomic.Uint64
 	spills, carries, merged                                             atomic.Uint64
+	priorityCopies                                                      atomic.Uint64
 	priorityCount, priorityUS, prioritySlow                             atomic.Uint64
 	relayAdmissions, deniedFeedback                                     atomic.Uint64
 	batchStarts, detourRepairs                                          atomic.Uint64
 	consecutivePTO                                                      atomic.Uint32
+	inlineHost, inlineRelay, confirmedTail                              atomic.Uint64
+	drainExtra, splitGaps, lateRepairs, followupGap                     atomic.Uint64
+	tailSent, tailRequests                                              atomic.Uint64
+	gapFirstStream, gapFirstFallback                                    atomic.Uint64
 	gapRequests, gapRetries, gapReliable, gapDelivered                  atomic.Uint64
 	smallFrames, smallPackets, smallRecovered                           atomic.Uint64
-	lastLoss                                                            atomic.Int64
+	lossACKs                                                            atomic.Uint64
+	timeLossAt, priorTimeLossAt                                         atomic.Int64
+	lastLoss, previousLoss, lastBlackoutPTO                             atomic.Int64
 	repairSent, repairFirst, repairDuplicates, repairLateOriginal       atomic.Uint64
 	localSYN                                                            atomic.Bool
 	readBatches, readMessages, ackTimers, ackBatches                    atomic.Uint64
@@ -37,6 +71,41 @@ type meshQUICMetrics struct {
 }
 
 type MeshQUICSnapshot struct {
+	GapShortConfirm     uint64 `json:"small_gap_short_confirm,omitempty"`
+	GapPartialWake      uint64 `json:"small_gap_partial_wake,omitempty"`
+	GapCreditWake       uint64 `json:"small_gap_credit_wake,omitempty"`
+	PathFrames          uint64 `json:"small_path_frames,omitempty"`
+	PathFallback        uint64 `json:"small_path_fallback,omitempty"`
+	AlarmShared         uint64 `json:"alarm_shared,omitempty"`
+	AlarmDeferred       uint64 `json:"alarm_deferred,omitempty"`
+	AlarmRepair         uint64 `json:"alarm_repair,omitempty"`
+	AlarmStall          uint64 `json:"alarm_stall,omitempty"`
+	AlarmBurst          uint64 `json:"alarm_burst,omitempty"`
+	AlarmTimeout        uint64 `json:"alarm_timeout,omitempty"`
+	StreamCovered       uint64 `json:"small_gap_stream_covered,omitempty"`
+	GapMerged           uint64 `json:"small_gap_merged,omitempty"`
+	GapLocalFull        uint64 `json:"small_gap_local_full,omitempty"`
+	GapStreamHead       uint64 `json:"small_gap_stream_head,omitempty"`
+	GapBlocked          uint64 `json:"small_gap_blocked,omitempty"`
+	GapBurstStream      uint64 `json:"small_gap_burst_stream,omitempty"`
+	GapCooldown         uint64 `json:"small_gap_cooldown,omitempty"`
+	GapMiss             uint64 `json:"small_gap_miss,omitempty"`
+	GapStreamExpired    uint64 `json:"small_gap_stream_expired,omitempty"`
+	GapExpired          uint64 `json:"small_gap_expired,omitempty"`
+	GapFull             uint64 `json:"small_gap_full,omitempty"`
+	GapReceived         uint64 `json:"small_gap_received,omitempty"`
+	InlineHost          uint64 `json:"small_inline_host,omitempty"`
+	InlineRelay         uint64 `json:"small_inline_relay,omitempty"`
+	ConfirmedTail       uint64 `json:"small_confirmed_tail,omitempty"`
+	DrainExtra          uint64 `json:"small_drain_extra,omitempty"`
+	SplitGaps           uint64 `json:"small_split_gaps,omitempty"`
+	LateRepairs         uint64 `json:"small_late_repairs,omitempty"`
+	FollowupGap         uint64 `json:"small_followup_gap,omitempty"`
+	TailSent            uint64 `json:"small_tail_sent,omitempty"`
+	TailRequests        uint64 `json:"small_tail_requests,omitempty"`
+	PriorityCopies      uint64 `json:"small_priority_copies,omitempty"`
+	ACKOnly             uint64 `json:"quic_ack_only,omitempty"`
+	ACKWithData         uint64 `json:"quic_ack_with_frames,omitempty"`
 	Spills              uint64 `json:"small_frame_overflows,omitempty"`
 	Carries             uint64 `json:"small_tail_holds,omitempty"`
 	Merged              uint64 `json:"small_tail_merges,omitempty"`
@@ -94,12 +163,33 @@ func (m *meshQUICMetrics) snapshot() *MeshQUICSnapshot {
 	if m.cubic.Load() {
 		algorithm = "cubic"
 	}
-	return &MeshQUICSnapshot{
-		GapRequests: m.gapRequests.Load(), GapRetries: m.gapRetries.Load(), GapReliable: m.gapReliable.Load(), GapDelivered: m.gapDelivered.Load(),
+	return &MeshQUICSnapshot{GapShortConfirm: m.gapShortConfirm.Load(),
+		GapCreditWake: m.gapCreditWake.Load(), GapPartialWake: m.gapPartialWake.Load(),
+		PathFrames: m.pathFrames.Load(), PathFallback: m.pathFallback.Load(),
+		AlarmShared:      m.alarmShared.Load(),
+		AlarmDeferred:    m.alarmDeferred.Load(),
+		AlarmRepair:      m.alarmRepair.Load(),
+		AlarmStall:       m.alarmStall.Load(),
+		AlarmBurst:       m.alarmBurst.Load(),
+		AlarmTimeout:     m.alarmTimeout.Load(),
+		StreamCovered:    m.streamCovered.Load(),
+		GapMerged:        m.gapMerged.Load(),
+		GapLocalFull:     m.gapLocalFull.Load(),
+		GapStreamHead:    m.gapStreamHead.Load(),
+		GapBlocked:       m.gapBlocked.Load(),
+		GapBurstStream:   m.gapBurstStream.Load(),
+		GapCooldown:      m.gapCooldown.Load(),
+		GapMiss:          m.gapMiss.Load(),
+		GapStreamExpired: m.gapStreamExpired.Load(),
+		GapExpired:       m.gapExpired.Load(),
+		GapFull:          m.gapFull.Load(),
+		GapReceived:      m.gapReceived.Load(),
+		InlineHost:       m.inlineHost.Load(), InlineRelay: m.inlineRelay.Load(), ConfirmedTail: m.confirmedTail.Load(), DrainExtra: m.drainExtra.Load(), SplitGaps: m.splitGaps.Load(), LateRepairs: m.lateRepairs.Load(),
+		FollowupGap: m.followupGap.Load(), TailSent: m.tailSent.Load(), TailRequests: m.tailRequests.Load(), GapRequests: m.gapRequests.Load(), GapRetries: m.gapRetries.Load(), GapReliable: m.gapReliable.Load(), GapDelivered: m.gapDelivered.Load(),
 		RelayAdmissions: m.relayAdmissions.Load(), DeniedFeedback: m.deniedFeedback.Load(),
-		PriorityCount: m.priorityCount.Load(), PriorityUS: m.priorityUS.Load(), PrioritySlow: m.prioritySlow.Load(),
+		PriorityCopies: m.priorityCopies.Load(), PriorityCount: m.priorityCount.Load(), PriorityUS: m.priorityUS.Load(), PrioritySlow: m.prioritySlow.Load(),
 		Spills: m.spills.Load(), Carries: m.carries.Load(), Merged: m.merged.Load(),
-		BatchStarts: m.batchStarts.Load(), DetourRepairs: m.detourRepairs.Load(),
+		ACKOnly: m.ackOnly.Load(), ACKWithData: m.ackWithData.Load(), BatchStarts: m.batchStarts.Load(), DetourRepairs: m.detourRepairs.Load(),
 		SmallFrames: m.smallFrames.Load(), SmallPackets: m.smallPackets.Load(), SmallRecovered: m.smallRecovered.Load(),
 		RepairSent: m.repairSent.Load(), RepairFirst: m.repairFirst.Load(), RepairDuplicates: m.repairDuplicates.Load(), RepairLateOriginal: m.repairLateOriginal.Load(),
 		ReadBatches: m.readBatches.Load(), ReadMessages: m.readMessages.Load(), ACKTimers: m.ackTimers.Load(), ACKBatches: m.ackBatches.Load(),
@@ -122,11 +212,19 @@ func meshQUICTracer(ctx context.Context, _ logging.Perspective, _ quic.Connectio
 		UpdatedMetrics: func(rtt *logging.RTTStats, cwnd, inflight logging.ByteCount, _ int) {
 			m.cwnd.Store(uint64(cwnd))
 			m.inflight.Store(uint64(inflight))
+			m.signalRepairCredit()
 			storeMax(&m.peakCWND, uint64(cwnd))
 			storeMax(&m.peakInFlight, uint64(inflight))
 			m.rtt.Store(uint64(rtt.SmoothedRTT().Microseconds()))
 			m.minRTT.Store(uint64(rtt.MinRTT().Microseconds()))
 			m.latestRTT.Store(uint64(rtt.LatestRTT().Microseconds()))
+		},
+		SentShortHeaderAck: func(only bool) {
+			if only {
+				m.ackOnly.Add(1)
+			} else {
+				m.ackWithData.Add(1)
+			}
 		},
 		SentShortHeaderCounts: func(datagrams, blocked uint64) {
 			m.sent.Add(1)
@@ -143,15 +241,22 @@ func meshQUICTracer(ctx context.Context, _ logging.Perspective, _ quic.Connectio
 		AcknowledgedPacket:    func(logging.EncryptionLevel, logging.PacketNumber) { m.acked.Add(1) },
 		LostPacket: func(_ logging.EncryptionLevel, _ logging.PacketNumber, reason logging.PacketLossReason) {
 			m.lost.Add(1)
-			m.lastLoss.Store(time.Now().UnixNano())
+			m.lossACKs.Store(m.acked.Load())
+			m.previousLoss.Store(m.lastLoss.Load())
+			at := time.Now().UnixNano()
+			m.lastLoss.Store(at)
 			if reason == logging.PacketLossReorderingThreshold {
 				m.reorderLoss.Add(1)
 			} else if reason == logging.PacketLossTimeThreshold {
+				m.priorTimeLossAt.Store(m.timeLossAt.Swap(at))
 				m.timeLoss.Add(1)
 			}
 		},
 		UpdatedPTOCount: func(n uint32) {
 			m.consecutivePTO.Store(n)
+			if n >= 2 {
+				m.lastBlackoutPTO.Store(time.Now().UnixNano())
+			}
 			if n > 0 {
 				m.pto.Add(1)
 			}

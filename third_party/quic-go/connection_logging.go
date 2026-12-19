@@ -111,6 +111,9 @@ func (c *Conn) logShortHeaderPacket(
 		}
 	}
 
+	if ackFrame != nil && c.tracer != nil && c.tracer.SentShortHeaderAck != nil {
+		c.tracer.SentShortHeaderAck(len(frames) == 0 && len(streamFrames) == 0)
+	}
 	if c.tracer != nil && c.tracer.SentShortHeaderCounts != nil {
 		var datagrams, blocked uint64
 		for _, f := range frames {

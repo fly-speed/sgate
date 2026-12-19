@@ -27,8 +27,12 @@ func (h meshHello) heartbeatInterval() time.Duration {
 }
 
 type meshHello struct {
+	SparseStream   bool                      `json:"sparse_stream_v1,omitempty"`
 	ReliableRepair bool                      `json:"small_reliable_repair_v1,omitempty"`
+	GapConfirm     bool                      `json:"small_gap_confirm_v1,omitempty"`
+	TailWitness    bool                      `json:"small_tail_witness_v1,omitempty"`
 	GapRepair      bool                      `json:"small_gap_v1,omitempty"`
+	PathBatch      bool                      `json:"small_batch_pmtu,omitempty"`
 	WideBatch      bool                      `json:"small_batch_1120,omitempty"`
 	SmallBatch     bool                      `json:"small_batch_v1,omitempty"`
 	SmallRepair    bool                      `json:"small_repair_v1,omitempty"`
@@ -63,10 +67,12 @@ type meshNetwork struct {
 	wg               sync.WaitGroup
 	routes           atomic.Pointer[meshRouteTable]
 	pendingIP        []meshPendingIP
+	pendingReap      time.Time // minimum expiry across both handover TTLs
 	settling         map[string]time.Time
 	drains           map[string]meshDrain
 	retiringDirect   map[string]meshRetiredLink
 	routeWake        chan struct{}
+	backlogPending   atomic.Bool
 	dialTransport    meshDialFunc
 	preferencePolicy *meshPreferencePolicy
 	preferenceProbe  func(context.Context, MeshMember, string) bool
@@ -394,7 +400,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 		return false
 	}
 	st.SetDeadline(time.Now().Add(8 * time.Second))
-	h := meshHello{WideBatch: c.wire == "quic", ReliableRepair: c.wire == "quic", GapRepair: c.wire == "quic", SmallBatch: c.wire == "quic", SmallRepair: c.wire == "quic", SplitTCP: c.wire == "quic", TCPStream: c.wire == "quic", Preference: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
+	h := meshHello{SparseStream: c.wire == "quic", GapConfirm: c.wire == "quic", PathBatch: c.wire == "quic", TailWitness: c.wire == "quic", WideBatch: c.wire == "quic", ReliableRepair: c.wire == "quic", GapRepair: c.wire == "quic", SmallBatch: c.wire == "quic", SmallRepair: c.wire == "quic", SplitTCP: c.wire == "quic", TCPStream: c.wire == "quic", Preference: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
 	if h.SelectionNonce == "" {
 		return false
 	}
@@ -503,9 +509,10 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 	l.smallBatch = h.SmallBatch && remote.SmallBatch && c.metrics != nil && h.TCPStream && remote.TCPStream
 	if l.smallBatch {
 		l.wideBatch = h.WideBatch && remote.WideBatch
+		l.pathBatch = l.wideBatch && h.PathBatch && remote.PathBatch
 		l.schedule = &meshSmallSchedule{wake: make(chan struct{}, 1)}
 		if h.GapRepair && remote.GapRepair {
-			l.history = &meshHistory{requests: make(chan meshGap, 4)}
+			l.enableMeshFeedback()
 		}
 	}
 	l.smallRepair = h.SmallRepair && remote.SmallRepair && c.metrics != nil
@@ -530,6 +537,17 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 			return false
 		}
 		l.history.reliable = l.repairStream
+		l.history.witness = h.TailWitness && remote.TailWitness
+		l.history.confirm = h.GapConfirm && remote.GapConfirm
+	}
+	if l.smallRepair && h.SparseStream && remote.SparseStream {
+		stage = "sparse_stream_negotiation"
+		auth, cancel := context.WithTimeout(ctx, 8*time.Second)
+		l.sparseStream, e = openMeshStream(auth, c.connection, dial, "sgate-mesh-sparse-v1\n")
+		cancel()
+		if e != nil {
+			return false
+		}
 	}
 	l.wire = c.wire
 	l.preference = h.Preference && remote.Preference
@@ -634,6 +652,17 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 	// slice per session, never per datagram, and release borrowed views after write.
 	var hostStorage [reliableBatchPackets][]byte
 	var incomingHosts meshHostBatch
+	if l.routing {
+		if n.Relay {
+			l.inlineRelayID = n.ID
+		}
+		if tun, ok := m.s.dev.(*TUN); ok {
+			l.inlineHost, _ = tun.backend.(meshHostWriter)
+		} else {
+			l.inlineHost, _ = m.s.dev.(meshHostWriter)
+		}
+		l.transitCache = &incomingHosts
+	}
 	l.run(ctx, m.s.cfg.MTU, func(p []byte) { m.s.receiveMeshPacket(n, p, nil, l, true) }, func(msg peerMessage) error {
 		if msg.Kind == "mesh-keepalive" && remote.Heartbeat {
 			m.probeQuality(l, msg)
@@ -646,7 +675,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 			return m.receiveTopology(l, msg.MeshNeighbors)
 		}
 		if msg.Kind == "mesh-routes-v3" {
-			return m.receiveWeightedRoutes(l, msg.MeshPaths, msg.MeshPathDetails, msg.MeshMetric, msg.MeshNeighborIDs)
+			return m.receiveRouteUpdate(l, msg.MeshDraining, msg.MeshPaths, msg.MeshPathDetails, msg.MeshMetric, msg.MeshNeighborIDs)
 		}
 		if msg.Kind == "mesh-topology-v2" {
 			return m.receiveNamedTopology(l, msg.MeshNeighborIDs)
@@ -746,21 +775,52 @@ func (s *Server) receiveMeshBatch(n MeshMember, packets [][]byte, incoming *over
 	if n.Relay {
 		relay = n.ID
 	}
+	// Cached local deliveries stay buffered until after the final flush.
+	// They need not split a burst destined for the same relay.
+	// Flush before a slow path, a different link or application delivery.
+	var target *overlayLink
+	var burst meshRelayBurst
+	flush := func() {
+		if burst.queued {
+			target.notifyQueue(burst.urgent, true, true)
+		}
+		target = nil
+		burst = meshRelayBurst{}
+	}
 	for _, p := range packets {
-		if len(packets) > 1 && len(p) <= s.cfg.MTU && meshSmallUDP(p) {
+		if len(p) <= s.cfg.MTU && meshSmallUDP(p) {
 			if next, ok := batch.lookupFrom(s, meshHostPair(p), incoming, relay); ok {
 				if next == nil {
 					host = append(host, p)
-				} else if !next.enqueueIP(p, true, nil, 0, n.ID) {
+					continue
+				}
+				if target != next {
+					if target != nil {
+						flush()
+					}
+					target = next
+					burst.at = time.Now()
+				}
+				if !next.enqueuePacket(p, true, nil, 0, n.ID, true, incoming, &burst) {
 					s.cfg.Stats.drops.Add(1)
+				}
+				if burst.urgent {
+					flush()
 				}
 				continue
 			}
+			if target != nil {
+				flush()
+			}
 			s.receiveMeshChecked(n, p, &host, incoming, true, batch)
 		} else {
+			if target != nil {
+				flush()
+			}
 			s.receiveMeshPacket(n, p, &host, incoming, true)
 		}
 	}
+	flush()
 	s.deliverMeshHost(host)
 }
 
@@ -775,6 +835,7 @@ func (s *Server) deliverMeshHost(host [][]byte) {
 	s.writeMu.Unlock()
 	clear(host)
 	if err != nil && n < len(host) {
+		s.cfg.Stats.meshHostWrite.Add(uint64(len(host) - n))
 		s.cfg.Stats.drops.Add(uint64(len(host) - n))
 	}
 }
@@ -809,11 +870,17 @@ func (s *Server) receiveMeshChecked(n MeshMember, p []byte, host *[][]byte, inco
 		routing := link != nil && link.routing
 		reverse, reverseOK := s.mesh.route(origin.ID)
 		if !routing || !reverseOK || reverse.next != n.ID || (incoming != nil && (incoming != link || reverse.link != link)) {
-			localUDP := hold && routing && incoming == link && reverseOK && reverse.next != n.ID && src == origin.IP && dst == local.IP && meshSmallUDP(p)
-			if !localUDP || !s.mesh.takeDrain(incoming, n.ID, origin.ID) {
+			localUDP := hold && routing && incoming == link && reverse.next != n.ID && src == origin.IP && dst == local.IP && meshSmallUDP(p)
+			if !localUDP || !reverseOK || !s.mesh.takeDrain(incoming, n.ID, origin.ID) {
+				if hold && routing && incoming == link && reverseOK && reverse.next == dest.ID &&
+					local.Relay && dest.ID != local.ID && src == origin.IP && dst == dest.IP &&
+					p[8] > 1 && meshSmallUDP(p) && s.mesh.holdForRoute(incoming, n.ID, origin.ID, dest.ID, p) {
+					return
+				}
 				if localUDP && s.mesh.holdIP(incoming, n.ID, origin.ID, p) {
 					return
 				}
+				s.cfg.Stats.meshMismatch.Add(1)
 				s.cfg.Stats.meshRejected.Add(1)
 				s.cfg.Stats.drops.Add(1)
 				return
@@ -835,6 +902,7 @@ func (s *Server) receiveMeshChecked(n MeshMember, p []byte, host *[][]byte, inco
 	if dest.ID != local.ID {
 		route, exists := s.mesh.route(dest.ID)
 		if !local.Relay || !exists || (route.hops > 1 && !route.link.multiHop) || route.next == n.ID || !route.link.routing {
+			s.cfg.Stats.meshRelayDenied.Add(1)
 			s.cfg.Stats.drops.Add(1)
 			return
 		}
@@ -847,7 +915,7 @@ func (s *Server) receiveMeshChecked(n MeshMember, p []byte, host *[][]byte, inco
 		if batch != nil && origin.ID == n.ID && src == origin.IP && dst == dest.IP {
 			batch.remember(meshHostPair(p), route.link, route.expires)
 		}
-		if !route.link.enqueueIP(p, true, downstream, 0, n.ID) {
+		if !route.link.enqueueClassified(p, true, downstream, 0, n.ID, false, incoming) {
 			s.cfg.Stats.drops.Add(1)
 		}
 		return
@@ -876,6 +944,7 @@ func (s *Server) receiveMeshChecked(n MeshMember, p []byte, host *[][]byte, inco
 		_, e := writeDevicePackets(s.dev, [][]byte{p})
 		s.writeMu.Unlock()
 		if e != nil {
+			s.cfg.Stats.meshHostWrite.Add(1)
 			s.cfg.Stats.drops.Add(1)
 		}
 		return

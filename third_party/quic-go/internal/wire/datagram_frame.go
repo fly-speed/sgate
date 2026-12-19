@@ -19,7 +19,15 @@ type DatagramFrame struct {
 	Data           []byte
 }
 
-func parseDatagramFrame(b []byte, typ FrameType, _ protocol.Version) (*DatagramFrame, int, error) {
+func parseDatagramFrame(b []byte, typ FrameType, v protocol.Version) (*DatagramFrame, int, error) {
+	f, n, err := parseBorrowedDatagramFrame(b, typ, v)
+	if err == nil {
+		f.Data = append([]byte{}, f.Data...)
+	}
+	return f, n, err
+}
+
+func parseBorrowedDatagramFrame(b []byte, typ FrameType, _ protocol.Version) (*DatagramFrame, int, error) {
 	startLen := len(b)
 	f := &DatagramFrame{}
 	f.DataLenPresent = uint64(typ)&0x1 > 0
@@ -39,12 +47,7 @@ func parseDatagramFrame(b []byte, typ FrameType, _ protocol.Version) (*DatagramF
 	} else {
 		length = uint64(len(b))
 	}
-	// Clone exactly this payload before publishing it. Keep allocation
-	// and copy adjacent so Go can fuse them without a separate zero fill.
-	payload := b[:length]
-	data := make([]byte, len(payload))
-	copy(data, payload)
-	f.Data = data
+	f.Data = b[:length:length]
 	return f, startLen - len(b) + int(length), nil
 }
 

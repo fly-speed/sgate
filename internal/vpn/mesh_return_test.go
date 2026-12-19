@@ -8,7 +8,7 @@ import (
 )
 
 func TestMeshHandoverReturnDirect(t *testing.T) {
-	for _, mode := range []string{"return", "withdraw", "other-path", "expired", "replaced", "direct-replaced", "revoked", "client"} {
+	for _, mode := range []string{"return", "slow", "slow-revoked", "slow-replaced", "withdraw", "other-path", "expired", "replaced", "direct-replaced", "revoked", "client"} {
 		t.Run(mode, func(t *testing.T) {
 			nodes := []MeshMember{
 				{ID: "a", IP: netip.MustParseAddr("10.77.0.1"), Pool: netip.MustParsePrefix("10.77.16.0/24")},
@@ -38,10 +38,39 @@ func TestMeshHandoverReturnDirect(t *testing.T) {
 			if r, ok := m.route("a"); !ok || r.hops != 3 || r.link != b {
 				t.Fatalf("initial route %+v", r)
 			}
+			slow := mode == "slow" || mode == "slow-revoked" || mode == "slow-replaced"
+			if slow {
+				b.meshQUIC = new(meshQUICMetrics)
+				b.meshQUIC.rtt.Store(65000)
+				b.meshQUIC.latestRTT.Store(180000)
+			}
 			a.quality.setDegraded(false)
 			m.rebuildRoutesLocked()
 			if r, ok := m.route("a"); !ok || r.hops != 1 || r.link != a {
 				t.Fatal("direct route not restored")
+			}
+			d := m.drains["a"]
+			if slow {
+				if d.until.Sub(d.at) != meshHandoverTTL || d.left != meshHandoverLimit || !m.validDrainLocked("a", d, d.at.Add(500*time.Millisecond)) || m.validDrainLocked("a", d, d.until) {
+					t.Fatal("bounded slow recovery", d)
+				}
+				m.rebuildRoutesLocked()
+				if m.drains["a"].until != d.until {
+					t.Fatal("rebuild extended drain")
+				}
+				if mode == "slow" {
+					for i := 0; i < meshHandoverLimit; i++ {
+						if !m.takeDrain(b, "b", "a") {
+							t.Fatal("early cap", i)
+						}
+					}
+					if m.takeDrain(b, "b", "a") {
+						t.Fatal("drain cap exceeded")
+					}
+					return
+				}
+			} else if d.until.Sub(d.at) != meshDrainTTL || d.left != meshDrainLimit {
+				t.Fatal("healthy path extended")
 			}
 			src := "10.77.0.1"
 			switch mode {
@@ -57,7 +86,9 @@ func TestMeshHandoverReturnDirect(t *testing.T) {
 				m.links["a"] = makeLink("a")
 				m.links["a"].routePaths = nil
 				m.rebuildRoutesLocked()
-			case "revoked":
+			case "slow-replaced":
+				m.links["a"] = makeLink("a")
+			case "revoked", "slow-revoked":
 				nodes[1].Relay = false
 			case "client":
 				src = "10.77.16.2"

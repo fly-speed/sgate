@@ -414,13 +414,56 @@ func TestMeshBurstFeedbackTail(t *testing.T) {
 				}
 				return
 			}
-			if len(l.probes) != 1 {
+			want := 1
+			if tc.name == "full" {
+				want = 2
+			}
+			if len(l.probes) != want {
 				t.Fatal(len(l.probes))
 			}
 			b := <-l.probes
+			if want == 2 {
+				suffix := <-l.probes
+				if binary.BigEndian.Uint64(suffix[1:]) != 66 || binary.BigEndian.Uint64(suffix[9:]) != 66 {
+					t.Fatal(suffix)
+				}
+			}
 			if binary.BigEndian.Uint64(b[1:]) != tc.first || binary.BigEndian.Uint64(b[9:]) != tc.last {
 				t.Fatal(b)
 			}
 		})
+	}
+}
+
+func TestMeshAdmissionRechecksRepairAge(t *testing.T) {
+	now := time.Now()
+	for _, wait := range []time.Duration{time.Millisecond, 150 * time.Millisecond} {
+		c := new(smallCapture)
+		h := &meshHistory{requests: make(chan meshGap, 4)}
+		m := new(meshQUICMetrics)
+		m.cwnd.Store(65536)
+		l := &overlayLink{conn: c, history: h, meshQUIC: m}
+		reads := 0
+		s := meshSmallSender{clock: func() time.Time {
+			reads++
+			if len(c.frames) != 2 {
+				t.Fatal("checked before admission")
+			}
+			return now.Add(wait)
+		}}
+		p := [][]byte{smallPacket("10.77.1.1", "10.77.2.1")}
+		if _, err := s.send(l, p, now.Add(-900*time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		h.requests <- meshGap{first: 1, last: 1}
+		if _, err := s.send(l, p, now); err != nil {
+			t.Fatal(err)
+		}
+		if reads != 1 || !h.cache[2].when.Equal(now) || !s.saved.Equal(now) {
+			t.Fatal("incorrect clock or history age")
+		}
+		if (len(c.frames) == 3) != (wait < 100*time.Millisecond) || (m.gapExpired.Load() == 1) != (wait > 100*time.Millisecond) {
+			t.Fatal(wait, len(c.frames), m.gapExpired.Load())
+		}
 	}
 }

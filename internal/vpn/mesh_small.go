@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/binary"
 	"time"
+
+	"github.com/quic-go/quic-go"
 )
 
 // Independently negotiated QUIC DATAGRAM type. The sequence identifies
@@ -12,7 +14,8 @@ import (
 const (
 	meshSmallType   = 4
 	meshSmallBase   = 1080
-	meshSmallMax    = 1120 // fits a 1200 byte QUIC packet, including its overhead
+	meshSmallMax    = 1300
+	meshSmallWide   = 1120 // fits a 1200 byte QUIC packet, including its overhead
 	meshSmallHeader = 10   // type, previous packet count, current sequence
 )
 
@@ -20,7 +23,14 @@ const (
 // A wider batch is used only when both endpoints advertised support.
 func (l *overlayLink) smallFrameLimit() int {
 	if l.wideBatch {
-		return meshSmallMax
+		// The ACKed outgoing path probe is directional. Reserve at least
+		// 80 bytes for QUIC framing. Fall back during PTO and after
+		// local size rejection, without changing the receiver capability.
+		if l.pathBatch && l.meshQUIC != nil && l.meshQUIC.mtu.Load() >= meshSmallMax+80 &&
+			l.meshQUIC.consecutivePTO.Load() == 0 && l.meshQUIC.pathFallback.Load() == 0 {
+			return meshSmallMax
+		}
+		return meshSmallWide
 	}
 	return meshSmallBase
 }
@@ -31,13 +41,15 @@ func meshSmallUDP(p []byte) bool {
 }
 
 type meshSmallSender struct {
-	last, saved                   time.Time
+	clock                         func() time.Time
+	last, saved, lastDense        time.Time
 	observedLoss                  int64
 	lostCount, atAck              uint64
 	burst, priority, lastPriority bool
-	lastProgress                  time.Time
+	lastProgress, lastGuard       time.Time
 	lastAck                       uint64
 	streak                        int
+	relayRun                      int
 	seq                           uint64
 	previous                      [meshSmallMax]byte
 	size, count                   int
@@ -45,14 +57,15 @@ type meshSmallSender struct {
 }
 
 // Align busy links to a shared monotonic tick when that costs at most
-// 2 ms of batching. Never extend the per-link latency budget.
+// 1 ms of batching. Never extend the per-link latency budget.
 var meshEpoch = time.Now()
 
 func meshAlignedDelay(elapsed, budget time.Duration) time.Duration {
-	tick := budget
-	remaining := tick - elapsed%tick
-	if remaining >= budget-2*time.Millisecond && remaining <= budget {
-		return remaining
+	// Use the relay grid even when RTT gives each link a different
+	// budget. An RTT change must not move the entire timer grid.
+	offset := (elapsed + budget) % (4 * time.Millisecond)
+	if offset >= 0 && offset <= time.Millisecond && offset <= budget {
+		return budget - offset
 	}
 	return budget
 }
@@ -99,34 +112,63 @@ func (s *meshSmallSender) collect(ctx context.Context, l *overlayLink, dst []*ov
 	}
 	// Only extend dense locally sourced bursts. Keep the original budget
 	// for transit, loss recovery, light traffic and explicit low latency.
-	if !dst[0].transit && s.count >= 2 && now.Sub(s.saved) < 8*time.Millisecond && (l.history == nil || !l.history.busy()) && now.UnixNano()-l.meshQUIC.lastLoss.Load() > int64(time.Second) {
+	if !dst[0].transit && s.count >= 2 && now.Sub(s.saved) < 8*time.Millisecond && (l.history == nil || !l.history.busy()) && l.meshQUIC.denseReady(now) {
 		delay = meshDenseDelay(l.meshQUIC.rtt.Load(), now.Sub(meshEpoch))
 	}
 	timer.Reset(delay)
-	defer timer.Stop()
 	// The producer only wakes us for priority traffic or a full batch.
 	// Ordinary enqueues can proceed without running this goroutine.
 	select {
 	case <-timer.C:
 	case <-l.schedule.wake:
+		timer.Stop()
 	case <-ctx.Done():
+		timer.Stop()
 	}
 	return collectMeshACKBatch(ctx, q, dst, 0, nil)
 }
 
 func (s *meshSmallSender) send(l *overlayLink, packets [][]byte, now time.Time) (int, error) {
+	return s.sendBatch(l, packets, now, false, nil)
+}
+
+// Never derive an ingress session from an IP header. The final frame
+// boundary is only known after any synchronous MTU rejection and rebuild.
+type meshIngress struct {
+	generation uint64
+	transit    bool
+}
+
+func frameIngress(sources []meshIngress, count int) uint64 {
+	if len(sources) < count {
+		return 0
+	}
+	var generation uint64
+	for _, src := range sources[:count] {
+		if src.transit {
+			if src.generation == 0 || generation != 0 && generation != src.generation {
+				return 0
+			}
+			generation = src.generation
+		}
+	}
+	return generation
+}
+
+// classified is true only if route validation checked every accepted packet.
+func (s *meshSmallSender) sendBatch(l *overlayLink, packets [][]byte, now time.Time, classified bool, sources []meshIngress) (int, error) {
 	limit := l.smallFrameLimit()
 	n, size := 0, 0
 	for _, p := range packets {
-		if !meshSmallUDP(p) || size+len(p) > limit-meshSmallHeader {
+		if (!classified && !meshSmallUDP(p)) || size+len(p) > limit-meshSmallHeader {
 			break
 		}
 		n++
 		size += len(p)
 	}
 	m := l.meshQUIC
-	if cap(s.frame) < meshSmallMax {
-		s.frame = make([]byte, meshSmallMax)
+	if cap(s.frame) < limit {
+		s.frame = make([]byte, limit)
 	}
 	f := s.frame[:meshSmallHeader]
 	s.seq++
@@ -137,10 +179,17 @@ func (s *meshSmallSender) send(l *overlayLink, packets [][]byte, now time.Time) 
 	loss := m.lastLoss.Load()
 	age := now.UnixNano() - loss
 	copyPrevious := s.size > 0 && age >= 0 && age < int64(3*time.Second) && now.Sub(s.saved) < 30*time.Millisecond
+	// The first loss on a new route has no loss history. Use spare
+	// payload for a single small priority batch on the following send.
+	// Never add a packet, timer, or head-of-line wait for this guard.
+	guard := !copyPrevious && s.lastPriority && l.history != nil &&
+		s.size > 0 && s.size <= repairLimit && now.Sub(s.saved) < 30*time.Millisecond &&
+		(s.lastGuard.IsZero() || now.Sub(s.lastGuard) >= 100*time.Millisecond) &&
+		m.consecutivePTO.Load() == 0 && !l.history.busy()
 	if copyPrevious && l.history != nil {
 		copyPrevious = !l.history.busy() && s.protectLoss(m, now, loss, age)
 	}
-	if copyPrevious &&
+	if (copyPrevious || guard) &&
 		n+s.count <= reliableBatchPackets && size+s.size <= limit-len(f) && repairRoom(m) {
 		prev := s.previous[:s.size]
 		if l.history != nil {
@@ -156,16 +205,58 @@ func (s *meshSmallSender) send(l *overlayLink, packets [][]byte, now time.Time) 
 		f = append(f, p...)
 	}
 	if err := l.conn.SendDatagram(f); err != nil {
-		return n, err
+		// A peer DATAGRAM cap may be lower than our path estimate. A
+		// synchronous size rejection happened before queue admission.
+		// Rebuild only the fresh prefix, retaining its sequence. The
+		// writer will process the remaining packets in order.
+		if _, tooLarge := err.(*quic.DatagramTooLargeError); !tooLarge || len(f) <= meshSmallWide {
+			return n, err
+		}
+		m.pathFallback.Add(1)
+		f = f[:meshSmallHeader]
+		f[1] = 0
+		offset, n = meshSmallHeader, 0
+		for _, p := range packets {
+			if len(f)+len(p) > meshSmallWide || (!classified && !meshSmallUDP(p)) {
+				break
+			}
+			f = append(f, p...)
+			n++
+		}
+		if n == 0 {
+			return 0, err
+		}
+		if err = l.conn.SendDatagram(f); err != nil {
+			return n, err
+		}
+	}
+	if len(f) > meshSmallWide {
+		m.pathFrames.Add(1)
 	}
 	m.smallFrames.Add(1)
 	m.smallPackets.Add(uint64(n))
 	if f[1] != 0 {
 		m.repairSent.Add(1)
+		if guard {
+			s.lastGuard = now
+			m.priorityCopies.Add(1)
+		}
 	}
 	if l.history != nil {
 		s.frame = l.history.remember(s.seq, f, offset, now)
-		l.history.retry(l, now)
+		l.history.cache[s.seq%meshHistorySize].ingressGeneration = frameIngress(sources, n)
+		// Admission can block behind a full QUIC DATAGRAM queue. Check
+		// recovery deadlines after admission, without rejuvenating the
+		// cached frame or paying for a clock read on a clean idle path.
+		recovery := now
+		if s.clock != nil && (l.history.busy() || loss != 0 && age >= 0 && age < int64(200*time.Millisecond)) {
+			recovery = s.clock()
+			age = recovery.UnixNano() - loss
+		}
+		if loss != 0 && age >= 0 && age < int64(200*time.Millisecond) {
+			l.history.hintBurst(l, s.seq, recovery)
+		}
+		l.history.retry(l, recovery)
 		s.size = len(f) - offset
 	} else {
 		s.size = copy(s.previous[:], f[offset:])
@@ -175,9 +266,12 @@ func (s *meshSmallSender) send(l *overlayLink, packets [][]byte, now time.Time) 
 }
 
 type meshSmallWindow struct {
-	high, checked         uint64
-	checks                [16]meshGapCheck
-	final                 [8]meshGapCheck
+	singleSeq                uint64
+	singleAt                 time.Time
+	high, checked, witnessed uint64
+	checks                   [meshGapSlots]meshGapCheck
+	// A whole initial window may lose both rounds of feedback.
+	final                 [meshGapSlots]meshGapCheck
 	finalHead, finalCount int
 	head, count           int
 	seen                  [256]uint64
@@ -292,11 +386,16 @@ func (b *meshHostBatch) lookupFrom(s *Server, pair uint64, incoming *overlayLink
 		if a := s.cfg.Mesh.addresses; a != nil && a.table.Load() != b.addresses {
 			break
 		}
-		if e.next != nil && (e.next.ctx.Err() != nil || !e.until.IsZero() && !time.Now().Before(e.until)) {
+		if e.next != nil && e.next.ctx.Err() != nil {
 			break
 		}
 		if e.inbound != nil && (incoming != e.inbound || relay != e.relay || !incoming.routing ||
-			incoming.conn.Context().Err() != nil || !e.until.IsZero() && !time.Now().Before(e.until)) {
+			incoming.conn.Context().Err() != nil) {
+			break
+		}
+		// Both directions share the earlier expiry. Check once after both
+		// session checks, including for a locally delivered relay packet.
+		if (e.next != nil || e.inbound != nil) && !e.until.IsZero() && !time.Now().Before(e.until) {
 			break
 		}
 		return e.next, true
@@ -345,12 +444,24 @@ func (b *meshHostBatch) tunHost(s *Server, p []byte) *overlayLink {
 	return route.link
 }
 
+// A scheduler pause can reset collection without ending a burst. Keep
+// its first singleton in the negotiated sequence space for one tail
+// interval. A singleton does not refresh this deadline or wait for a peer.
+func (s *meshSmallSender) protectSingleton() bool {
+	return s.priority || (!s.lastDense.IsZero() && !s.last.Before(s.lastDense) &&
+		s.last.Sub(s.lastDense) <= 40*time.Millisecond)
+}
+
 func (s *meshSmallSender) observe(now time.Time) {
 	if now.Sub(s.last) > 25*time.Millisecond {
 		s.streak = 0
+		s.relayRun = 0
 	}
 	s.last = now
 	s.streak = min(3, s.streak+1)
+	if s.streak == 3 {
+		s.lastDense = now
+	}
 }
 
 // A single loss on a healthy link should not copy every batch for three

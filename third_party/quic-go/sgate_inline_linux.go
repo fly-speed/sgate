@@ -39,11 +39,22 @@ func newInlineWriter(conn sendConn) inlineWrite {
 	}
 	// Reuse the callback and sockaddr. Only the single producer touches
 	// this scratch space; Control pins the descriptor until sendmsg returns.
+	peer, _ := udp.RemoteAddr().(*net.UDPAddr)
 	var dst unix.SockaddrInet4
+	target := &dst
+	if peer != nil {
+		target = nil
+	}
+	// A dedicated mesh dialer has one inline producer. After QUIC
+	// stops using ECT(0), avoid a per-message IP_TOS override and the
+	// resulting route lookup for every connected UDP send. Fallback
+	// writers always specify their mark explicitly on this socket.
+	defaultECN := protocol.ECT0
+	nonRun := 0
 	var data, oob []byte
 	var writeErr error
 	write := func(fd uintptr) {
-		writeErr = meshSendmsg(fd, data, oob, &dst)
+		writeErr = meshSendmsg(fd, data, oob, target)
 	}
 	return func(p []byte, ecn protocol.ECN) (bool, error) {
 		// Keep the initial permission retry on the original path.
@@ -55,10 +66,33 @@ func newInlineWriter(conn sendConn) inlineWrite {
 		if !ok || addr.IP.To4() == nil {
 			return false, nil
 		}
-		dst.Port = addr.Port
-		copy(dst.Addr[:], addr.IP.To4())
+		if peer != nil {
+			if addr.Port != peer.Port || !addr.IP.Equal(peer.IP) {
+				return false, nil
+			}
+		} else {
+			dst.Port = addr.Port
+			copy(dst.Addr[:], addr.IP.To4())
+		}
 		data, oob = p, ai.oob
-		if ecn != protocol.ECNUnsupported {
+		if c.meshECT0 && ecn == protocol.ECNUnsupported {
+			ecn = protocol.ECNNon
+		}
+		if c.meshECT0 && peer != nil && nonRun < 16 {
+			if ecn != protocol.ECNNon {
+				nonRun = 0
+			} else if nonRun++; nonRun == 16 {
+				// Attempt once. A later ECT probe still uses its exact
+				// requested mark, without changing the default again.
+				_ = raw.Control(func(fd uintptr) {
+					tos, err := unix.GetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_TOS)
+					if err == nil && tos == 2 && unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_TOS, 0) == nil {
+						defaultECN = protocol.ECNNon
+					}
+				})
+			}
+		}
+		if ecn != protocol.ECNUnsupported && !(c.meshECT0 && ecn == defaultECN) {
 			oob = appendIPv4ECNMsg(oob, ecn)
 		}
 		err := raw.Control(write)

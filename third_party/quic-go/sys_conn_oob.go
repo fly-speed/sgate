@@ -73,7 +73,8 @@ type oobConn struct {
 	messages []ipv4.Message
 	buffers  [max(batchSize, 32)]*packetBuffer
 
-	cap connCapabilities
+	meshECT0 bool
+	cap      connCapabilities
 }
 
 var _ rawConn = &oobConn{}
@@ -155,6 +156,9 @@ func newConn(c OOBCapablePacketConn, supportsDF bool) (*oobConn, error) {
 			GSO: isGSOEnabled(rawConn),
 			ECN: isECNEnabled(),
 		},
+	}
+	if s, ok := c.(interface{ EnableMeshECT0() bool }); ok && oobConn.cap.ECN && !needsPacketInfo {
+		oobConn.meshECT0 = s.EnableMeshECT0()
 	}
 	for i := 0; i < capacity; i++ {
 		oobConn.messages[i].OOB = make([]byte, oobBufferSize)
@@ -250,6 +254,10 @@ func (c *oobConn) ReadPacket() (receivedPacket, error) {
 
 // WritePacket writes a new packet.
 func (c *oobConn) WritePacket(b []byte, addr net.Addr, packetInfoOOB []byte, gsoSize uint16, ecn protocol.ECN) (int, error) {
+	// Control and fallback sends must not inherit the inline socket mark.
+	if c.meshECT0 && ecn == protocol.ECNUnsupported {
+		ecn = protocol.ECNNon
+	}
 	oob := packetInfoOOB
 	if gsoSize > 0 {
 		if !c.capabilities().GSO {

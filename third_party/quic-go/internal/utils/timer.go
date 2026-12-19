@@ -29,15 +29,17 @@ func (t *Timer) Reset(deadline time.Time) {
 		return
 	}
 
-	// We need to drain the timer if the value from its channel was not read yet.
-	// See https://groups.google.com/forum/#!topic/golang-dev/c9UUfASVPoU
-	if !t.t.Stop() && !t.read {
-		<-t.t.C
-	}
-	if !deadline.IsZero() {
-		t.t.Reset(time.Until(deadline))
+	if deadline.IsZero() {
+		t.StopAndDrain()
+		return
 	}
 
+	// Synchronous Go timers discard stale ticks on Reset. Only the
+	// legacy buffered mode needs a stop and drain before each change.
+	if cap(t.t.C) != 0 && !t.t.Stop() && !t.read {
+		<-t.t.C
+	}
+	t.t.Reset(time.Until(deadline))
 	t.read = false
 	t.deadline = deadline
 }
@@ -59,7 +61,7 @@ func (t *Timer) Stop() {
 // StopAndDrain disarms a running timer before reuse by its sole reader.
 // Drain expired, unread ticks also when using buffered timer channels.
 func (t *Timer) StopAndDrain() {
-	if !t.t.Stop() && !t.read {
+	if !t.t.Stop() && !t.read && cap(t.t.C) != 0 {
 		<-t.t.C
 	}
 	t.read = true

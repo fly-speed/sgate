@@ -415,3 +415,26 @@ func BenchmarkRelayHostDelivery(b *testing.B) {
 		}
 	}
 }
+
+func TestMeshSmallInterleavedRelay(t *testing.T) {
+	s, from, l, packets := relayBatchFixture(t)
+	dev := newMemoryDevice()
+	s.dev = dev
+	l.schedule = &meshSmallSchedule{wake: make(chan struct{}, 1)}
+	host := smallPacket(from.IP.String(), "10.77.4.1")
+	var cache meshHostBatch
+	cache.refresh(s)
+	until := time.Now().Add(time.Second)
+	cache.remember(meshHostPair(host), nil, until)
+	cache.remember(meshHostPair(packets[0]), l, until)
+	s.receiveMeshBatch(from, [][]byte{packets[0], host, packets[0]}, nil, nil, &cache)
+	if len(dev.in) != 1 || len(l.queue) != 2 || !bytes.Equal(<-dev.in, host) {
+		t.Fatalf("host %d relay %d", len(dev.in), len(l.queue))
+	}
+	first, last := <-l.queue, <-l.queue
+	defer overlayPackets.Put(first)
+	defer overlayPackets.Put(last)
+	if first.queuedAt.IsZero() || first.queuedAt != last.queuedAt {
+		t.Fatal("local delivery split the relay burst")
+	}
+}

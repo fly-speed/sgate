@@ -103,7 +103,23 @@ func (p *FrameParser) ParseAckFrame(frameType FrameType, data []byte, encLevel p
 }
 
 func (p *FrameParser) ParseDatagramFrame(frameType FrameType, data []byte, v protocol.Version) (*DatagramFrame, int, error) {
-	f, l, err := parseDatagramFrame(data, frameType, v)
+	return checkDatagram(frameType, data, v, false)
+}
+
+// ParseBorrowedDatagramFrame returns a read-only view valid until packet reuse.
+func (p *FrameParser) ParseBorrowedDatagramFrame(frameType FrameType, data []byte, v protocol.Version) (*DatagramFrame, int, error) {
+	return checkDatagram(frameType, data, v, true)
+}
+
+func checkDatagram(frameType FrameType, data []byte, v protocol.Version, borrow bool) (*DatagramFrame, int, error) {
+	var f *DatagramFrame
+	var l int
+	var err error
+	if borrow {
+		f, l, err = parseBorrowedDatagramFrame(data, frameType, v)
+	} else {
+		f, l, err = parseDatagramFrame(data, frameType, v)
+	}
 	if err != nil {
 		return nil, 0, &qerr.TransportError{
 			ErrorCode:    qerr.FrameEncodingError,

@@ -6,12 +6,49 @@ import "time"
 // continues to update its estimate. Either direction can report an outage,
 // but a peer's alarm is never reflected back as our own.
 type meshStall struct {
+	overflows                           uint64
+	sharedPending                       bool
+	sharedUntil                         time.Time
+	repair                              meshRepairPressure
 	last                                time.Time
 	ack, pto, timedOut, frames, retries uint64
 	burst                               bool
 	previous                            uint64
+	mildBins                            uint8
 	clean                               time.Time
 	tcpReply                            time.Time
+}
+
+// Count only pressure corroborated by peer feedback and time loss.
+// Sampling the existing heartbeat adds no per-packet timer or goroutine.
+type meshRepairPressure struct {
+	blocked, requests, expired, full uint64
+	busy, failed                     uint8
+}
+
+func (p *meshRepairPressure) observe(m *meshQUICMetrics, valid, active, lost bool) bool {
+	if m == nil {
+		*p = meshRepairPressure{}
+		return false
+	}
+	b, r, e, f := m.gapBlocked.Load(), m.gapReceived.Load(), m.gapUncovered.Load(), m.gapFull.Load()
+	prev := *p
+	p.blocked, p.requests, p.expired, p.full = b, r, e, f
+	if !valid || b < prev.blocked || r < prev.requests || e < prev.expired || f < prev.full {
+		p.busy, p.failed = 0, 0
+		return false
+	}
+	p.busy = (prev.busy << 1) & 7
+	p.failed = (prev.failed << 1) & 7
+	if !active || !lost || b-prev.blocked < 8 || r == prev.requests {
+		return false
+	}
+	p.busy |= 1
+	if e > prev.expired || f > prev.full {
+		p.failed |= 1
+	}
+	// At least two of the last three samples, including this one.
+	return p.busy&6 != 0 && p.failed != 0
 }
 
 func (q *meshQuality) edgeCost() int {
@@ -31,7 +68,23 @@ func (q *meshQuality) setDegraded(b bool) {
 }
 
 func (q *meshQuality) sampleStall(now time.Time, m *meshQUICMetrics) bool {
+	return q.sampleLinkStall(now, m, nil, nil)
+}
+
+func (q *meshQuality) sampleLinkStall(now time.Time, m *meshQUICMetrics, net *meshNetwork, link *overlayLink) bool {
 	s := &q.stall
+	// ACK progress only covers admitted packets. An overloaded sender
+	// can still ACK on every heartbeat while dropping new packets. Sample
+	// overflow by session, including queues drained between heartbeats.
+	// This can delay recovery, never trigger a new alarm on its own.
+	pressure := false
+	if link != nil && m != nil {
+		full := link.queueOverflows.Load()
+		pressure = full != s.overflows || len(link.queue) >= meshBacklogThreshold
+		s.overflows = full
+	}
+	pending := s.sharedPending
+	s.sharedPending = false
 	var ack, pto, timedOut, frames, retries uint64
 	var consecutive uint32
 	if m != nil {
@@ -49,12 +102,25 @@ func (q *meshQuality) sampleStall(now time.Time, m *meshQUICMetrics) bool {
 	// Repeated repairs requested by the peer corroborate loss in this
 	// direction. Only then count 10–20% time losses towards the same
 	// two-heartbeat alarm. A single gap, PTO or reorder is insufficient.
-	repairPressure := retries >= s.retries && retries-s.retries >= 3 && losses >= (confirmed+8)/9
+	frequent := retries >= s.retries && retries-s.retries >= 3
+	repairPressure := frequent && losses >= (confirmed+8)/9
 	burst := m != nil && timedOut >= s.timedOut && ack >= s.ack &&
 		losses >= 8 && (losses >= (confirmed+3)/4 || repairPressure) && frames > s.frames
+	valid := elapsed >= 500*time.Millisecond && elapsed <= 2500*time.Millisecond && !s.last.IsZero() && timedOut >= s.timedOut && ack >= s.ack && frames >= s.frames && pto >= s.pto && retries >= s.retries
+	prior := s.repair
+	congested := s.repair.observe(m, valid, frames > s.frames, losses > 0)
+	// A saturated writer can lose a full additional second waiting for
+	// another heartbeat. Require actual time losses, sustained contention
+	// and multiple distinct failures within this same valid sample.
+	if valid && losses >= 8 && s.repair.busy&1 != 0 &&
+		s.repair.blocked-prior.blocked >= 16 && s.repair.requests-prior.requests >= 8 &&
+		s.repair.full-prior.full >= 4 {
+		congested = true
+	}
 	s.last, s.ack, s.pto, s.timedOut, s.frames, s.retries = now, ack, pto, timedOut, frames, retries
-	if elapsed < 500*time.Millisecond || elapsed > 2500*time.Millisecond {
+	if !valid {
 		s.previous = 0
+		s.mildBins = 0
 		s.burst = false
 		s.clean = time.Time{}
 		return false
@@ -68,11 +134,63 @@ func (q *meshQuality) sampleStall(now time.Time, m *meshQUICMetrics) bool {
 	if losses == 0 && confirmed > 4*delta {
 		suspect = 0
 	}
-	severe := burst && s.burst || consecutive >= 4 && !progress || suspect >= 2 && s.previous >= 2 && suspect+s.previous >= 6
+	// With steady ACK progress and less than 5% time loss, require
+	// one additional heartbeat to corroborate a PTO-only alarm.
+	// Never defer a blackhole or two consecutive burst windows.
+	mild := suspect >= 2 && confirmed > 4*delta && consecutive == 0 &&
+		losses > 0 && losses <= (confirmed-1)/19 && !frequent
+	if mild {
+		s.mildBins = min(3, s.mildBins+1)
+	} else {
+		s.mildBins = 0
+	}
+	timeoutAlarm := suspect >= 2 && s.previous >= 2 && suspect+s.previous >= 6
+	stalled := consecutive >= 4 && !progress
+	sustained := burst && s.burst
+	if timeoutAlarm && s.mildBins == 2 && !stalled && !sustained {
+		m.alarmDeferred.Add(1)
+		timeoutAlarm = false
+	}
+	// An isolated cluster crossing a heartbeat boundary may affect the
+	// next hop of the proposed detour too. Confirm once, without publishing
+	// asymmetric local route overrides. A still-impaired next sample wins.
+	// Late gap reports can outlive a shared burst. With healthy ACK
+	// progress, require fresh pressure rather than counting those reports
+	// twice. Still fail closed on stalled delivery or active PTO.
+	if pending && m != nil && (!progress || consecutive != 0 || suspect >= 2 && !mild ||
+		frequent && losses >= 3 && repairPressure) {
+		timeoutAlarm = true
+	}
+	severe := sustained || stalled || timeoutAlarm || congested
 	s.previous, s.burst = suspect, burst
 	if !q.outgoing.Degraded {
+		// The first burst sample precedes a sustained-loss switch by a
+		// heartbeat. Let a quiet writer advertise its tail while the old
+		// reverse route is still selected. No new timer or route change.
+		if burst && !sustained && progress && !pressure && link != nil &&
+			link.multiHop && link.routing && len(link.queue) == 0 {
+			link.prepareSwitch(now)
+		}
 		if !severe {
 			return false
+		}
+		if net != nil && !pending && !now.Before(s.sharedUntil) && !congested && !stalled && consecutive == 0 &&
+			confirmed >= 8 && losses > 0 && losses < confirmed && net.sharedBurstLocked(link, now) {
+			s.sharedPending = true
+			s.sharedUntil = now.Add(15 * time.Second)
+			m.alarmShared.Add(1)
+			m.alarmDeferred.Add(1)
+			return false
+		}
+		switch {
+		case stalled:
+			m.alarmStall.Add(1)
+		case congested:
+			m.alarmRepair.Add(1)
+		case sustained:
+			m.alarmBurst.Add(1)
+		default:
+			m.alarmTimeout.Add(1)
 		}
 		q.setDegraded(true)
 		return true
@@ -82,7 +200,7 @@ func (q *meshQuality) sampleStall(now time.Time, m *meshQUICMetrics) bool {
 	if m == nil {
 		progress = !s.tcpReply.IsZero() && now.Sub(s.tcpReply) <= 6*time.Second
 	}
-	if burst || delta != 0 || consecutive != 0 || !progress {
+	if pressure || congested || burst || delta != 0 || consecutive != 0 || !progress {
 		s.clean = time.Time{}
 		return false
 	}
@@ -98,7 +216,10 @@ func (q *meshQuality) sampleStall(now time.Time, m *meshQUICMetrics) bool {
 
 func (m *meshNetwork) checkStall(l *overlayLink, now time.Time) {
 	m.mu.Lock()
-	changed := m.links[l.meshNext] == l && l.quality.sampleStall(now, l.meshQUIC)
+	changed := m.links[l.meshNext] == l && l.quality.sampleLinkStall(now, l.meshQUIC, m, l)
+	if changed && !l.quality.outgoing.Degraded {
+		l.backlogAlarm.Store(false)
+	}
 	m.mu.Unlock()
 	if changed {
 		m.publishTopology()
@@ -129,4 +250,82 @@ func (m *meshNetwork) restoreStallLocked(id string, l *overlayLink) {
 		l.quality.setDegraded(true)
 	}
 	delete(m.unstable, id)
+}
+
+// Reserve most of the queue for packets generated while the control
+// stream catches up. Never publish routes from a QUIC callback.
+const meshBacklogThreshold = meshTCPDatagramQueueSize / 8
+
+func (l *overlayLink) noteMeshBacklog() {
+	if !l.multiHop || l.meshQUIC == nil || l.meshServer == nil || l.backlogAlarm.Load() {
+		return
+	}
+	// Reordered packets alone cannot wake the watcher. A short
+	// backlog that drains before inspection needs new loss evidence.
+	lost := l.meshQUIC.timeLoss.Load()
+	if lost <= l.backlogLoss.Load() {
+		return
+	}
+	m := l.meshServer.mesh
+	if m == nil || m.routeWake == nil || !meshRecentBurst(l.meshQUIC, time.Now()) || !l.backlogAlarm.CompareAndSwap(false, true) {
+		return
+	}
+	l.backlogLoss.Store(lost)
+	m.backlogPending.Store(true)
+	m.signalRouteWatcher()
+}
+
+// Called by the topology watcher under m.mu. Only an installed session
+// can change its own metric. Leave recovery to the normal clean interval.
+func (m *meshNetwork) markBacklogsLocked(now time.Time) bool {
+	if !m.backlogPending.Swap(false) {
+		return false
+	}
+	changed := false
+	for _, l := range m.links {
+		if !l.backlogAlarm.Load() || l.quality.outgoing.Degraded {
+			continue
+		}
+		if len(l.queue) < meshBacklogThreshold || l.conn.Context().Err() != nil ||
+			!meshRecentBurst(l.meshQUIC, now) || l.meshQUIC.timeLoss.Load() <= l.quality.stall.timedOut {
+			l.backlogAlarm.Store(false)
+			continue
+		}
+		l.quality.setDegraded(true)
+		m.s.cfg.Stats.meshBacklogAlarm.Add(1)
+		changed = true
+	}
+	return changed
+}
+
+// Only called under the mesh lock on a new loss alarm. Require two
+// distinct time-threshold losses on each live alternative, never merely
+// a reordered packet. Unknown or healthy alternatives veto deferral.
+func (m *meshNetwork) sharedBurstLocked(l *overlayLink, now time.Time) bool {
+	if l == nil || !l.multiHop || !l.routing || l.meshQUIC == nil || l.backlogAlarm.Load() || len(l.queue) >= meshBacklogThreshold || l.quality.peer.Degraded || l.ctx == nil || l.ctx.Err() != nil {
+		return false
+	}
+	at := l.meshQUIC.timeLossAt.Load()
+	const span = int64(400 * time.Millisecond)
+	age := now.UnixNano() - at
+	if at == 0 || age < 0 || age > int64(time.Second) {
+		return false
+	}
+	relay := false
+	for id, x := range m.links {
+		if x == l {
+			continue
+		}
+		if x.ctx == nil || x.ctx.Err() != nil || !x.routing || !x.multiHop || x.meshQUIC == nil {
+			return false
+		}
+		last, prev := x.meshQUIC.timeLossAt.Load(), x.meshQUIC.priorTimeLossAt.Load()
+		if prev == 0 || last < prev || last-prev > span || last > now.UnixNano() || last-at > span || at-last > span {
+			return false
+		}
+		if n, ok := m.s.cfg.Mesh.member(id); ok && n.Relay {
+			relay = true
+		}
+	}
+	return relay
 }

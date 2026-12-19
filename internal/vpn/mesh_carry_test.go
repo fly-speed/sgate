@@ -85,6 +85,7 @@ func TestMeshCarryBudget(t *testing.T) {
 			}
 			select {
 			case <-tick:
+			case <-g.ready:
 			case <-time.After(time.Second):
 				t.Fatal("stuck carry")
 			}

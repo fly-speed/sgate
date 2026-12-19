@@ -87,6 +87,10 @@ type appDataReceivedPacketTracker struct {
 	ackQueued   bool // true if we need send a new ACK
 
 	ackElicitingPacketsReceivedSinceLastAck int
+	datagramOnly, firstDatagram             bool
+	piggybacked                             bool
+	reverseRun                              uint8
+	reverseAt                               time.Time
 	ackAlarm                                time.Time
 
 	logger utils.Logger
@@ -105,6 +109,9 @@ func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, 
 	if err := h.receivedPacketTracker.ReceivedPacket(pn, ecn, rcvTime, ackEliciting); err != nil {
 		return err
 	}
+	datagram := h.datagramOnly
+	h.datagramOnly = false
+	inOrder := pn == h.largestObserved+1
 	if pn >= h.largestObserved {
 		h.largestObserved = pn
 		h.largestObservedRcvdTime = rcvTime
@@ -113,6 +120,25 @@ func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, 
 		return nil
 	}
 	h.ackElicitingPacketsReceivedSinceLastAck++
+	if h.ackElicitingPacketsReceivedSinceLastAck == 1 {
+		h.firstDatagram = datagram && inOrder
+	} else if datagram && h.firstDatagram && inOrder &&
+		!h.ackQueued && ecn != protocol.ECNCE && h.ackElicitingPacketsReceivedSinceLastAck == 2 &&
+		h.ackAlarm.After(rcvTime) && h.ackAlarm.Sub(rcvTime) <= h.maxAckDelay-h.minPairSpacing(rcvTime) {
+		// Only spaced, in-order mesh DATAGRAM pairs may wait for a reverse
+		// packet. Never move the first alarm later. A third packet, a gap or
+		// CE immediately takes the normal ACK path.
+		// A reverse packet just carried our ACK. Allow the next pair to
+		// ride the reverse cadence too, bounded by the original deadline.
+		wait := 6 * time.Millisecond
+		if h.piggybacked {
+			wait = 11 * time.Millisecond
+		}
+		if until := rcvTime.Add(wait); until.Before(h.ackAlarm) {
+			h.ackAlarm = until
+		}
+		return nil
+	}
 	isMissing := h.isMissing(pn)
 	if !h.ackQueued && h.shouldQueueACK(pn, ecn, isMissing) {
 		h.ackQueued = true
@@ -210,10 +236,30 @@ func (h *appDataReceivedPacketTracker) GetAckFrame(now time.Time, onlyIfQueued b
 		return nil
 	}
 	ack.DelayTime = max(0, now.Sub(h.largestObservedRcvdTime))
+	h.piggybacked = !onlyIfQueued && !h.ackQueued && h.firstDatagram && h.ackAlarm.After(now)
+	if h.piggybacked {
+		if now.Sub(h.reverseAt) > 30*time.Millisecond || now.Before(h.reverseAt) {
+			h.reverseRun = 0
+		}
+		h.reverseRun = min(2, h.reverseRun+1)
+		h.reverseAt = now
+	} else {
+		h.reverseRun = 0
+	}
 	h.ackQueued = false
 	h.ackAlarm = time.Time{}
 	h.ackElicitingPacketsReceivedSinceLastAck = 0
 	return ack
+}
+
+// Coalesce a closely spaced second mesh DATAGRAM only on sustained
+// bidirectional traffic. A third packet, reordering or CE still queues
+// an immediate ACK, and the original ACK deadline always wins.
+func (h *appDataReceivedPacketTracker) minPairSpacing(now time.Time) time.Duration {
+	if h.reverseRun >= 2 && !now.Before(h.reverseAt) && now.Sub(h.reverseAt) <= 30*time.Millisecond {
+		return 2 * time.Millisecond
+	}
+	return 4 * time.Millisecond
 }
 
 func (h *appDataReceivedPacketTracker) GetAlarmTimeout() time.Time { return h.ackAlarm }

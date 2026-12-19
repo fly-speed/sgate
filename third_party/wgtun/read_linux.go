@@ -13,6 +13,7 @@ import (
 // handles readiness and descriptor lifetime. Never wait for data inside
 // RawSyscall. readOpMu protects this callback's state.
 type pollReader struct {
+	cadence  *tunCadence
 	raw      syscall.RawConn
 	callback func(uintptr) bool
 	buf      []byte
@@ -40,7 +41,12 @@ func (r *pollReader) read(f *os.File, p []byte) (int, error) {
 		return f.Read(p)
 	}
 	r.buf, r.n, r.err = p, 0, nil
-	err := r.raw.Read(r.callback)
+	var err error
+	if r.cadence != nil {
+		err = r.cadence.read(r)
+	} else {
+		err = r.raw.Read(r.callback)
+	}
 	r.buf = nil
 	if err != nil {
 		return 0, err

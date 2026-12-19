@@ -7,12 +7,15 @@ import (
 	"io"
 	"net"
 	"os"
+	"time"
 
 	"golang.org/x/sys/unix"
 	wgtun "sgate/third_party/wgtun"
 )
 
-func OpenTUN(name string) (*TUN, error) {
+func OpenTUN(name string) (*TUN, error)     { return openNamedTUN(name, false) }
+func OpenMeshTUN(name string) (*TUN, error) { return openNamedTUN(name, true) }
+func openNamedTUN(name string, mesh bool) (*TUN, error) {
 	if name == "" {
 		name = "sgate0"
 	}
@@ -21,12 +24,15 @@ func OpenTUN(name string) (*TUN, error) {
 	}
 	// Offload changes only local TUN I/O. The peer still receives normal,
 	// checksummed IP packets, so no wire-protocol negotiation is needed.
-	if dev, err := openLinuxTUN(name, true); err == nil {
+	if dev, err := openLinuxTUN(name, true, mesh); err == nil {
 		return dev, nil
 	}
-	return openLinuxTUN(name, false)
+	if mesh {
+		return openNamedTUN(name, false)
+	}
+	return openLinuxTUN(name, false, false)
 }
-func openLinuxTUN(name string, offload bool) (*TUN, error) {
+func openLinuxTUN(name string, offload, mesh bool) (*TUN, error) {
 	req, err := unix.NewIfreq(name)
 	if err != nil {
 		return nil, err
@@ -44,11 +50,21 @@ func openLinuxTUN(name string, offload bool) (*TUN, error) {
 		unix.Close(fd)
 		return nil, err
 	}
+	var file *os.File
+	if mesh {
+		file = os.NewFile(uintptr(fd), "sgate-mesh-tun")
+	}
 	if err = unix.SetNonblock(fd, true); err != nil {
-		unix.Close(fd)
+		if file != nil {
+			file.Close()
+		} else {
+			unix.Close(fd)
+		}
 		return nil, err
 	}
-	file := os.NewFile(uintptr(fd), "sgate-tun")
+	if file == nil {
+		file = os.NewFile(uintptr(fd), "sgate-tun")
+	}
 	if offload {
 		native, err := wgtun.CreateTUNFromFile(file, 1280)
 		if err != nil {
@@ -62,6 +78,15 @@ func openLinuxTUN(name string, offload bool) (*TUN, error) {
 			}
 		}()
 		backend := newLinuxGSOTUN(native)
+		if mesh {
+			t := native.(*wgtun.NativeTun)
+			if err = t.EnableMeshCadence(); err != nil {
+				native.Close()
+				return nil, err
+			}
+			backend.shortWriter.waitWrite = t.WaitWrite
+			backend.writeFrame = t.WriteFrame
+		}
 		backend.shortWriter.nonblock = true // SetNonblock above, fd owned for life of TUN.
 		return &TUN{name: req.Name(), backend: backend}, nil
 	}
@@ -124,4 +149,29 @@ func (d *TUN) ReadPackets(packets [][]byte) (int, error) {
 		return count, err
 	}
 	return count, readErr
+}
+
+func (d *TUN) meshReadBatched(now time.Time) bool {
+	if backend, ok := d.backend.(*linuxGSOTUN); ok {
+		if dev, ok := backend.native.(*wgtun.NativeTun); ok {
+			return dev.MeshReadBatched(now)
+		}
+	}
+	return false
+}
+
+func (d *TUN) meshBatchHint(now time.Time, local bool) {
+	if backend, ok := d.backend.(*linuxGSOTUN); ok {
+		if dev, ok := backend.native.(*wgtun.NativeTun); ok {
+			dev.MeshBatchHint(now, local)
+		}
+	}
+}
+
+func (d *TUN) meshRelayHint(now time.Time) {
+	if backend, ok := d.backend.(*linuxGSOTUN); ok {
+		if dev, ok := backend.native.(*wgtun.NativeTun); ok {
+			dev.MeshRelayHint(now)
+		}
+	}
 }

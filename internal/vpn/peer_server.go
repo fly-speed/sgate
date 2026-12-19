@@ -40,6 +40,7 @@ type peerMessage struct {
 	ProbeSequence   uint64                    `json:"probe_sequence,omitempty"`
 	ProbeReply      bool                      `json:"probe_reply,omitempty"`
 	MeshMetric      *meshMetric               `json:"mesh_metric,omitempty"`
+	MeshDraining    []string                  `json:"mesh_draining,omitempty"`
 	MeshPathDetails [][]meshHopState          `json:"mesh_path_details,omitempty"`
 	MeshPaths       [][]string                `json:"mesh_paths,omitempty"`
 	MeshVisited     []string                  `json:"mesh_visited,omitempty"`

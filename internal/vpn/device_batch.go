@@ -21,6 +21,7 @@ type devicePacketReader struct {
 	batch    packetBatchDevice
 	buffers  [][]byte
 	pending  error
+	tail     [][]byte
 }
 
 func newDevicePacketReader(dev Device) *devicePacketReader {
@@ -41,7 +42,35 @@ func newDevicePacketReader(dev Device) *devicePacketReader {
 	}
 	return &devicePacketReader{dev: dev, batch: batch, buffers: buffers}
 }
+
+// Match a complete timed TUN drain. Only borrowed slots can be extended
+// without allocating additional full-size packet buffers.
+const meshReadSlots = 24
+
+func (r *devicePacketReader) enableMeshPrefix() {
+	if r.borrowed {
+		r.buffers = make([][]byte, meshReadSlots)
+	}
+}
+
+// The server consumes a validated host prefix before the general path.
+// Keep all other paths (including GSO and client delivery) at their
+// existing limit. Drain any borrowed tail before the next device read
+// or a deferred error invalidates its backing storage.
+func (r *devicePacketReader) limitFallback(p [][]byte) [][]byte {
+	if len(p) > reliableBatchPackets {
+		r.tail = p[reliableBatchPackets:]
+		return p[:reliableBatchPackets:reliableBatchPackets]
+	}
+	return p
+}
+
 func (r *devicePacketReader) read() ([][]byte, error) {
+	if r.tail != nil {
+		p := r.tail
+		r.tail = nil
+		return p, nil
+	}
 	if r.pending != nil {
 		return nil, r.pending
 	}

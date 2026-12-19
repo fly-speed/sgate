@@ -79,3 +79,40 @@ func TestSGATEDatagramDrainNeedsIdleSender(t *testing.T) {
 		})
 	}
 }
+
+func TestSGATEMixedPacketRoom(t *testing.T) {
+	for _, mode := range []string{"retry", "stream", "idle", "fits", "large"} {
+		t.Run(mode, func(t *testing.T) {
+			tp := newTestPacketPacker(t, gomock.NewController(t), protocol.PerspectiveServer)
+			tp.packer.coalesceDatagrams = true
+			tp.framer.EXPECT().HasData().Return(mode == "stream")
+			if mode == "stream" {
+				tp.framer.EXPECT().Append(gomock.Any(), gomock.Any(), protocol.ByteCount(421), gomock.Any(), gomock.Any()).Return(nil, nil, protocol.ByteCount(0))
+			} else if mode != "idle" {
+				tp.retransmissionQueue.addAppData(&wire.PingFrame{})
+			}
+			first, second := 600, 400
+			if mode == "fits" {
+				second = 162
+			}
+			if mode == "large" {
+				first = 950
+			}
+			for _, size := range []int{first, second} {
+				require.NoError(t, tp.datagramQueue.Add(&wire.DatagramFrame{DataLenPresent: true, Data: make([]byte, size)}))
+			}
+			pl := tp.packer.composeNextPacket(1024, false, false, time.Now(), protocol.Version1)
+			require.False(t, pl.drainedDatagrams)
+			if mode == "idle" || mode == "fits" {
+				require.Nil(t, tp.datagramQueue.Peek())
+			} else {
+				require.Len(t, tp.datagramQueue.Peek().Data, second)
+			}
+			if mode == "large" {
+				require.True(t, tp.retransmissionQueue.HasData(protocol.Encryption1RTT))
+			} else if mode != "stream" && mode != "idle" {
+				require.IsType(t, &wire.PingFrame{}, pl.frames[len(pl.frames)-1].Frame)
+			}
+		})
+	}
+}

@@ -157,19 +157,21 @@ func TestMeshReliableRepairRepeatedLoss(t *testing.T) {
 				t.Fatal(err)
 			}
 			consume := func(frames [][]byte) {
-				packets, ok := w.decode(frames[0], 1280, nil, l.meshQUIC)
-				if !ok {
-					t.Fatal("invalid frame")
-				}
-				for _, p := range packets {
-					if seen[p[28]] {
-						t.Fatal("duplicate")
+				for _, frame := range frames {
+					packets, ok := w.decode(frame, 1280, nil, l.meshQUIC)
+					if !ok {
+						t.Fatal("invalid frame")
 					}
-					seen[p[28]] = true
-				}
-				w.feedbackAt(l, now)
-				for len(l.probes) > 0 {
-					due[i+5] = append(due[i+5], <-l.probes)
+					for _, p := range packets {
+						if seen[p[28]] {
+							t.Fatal("duplicate")
+						}
+						seen[p[28]] = true
+					}
+					w.feedbackAt(l, now)
+					for len(l.probes) > 0 {
+						due[i+5] = append(due[i+5], <-l.probes)
+					}
 				}
 			}
 			if i < 20 || i >= 38 {

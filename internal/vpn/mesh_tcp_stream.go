@@ -24,7 +24,7 @@ func meshQUICConfig() *quic.Config {
 	c.InlineSinglePackets = true
 	c.PacketReorderingThreshold = 20
 	c.Tracer = meshQUICTracerProfile(c.UseCubicCongestionControl, c.PacketReorderingThreshold)
-	c.MaxIncomingStreams = 2 + meshLaneCount // control, TCP lanes and negotiated repair stream
+	c.MaxIncomingStreams = 3 + meshLaneCount // control, TCP lanes, repair and sparse streams
 	c.InitialStreamReceiveWindow = 256 << 10
 	c.MaxStreamReceiveWindow = 8 << 20
 	c.InitialConnectionReceiveWindow = 512 << 10

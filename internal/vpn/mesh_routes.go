@@ -204,7 +204,7 @@ func (m *meshNetwork) rebuildRoutesLocked() {
 			}
 			// Keep only freshly validated offers for the current two-hop path.
 			// A withdrawn advertisement or replaced session must never be pinned.
-			if prev != nil && len(path) == 2 && l.multiHop && first < meshMaxCost && cost-first < meshMaxCost && l.quality.peer.Seq > 0 {
+			if prev != nil && len(path) == 2 && l.multiHop && first < meshMaxCost && l.quality.peer.Seq > 0 {
 				if old, ok := prev.routes[dst]; ok && old.link == l && old.hops == 2 && old.next == via.ID && now.Before(old.expires) {
 					if incumbents == nil {
 						incumbents = make(map[string]meshRoute)
@@ -243,7 +243,7 @@ func (m *meshNetwork) rebuildRoutesLocked() {
 	m.updateDrainsLocked(table, now)
 	m.routes.Store(table)
 	if len(m.pendingIP) > 0 {
-		m.signalHandoverLocked()
+		m.signalRouteWatcher()
 	}
 }
 func (m *meshNetwork) route(id string) (meshRoute, bool) {
@@ -286,8 +286,9 @@ func (m *meshNetwork) publishTopology() {
 			paths, details := m.pathAdvertisements(l)
 			m.mu.Lock()
 			metric := l.quality.outgoing
+			tails := m.retiringSourcesLocked(l, time.Now())
 			m.mu.Unlock()
-			_ = l.control(peerMessage{Kind: "mesh-routes-v3", MeshMetric: &metric, MeshPaths: paths, MeshPathDetails: details, MeshNeighborIDs: ids})
+			_ = l.control(peerMessage{Kind: "mesh-routes-v3", MeshMetric: &metric, MeshDraining: tails, MeshPaths: paths, MeshPathDetails: details, MeshNeighborIDs: ids})
 		} else if l.namedRouting {
 			_ = l.control(peerMessage{Kind: "mesh-topology-v2", MeshNeighborIDs: ids})
 		} else if l.routing {
@@ -318,9 +319,10 @@ func (m *meshNetwork) watchTopology(ctx context.Context) {
 		timeout = nil
 		timer.Stop()
 		m.mu.Lock()
+		backlog := m.markBacklogsLocked(time.Now())
 		due := m.nextRelayChangeLocked()
 		m.mu.Unlock()
-		if !due.IsZero() && !time.Now().Before(due) {
+		if backlog || (!due.IsZero() && !time.Now().Before(due)) {
 			m.publishTopology()
 			m.mu.Lock()
 			due = m.nextRelayChangeLocked()
@@ -461,6 +463,17 @@ func (m *meshNetwork) receivePathRouteDetails(l *overlayLink, paths [][]string, 
 	return m.receiveWeightedRoutes(l, paths, details, nil, neighbors...)
 }
 func (m *meshNetwork) receiveWeightedRoutes(l *overlayLink, paths [][]string, details [][]meshHopState, metric *meshMetric, neighbors ...[]string) error {
+	return m.receiveRouteUpdate(l, nil, paths, details, metric, neighbors...)
+}
+func (m *meshNetwork) receiveRouteUpdate(l *overlayLink, tails []string, paths [][]string, details [][]meshHopState, metric *meshMetric, neighbors ...[]string) error {
+	if len(tails) > 63 {
+		return errors.New("too many mesh draining sources")
+	}
+	for i, id := range tails {
+		if len(id) > 253 || !meshProbeIdentity.MatchString(id) || slices.Contains(tails[:i], id) {
+			return errors.New("invalid mesh draining source")
+		}
+	}
 	if !l.multiHop || len(paths) > 63 {
 		return errors.New("invalid multi-hop mesh routes")
 	}
@@ -543,6 +556,7 @@ func (m *meshNetwork) receiveWeightedRoutes(l *overlayLink, paths [][]string, de
 	if len(neighbors) > 0 {
 		l.topologyIDs = append([]string(nil), neighbors[0]...)
 	}
+	m.refreshInboundTailsLocked(l, tails)
 	m.rebuildRoutesLocked()
 	changed := !sameMeshRoutes(old, m.routes.Load())
 	m.mu.Unlock()
@@ -642,8 +656,15 @@ type meshDialFunc func(context.Context, MeshMember, string, *tls.Config, *Stats)
 
 // Independent cost advertisements can briefly disagree about which
 // equal-length path wins. Coalesce small changes on healthy two-hop
-// paths only. Direct paths, withdrawals and large impairments bypass it.
-const meshRelaySettle = 45 * time.Millisecond
+// paths. Withdrawals and large impairments bypass it.
+// The initial cost of either long link can move from 60 to 120 in
+// one update. Wait for the corresponding observation on the other
+// side before installing a transient winner. Bound this below the
+// handover window. Withdrawal and degraded edges bypass settling.
+const (
+	meshRelaySettle      = 100 * time.Millisecond
+	meshRelaySettleDelta = 90
+)
 
 func (m *meshNetwork) settleRelayCostsLocked(table *meshRouteTable, incumbents map[string]meshRoute, now time.Time) {
 	if m.routeWake == nil {
@@ -652,7 +673,18 @@ func (m *meshNetwork) settleRelayCostsLocked(table *meshRouteTable, incumbents m
 	var pending map[string]time.Time
 	for id, old := range incumbents {
 		best := table.routes[id]
-		if best.hops != 2 || best.link == old.link || !best.link.multiHop || best.link.quality.peer.Seq == 0 || old.cost-best.cost > 30 {
+		if best.hops != 2 || best.link == old.link || !best.link.multiHop || best.link.quality.peer.Seq == 0 {
+			continue
+		}
+		// A remote cost alarm can overtake the last aggregate on the
+		// still-connected two-hop path. Only a relay with a healthy first
+		// hop may finish that batch. Never wait through withdrawal or PTO.
+		remoteAlarm := old.cost-old.firstCost == meshMaxCost
+		if remoteAlarm {
+			if !m.s.cfg.Mesh.local().Relay || len(old.observations) != 1 || old.observations[0].State != "connected" || old.link.meshQUIC == nil || old.link.meshQUIC.consecutivePTO.Load() != 0 || old.link.backlogAlarm.Load() || len(old.link.queue) >= meshBacklogThreshold || best.cost >= meshMaxCost {
+				continue
+			}
+		} else if old.cost-best.cost > meshRelaySettleDelta {
 			continue
 		}
 		// Bound the wait per destination even if competing relays alternate.
@@ -660,6 +692,15 @@ func (m *meshNetwork) settleRelayCostsLocked(table *meshRouteTable, incumbents m
 		fresh := due.IsZero()
 		if fresh {
 			due = now.Add(meshRelaySettle)
+		}
+		if remoteAlarm {
+			// Clamp an existing wait too. Repeated updates cannot slide it.
+			if capAt := now.Add(20 * time.Millisecond); due.After(capAt) {
+				due = capAt
+				if !fresh {
+					m.signalRouteWatcher()
+				}
+			}
 		}
 		if !now.Before(due) || !old.expires.After(due) || !best.expires.After(due) {
 			continue
@@ -669,11 +710,87 @@ func (m *meshNetwork) settleRelayCostsLocked(table *meshRouteTable, incumbents m
 		}
 		pending[id] = due
 		if fresh {
-			m.signalHandoverLocked()
+			old.link.prepareSwitch(now)
+			m.signalRouteWatcher()
 		}
 		table.routes[id] = old
 	}
+	// A direct link can become a three-hop detour through the very
+	// neighbor whose last burst is still in flight. Announce the high
+	// cost immediately, but let that burst leave on the old session
+	// before reversing the forwarding direction. No new timer per link.
+	if prior := m.routes.Load(); prior != nil && m.s.cfg.Mesh.local().Relay {
+		for id := range m.links {
+			old := prior.routes[id]
+			if old.hops != 1 {
+				continue
+			}
+			best := table.routes[id]
+			if !m.canFinishDirectLocked(id, old, best, table) {
+				continue
+			}
+			due := m.settling[id]
+			cost := old.link.quality.edgeCost()
+			// An ordinary cost change may reach us before the other edges
+			// of a ring. Keep the authenticated direct session for one
+			// convergence interval, never pin its previously advertised cost.
+			if cost != meshMaxCost {
+				if old.link.quality.peer.Seq == 0 || best.link.quality.peer.Seq == 0 || cost-best.cost > meshRelaySettleDelta {
+					continue
+				}
+				old.cost, old.firstCost = cost, cost
+				if due.IsZero() {
+					due = now.Add(meshRelaySettle)
+				}
+			} else if old.firstCost != meshMaxCost {
+				// A fresh alarm must bypass any pending cost-only wait.
+				continue
+			} else if due.IsZero() {
+				// The detour was learned on this incoming link. Bound the
+				// additional wait to a fraction of its RTT and one batch.
+				rtt := min(best.link.meshQUIC.rtt.Load(), uint64(80000))
+				due = now.Add(16*time.Millisecond + time.Duration(rtt)*time.Microsecond/4)
+				old.link.drainLimit = now.Add(140*time.Millisecond + meshDrainRTTExtra(old.link.meshQUIC))
+			}
+			// Feedback for a lost tail can arrive after the first
+			// publication. Recheck on the existing timer, but never
+			// let subsequent requests slide the absolute upper bound.
+			if deadline := old.link.meshQUIC.burstDeadline.Load(); cost == meshMaxCost && deadline > 0 {
+				end := meshEpoch.Add(time.Duration(deadline) + meshDrainRTTExtra(old.link.meshQUIC))
+				if end.After(old.link.drainLimit) {
+					end = old.link.drainLimit
+				}
+				if end.After(due) {
+					due = end
+				}
+			}
+			if !now.Before(due) || !best.expires.After(due) {
+				continue
+			}
+			if pending == nil {
+				pending = make(map[string]time.Time)
+			}
+			pending[id] = due
+			if m.settling[id].IsZero() {
+				old.link.prepareSwitch(now)
+				m.signalRouteWatcher()
+			}
+			table.routes[id] = old
+		}
+	}
 	m.settling = pending
+}
+
+// Gap feedback includes up to 80 ms of round-trip time. For a
+// confirmed multi-frame gap on a long path, budget the missing part of
+// one RTT before withdrawing the relay advertisement. This never creates
+// a wait without a queued gap or extends the original absolute cap.
+func meshDrainRTTExtra(q *meshQUICMetrics) time.Duration {
+	rtt := q.rtt.Load()
+	if rtt < 150000 || q.acked.Load() <= q.lossACKs.Load() || q.consecutivePTO.Load() != 0 {
+		return 0
+	}
+	return time.Duration(min(rtt-80000, uint64(160000))) * time.Microsecond
 }
 
 func (m *meshNetwork) nextRelayChangeLocked() time.Time {
@@ -684,4 +801,24 @@ func (m *meshNetwork) nextRelayChangeLocked() time.Time {
 		}
 	}
 	return first
+}
+
+// Fail over immediately on loss of the session, backpressure or PTO.
+// Only a currently authorized first hop with a matching two-hop prefix
+// can take part. The same check runs on every route publication.
+func (m *meshNetwork) canFinishDirectLocked(id string, old, best meshRoute, table *meshRouteTable) bool {
+	if best.hops != 3 || len(best.path) != 3 || best.path[2] != id || best.path[0] != best.next ||
+		best.link == nil || !best.link.multiHop || !best.link.routing || best.link.meshQUIC == nil {
+		return false
+	}
+	l := old.link
+	if l == nil || l != m.links[id] || !l.routing || !l.multiHop || l.conn.Context().Err() != nil {
+		return false
+	}
+	if l.meshQUIC == nil || l.meshQUIC.consecutivePTO.Load() != 0 || l.meshQUIC.acked.Load() == 0 ||
+		l.backlogAlarm.Load() || len(l.queue) >= meshBacklogThreshold {
+		return false
+	}
+	first, mid := table.routes[best.next], table.routes[best.path[1]]
+	return first.hops == 1 && first.link == best.link && mid.link == best.link && mid.hops == 2 && slices.Equal(mid.path, best.path[:2])
 }

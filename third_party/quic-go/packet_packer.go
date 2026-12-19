@@ -679,6 +679,13 @@ func (p *packetPacker) composeNextPacket(
 				}
 				break
 			}
+			// Always admit the first fitting DATAGRAM. Under mesh load
+			// don't let additional ones crowd out a pending stream repair
+			// or route update. Leave the deferred frame at the FIFO head.
+			const repairSpace = 256
+			if added && (hasData || hasRetransmission) && maxPayloadSize-pl.length-size < repairSpace {
+				break
+			}
 			pl.frames = append(pl.frames, ackhandler.Frame{Frame: f})
 			pl.length += size
 			f = p.datagramQueue.popAndPeek()

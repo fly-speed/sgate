@@ -15,6 +15,13 @@ func NewMultiplexedConnectionTracer(tracers ...*ConnectionTracer) *ConnectionTra
 		return tracers[0]
 	}
 	return &ConnectionTracer{
+		SentShortHeaderAck: func(only bool) {
+			for _, t := range tracers {
+				if t.SentShortHeaderAck != nil {
+					t.SentShortHeaderAck(only)
+				}
+			}
+		},
 		SentShortHeaderCounts: func(datagrams uint64, blocked uint64) {
 			for _, t := range tracers {
 				if t.SentShortHeaderCounts != nil {

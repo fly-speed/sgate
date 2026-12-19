@@ -357,7 +357,7 @@ func (tun *NativeTun) Write(bufs [][]byte, offset int) (int, error) {
 		}
 	}
 	for _, bufsI := range tun.toWrite {
-		n, err := tun.tunFile.Write(bufs[bufsI][offset:])
+		n, err := tun.WriteFrame(bufs[bufsI][offset:])
 		if errors.Is(err, syscall.EBADFD) {
 			return total, os.ErrClosed
 		}
@@ -373,7 +373,7 @@ func (tun *NativeTun) Write(bufs [][]byte, offset int) (int, error) {
 // handleVirtioRead splits in into bufs, leaving offset bytes at the front of
 // each buffer. It mutates sizes to reflect the size of each element of bufs,
 // and returns the number of packets read.
-func handleVirtioRead(in []byte, bufs [][]byte, sizes []int, offset int) (int, error) {
+func handleVirtioRead(in []byte, bufs [][]byte, sizes []int, offset int, view *[]byte) (int, error) {
 	var hdr virtioNetHdr
 	err := hdr.decode(in)
 	if err != nil {
@@ -392,6 +392,11 @@ func handleVirtioRead(in []byte, bufs [][]byte, sizes []int, offset int) (int, e
 		}
 		if len(in) > len(bufs[0][offset:]) {
 			return 0, fmt.Errorf("read len %d overflows bufs element len %d", len(in), len(bufs[0][offset:]))
+		}
+		if view != nil {
+			*view = in[:len(in):len(in)]
+			sizes[0] = len(in)
+			return 1, nil
 		}
 		n := copy(bufs[0][offset:], in)
 		sizes[0] = n
@@ -450,6 +455,18 @@ func handleVirtioRead(in []byte, bufs [][]byte, sizes []int, offset int) (int, e
 }
 
 func (tun *NativeTun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	return tun.readPackets(bufs, sizes, offset, nil)
+}
+
+// ReadBorrowed is for an exclusive reader. A non-nil view replaces the
+// first output buffer until the next read. GSO splits still use bufs.
+func (tun *NativeTun) ReadBorrowed(bufs [][]byte, sizes []int) (int, []byte, error) {
+	var view []byte
+	n, err := tun.readPackets(bufs, sizes, 0, &view)
+	return n, view, err
+}
+
+func (tun *NativeTun) readPackets(bufs [][]byte, sizes []int, offset int, view *[]byte) (int, error) {
 	tun.readOpMu.Lock()
 	defer tun.readOpMu.Unlock()
 	select {
@@ -460,6 +477,12 @@ func (tun *NativeTun) Read(bufs [][]byte, sizes []int, offset int) (int, error) 
 		if tun.vnetHdr {
 			readInto = tun.readBuff[:]
 		}
+		a := tun.reader.cadence
+		if a != nil && a.pending > 0 {
+			n := a.pending
+			a.pending = 0
+			return handleVirtioRead(readInto[:n], bufs, sizes, offset, view)
+		}
 		n, err := tun.reader.read(tun.tunFile, readInto)
 		if errors.Is(err, syscall.EBADFD) {
 			err = os.ErrClosed
@@ -468,7 +491,13 @@ func (tun *NativeTun) Read(bufs [][]byte, sizes []int, offset int) (int, error) 
 			return 0, err
 		}
 		if tun.vnetHdr {
-			return handleVirtioRead(readInto[:n], bufs, sizes, offset)
+			count, err := handleVirtioRead(readInto[:n], bufs, sizes, offset, view)
+			if err == nil && a != nil && a.active && view != nil && len(bufs) > 1 && len(sizes) > 1 && ordinaryUDP(readInto[:n]) {
+				first := *view
+				*view = nil
+				return a.drain(&tun.reader, readInto, bufs, sizes, first)
+			}
+			return count, err
 		} else {
 			sizes[0] = n
 			return 1, nil
@@ -490,6 +519,10 @@ func (tun *NativeTun) Close() error {
 			}
 		} else if tun.events != nil {
 			close(tun.events)
+		}
+		if a := tun.reader.cadence; a != nil {
+			a.idle.release(true)
+			a.blocked.release(true)
 		}
 		err2 = tun.tunFile.Close()
 	})

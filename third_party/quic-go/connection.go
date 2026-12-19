@@ -155,9 +155,9 @@ type Conn struct {
 	receivedPacketMx     sync.Mutex
 	receivedPackets      ringbuffer.RingBuffer[receivedPacket]
 
-	// closeChan is used to notify the run loop that it should terminate
-	closeChan chan struct{}
-	closeErr  atomic.Pointer[closeError]
+	// Close errors are sticky. Share the send wakeup to avoid another
+	// channel lock on every run loop wait.
+	closeErr atomic.Pointer[closeError]
 
 	ctx                   context.Context
 	ctxCancel             context.CancelCauseFunc
@@ -502,7 +502,7 @@ func (c *Conn) preSetup() {
 	c.framer = newFramer(c.connFlowController)
 	c.receivedPackets.Init(8)
 	c.notifyReceivedPacket = make(chan struct{}, 1)
-	c.closeChan = make(chan struct{}, 1)
+
 	c.sendingScheduled = make(chan struct{}, 1)
 	c.handshakeCompleteChan = make(chan struct{})
 
@@ -556,11 +556,8 @@ runLoop:
 			c.setCloseError(&closeError{err: &qerr.TransportError{ErrorCode: InternalError}})
 			break runLoop
 		}
-		// Close immediately if requested
-		select {
-		case <-c.closeChan:
+		if c.closeErr.Load() != nil {
 			break runLoop
-		default:
 		}
 
 		// 1st: handle undecryptable packets, if any.
@@ -585,17 +582,30 @@ runLoop:
 			}
 		}
 
-		// 2nd: receive packets.
-		processed, err := c.handlePackets() // don't check receivedPackets.Len() in the run loop to avoid locking the mutex
-		if err != nil {
-			c.setCloseError(&closeError{err: err})
-			break runLoop
+		// The sole reader consumes the buffered empty-to-nonempty signal.
+		// A concurrent arrival after this check wakes the blocking select
+		// below. Partial drains rearm the signal before returning. Avoid
+		// taking the packet mutex on every send-only turn of a mesh link.
+		var processed bool
+		if !c.config.CoalesceDatagrams || !c.handshakeConfirmed || len(c.notifyReceivedPacket) != 0 {
+			var err error
+			processed, err = c.handlePackets()
+			if err != nil {
+				c.setCloseError(&closeError{err: err})
+				break runLoop
+			}
 		}
 
 		// We don't need to wait for new events if:
 		// * we processed packets: we probably need to send an ACK, and potentially more data
 		// * the pacer allows us to send more packets immediately
 		shouldProceedImmediately := sendQueueAvailable == nil && (processed || c.pacingDeadline.Equal(deadlineSendImmediately))
+		// A mesh writer can publish work during the receive pass. Skip
+		// timer reprogramming and parking in that case. The normal send
+		// pass consumes the signal after checking loss and close deadlines.
+		if !shouldProceedImmediately && sendQueueAvailable == nil && c.config.CoalesceDatagrams && len(c.sendingScheduled) > 0 {
+			shouldProceedImmediately = true
+		}
 		if !shouldProceedImmediately {
 			// Only arm the timer before blocking. A ready receive burst
 			// can change ACK, loss and pacing deadlines in the same turn.
@@ -607,11 +617,12 @@ runLoop:
 			// * send queue available
 			// * received packets
 			select {
-			case <-c.closeChan:
-				break runLoop
 			case <-c.timer.Chan():
 				c.timer.SetRead()
 			case <-c.sendingScheduled:
+				if c.closeErr.Load() != nil {
+					break runLoop
+				}
 			case <-sendQueueAvailable:
 			case <-c.notifyReceivedPacket:
 				wasProcessed, err := c.handlePackets()
@@ -683,6 +694,10 @@ runLoop:
 		select {
 		case <-c.sendingScheduled:
 		default:
+		}
+		// The nonblocking drain may have consumed a concurrent close.
+		if c.closeErr.Load() != nil {
+			break runLoop
 		}
 		if err := c.triggerSending(now); err != nil {
 			c.setCloseError(&closeError{err: err})
@@ -1451,6 +1466,7 @@ func (c *Conn) handleFrames(
 	handshakeWasComplete := c.handshakeComplete
 	var handleErr error
 	var skipHandling bool
+	datagramOnly := true
 
 	for len(data) > 0 {
 		frameType, l, err := c.frameParser.ParseType(data, encLevel)
@@ -1466,6 +1482,7 @@ func (c *Conn) handleFrames(
 
 		if ackhandler.IsFrameTypeAckEliciting(frameType) {
 			isAckEliciting = true
+			datagramOnly = datagramOnly && frameType.IsDatagramFrameType()
 		}
 		if !wire.IsProbingFrameType(frameType) {
 			isNonProbing = true
@@ -1506,7 +1523,7 @@ func (c *Conn) handleFrames(
 			}
 			handleErr = c.handleAckFrame(ackFrame, encLevel, rcvTime)
 		} else if frameType.IsDatagramFrameType() {
-			datagramFrame, l, err := c.frameParser.ParseDatagramFrame(frameType, data, c.version)
+			datagramFrame, l, err := c.frameParser.ParseBorrowedDatagramFrame(frameType, data, c.version)
 			if err != nil {
 				return false, false, nil, err
 			}
@@ -1555,6 +1572,10 @@ func (c *Conn) handleFrames(
 		if handleErr != nil {
 			return false, false, nil, handleErr
 		}
+	}
+
+	if encLevel == protocol.Encryption1RTT && c.handshakeConfirmed && c.config != nil && c.config.CoalesceDatagrams && isAckEliciting {
+		ackhandler.SetDatagramOnly(c.receivedPacketHandler, datagramOnly)
 	}
 
 	// Handle completion of the handshake after processing all the frames.
@@ -1806,16 +1827,14 @@ func (c *Conn) handleDatagramFrame(f *wire.DatagramFrame) error {
 			ErrorMessage: "DATAGRAM frame too large",
 		}
 	}
-	c.datagramQueue.HandleDatagramFrame(f)
+	c.datagramQueue.dispatchDatagram(f.Data, true)
 	return nil
 }
 
 func (c *Conn) setCloseError(e *closeError) {
 	c.closeErr.CompareAndSwap(nil, e)
-	select {
-	case c.closeChan <- struct{}{}:
-	default:
-	}
+	// Publish before waking. A full channel already covers this close.
+	c.scheduleSending()
 }
 
 // closeLocal closes the connection and send a CONNECTION_CLOSE containing the error
@@ -2199,7 +2218,10 @@ func (c *Conn) sendPacketsWithoutGSO(now time.Time) error {
 
 		c.sendQueue.Send(buf, 0, ecn)
 
-		if c.sendQueue.WouldBlock() {
+		// The packer reports drained only for the final mesh DATAGRAM
+		// with no pending stream or retransmission. New work independently
+		// schedules a send pass, which checks the pacer before packing.
+		if drained || c.sendQueue.WouldBlock() {
 			return nil
 		}
 		sendMode := c.sentPacketHandler.SendMode(now)
@@ -2207,7 +2229,7 @@ func (c *Conn) sendPacketsWithoutGSO(now time.Time) error {
 			c.resetPacingDeadline()
 			return nil
 		}
-		if drained || sendMode != ackhandler.SendAny {
+		if sendMode != ackhandler.SendAny {
 			return nil
 		}
 		// Prioritize receiving of packets over sending out more packets.
@@ -2240,14 +2262,19 @@ func (c *Conn) sendPacketsWithGSO(now time.Time) error {
 			dontSendMore = true
 		}
 
-		if !dontSendMore {
-			sendMode := c.sentPacketHandler.SendMode(now)
-			if sendMode == ackhandler.SendPacingLimited {
-				c.resetPacingDeadline()
-			}
-			if drained || sendMode != ackhandler.SendAny {
-				dontSendMore = true
-			}
+		// Submit the final buffer, including any earlier GSO segments,
+		// without arming a pacing alarm for an empty queue.
+		if drained || dontSendMore {
+			c.sendQueue.Send(buf, uint16(maxSize), ecn)
+			return nil
+		}
+		sendMode := c.sentPacketHandler.SendMode(now)
+		if sendMode == ackhandler.SendPacingLimited {
+			c.resetPacingDeadline()
+		}
+		if sendMode != ackhandler.SendAny {
+			c.sendQueue.Send(buf, uint16(maxSize), ecn)
+			return nil
 		}
 
 		// Don't send more packets in this batch if they require a different ECN marking than the previous ones.
@@ -2258,15 +2285,12 @@ func (c *Conn) sendPacketsWithGSO(now time.Time) error {
 		// 2. The last packet appended was a full-size packet
 		// 3. The next packet will have the same ECN marking
 		// 4. We still have enough space for another full-size packet in the buffer
-		if !dontSendMore && size == maxSize && nextECN == ecn && buf.Len()+maxSize <= buf.Cap() {
+		if size == maxSize && nextECN == ecn && buf.Len()+maxSize <= buf.Cap() {
 			continue
 		}
 
 		c.sendQueue.Send(buf, uint16(maxSize), ecn)
 
-		if dontSendMore {
-			return nil
-		}
 		if c.sendQueue.WouldBlock() {
 			return nil
 		}
@@ -2751,4 +2775,20 @@ func (c *Conn) NextConnection(ctx context.Context) (*Conn, error) {
 // connection ID length), and the size of the encryption tag.
 func estimateMaxPayloadSize(mtu protocol.ByteCount) protocol.ByteCount {
 	return mtu - 1 /* type byte */ - 20 /* maximum connection ID length */ - 16 /* tag size */
+}
+
+// SetDatagramHandoff installs a nonblocking consumer for a sole
+// waiting reader. The hook must not retain or mutate the borrowed slice.
+// Returning false leaves normal queueing unchanged. The hook
+// must not wait for readiness or call connection methods. Pass nil to remove.
+func (c *Conn) SetDatagramHandoff(hook func([]byte) bool) {
+	q := c.datagramQueue
+	if q == nil {
+		return
+	}
+	q.rcvMx.Lock()
+	q.dispatchMu.Lock()
+	q.tryDispatch = hook
+	q.dispatchMu.Unlock()
+	q.rcvMx.Unlock()
 }

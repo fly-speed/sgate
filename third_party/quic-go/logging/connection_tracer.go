@@ -10,6 +10,7 @@ import (
 // A ConnectionTracer records events.
 type ConnectionTracer struct {
 	// Optional aggregate counters avoid constructing packet logs and cloning ACK ranges.
+	SentShortHeaderAck               func(only bool)
 	SentShortHeaderCounts            func(datagrams, blocked uint64)
 	ReceivedShortHeaderCE            func(ce uint64)
 	StartedConnection                func(local, remote net.Addr, srcConnID, destConnID ConnectionID)

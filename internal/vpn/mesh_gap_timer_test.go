@@ -272,3 +272,70 @@ func TestMeshTailTimerCoalesces(t *testing.T) {
 		t.Fatal("fast repair postponed")
 	}
 }
+
+func TestMeshExhaustedFeedbackWake(t *testing.T) {
+	var r meshIdleRepair
+	defer r.stop()
+	h := &meshHistory{pending: meshGap{1, 2}, requests: make(chan meshGap, 1)}
+	h.cache[1].when = time.Now()
+	h.cache[2].seq = 2 + meshHistorySize
+	if r.next(h) != h.requests || r.tick != nil || h.busy() {
+		t.Fatal("wake for exhausted feedback")
+	}
+	h.pending = meshGap{1, 3}
+	h.cache[3].seq = 3
+	if r.next(h) != nil || r.tick == nil || h.pending.first != 3 {
+		t.Fatal("lost live suffix")
+	}
+}
+
+func TestMeshTailTimerDenseBurst(t *testing.T) {
+	for _, gap := range []time.Duration{8 * time.Millisecond, 11 * time.Millisecond} {
+		var r meshIdleRepair
+		now := time.Now()
+		s := meshSmallSender{streak: 4}
+		arms := 0
+		for i := 0; i < 120; i++ {
+			s.saved = now.Add(time.Duration(i) * gap)
+			last := r.tailArmed
+			r.sent(&s)
+			if last != r.tailArmed {
+				arms++
+			}
+			if !r.tail.Equal(s.saved.Add(40*time.Millisecond)) || s.saved.Sub(r.tailArmed) > 24*time.Millisecond {
+				t.Fatal("wrong logical or physical deadline")
+			}
+		}
+		t.Logf("gap=%s arms=%d for 120 batches", gap, arms)
+		if gap == 8*time.Millisecond && arms != 30 || gap == 11*time.Millisecond && arms != 60 {
+			t.Errorf("unexpected reset count %d", arms)
+		}
+		r.stop()
+	}
+}
+
+func TestMeshDeferredExhaustedFeedbackWake(t *testing.T) {
+	for _, live := range []bool{false, true} {
+		var r meshIdleRepair
+		defer r.stop()
+		h := newMeshHistory(new(meshQUICMetrics))
+		h.pending = meshGap{1, 1}
+		h.deferredGap = meshGap{3, 4}
+		h.deferredTail[0] = meshGap{7, 8}
+		h.deferredTail[1] = meshGap{10, 10}
+		for _, i := range []uint64{1, 3, 4, 7, 8, 10} {
+			h.cache[i].seq = i + meshHistorySize
+		}
+		if live {
+			h.cache[8].seq = 8
+		}
+		next := r.next(h)
+		if live {
+			if next != nil || h.pending != (meshGap{8, 8}) || h.deferredGap.first != 10 || !r.fast || r.tick == nil {
+				t.Fatal("lost live deferred suffix", h.pending)
+			}
+		} else if next != h.requests || r.tick != nil || r.waiting != nil || h.busy() {
+			t.Fatal("unnecessary wake", h.pending)
+		}
+	}
+}

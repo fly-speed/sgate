@@ -19,10 +19,12 @@ type datagramQueue struct {
 	sendQueue ringbuffer.RingBuffer[*wire.DatagramFrame]
 	sendWait  *sync.Cond // created only when the queue first fills
 
-	rcvMx    sync.Mutex
-	readers  int // includes readers between unlock and select
-	rcvQueue [][]byte
-	rcvd     chan struct{} // used to notify Receive that a new datagram was received
+	rcvMx       sync.Mutex
+	dispatchMu  sync.Mutex // unregister waits for an in-flight hook
+	tryDispatch func([]byte) bool
+	readers     int // includes readers between unlock and select
+	rcvQueue    [][]byte
+	rcvd        chan struct{} // used to notify Receive that a new datagram was received
 
 	closeErr error
 	closed   chan struct{}
@@ -97,21 +99,37 @@ func (h *datagramQueue) popAndPeek() *wire.DatagramFrame {
 	return h.sendQueue.PeekFront()
 }
 
-// HandleDatagramFrame takes ownership of the payload. ParseDatagramFrame
-// already made an independent copy, and tracing retains only its length.
-// Never pass memory borrowed from the packet buffer here.
+// HandleDatagramFrame consumes an independently owned payload.
 func (h *datagramQueue) HandleDatagramFrame(f *wire.DatagramFrame) {
-	data := f.Data
+	h.dispatchDatagram(f.Data, false)
+}
+
+func (h *datagramQueue) dispatchDatagram(data []byte, borrowed bool) {
 	var queued bool
 	h.rcvMx.Lock()
+	// Only the connection loop produces frames. Leave the queue unlocked
+	// during a bounded handoff. A rejected frame is still the next enqueue.
+	if hook := h.tryDispatch; hook != nil && h.readers == 1 && len(h.rcvQueue) == 0 {
+		h.dispatchMu.Lock()
+		h.rcvMx.Unlock()
+		accepted := hook(data)
+		h.dispatchMu.Unlock()
+		if accepted {
+			return
+		}
+		h.rcvMx.Lock()
+	}
 	if len(h.rcvQueue) < maxDatagramRcvQueueLen {
+		if borrowed {
+			data = append([]byte{}, data...)
+		}
 		h.rcvQueue = append(h.rcvQueue, data)
 		queued = true
 		h.notifyReaderLocked()
 	}
 	h.rcvMx.Unlock()
 	if !queued && h.logger.Debug() {
-		h.logger.Debugf("Discarding received DATAGRAM frame (%d bytes payload)", len(f.Data))
+		h.logger.Debugf("Discarding received DATAGRAM frame (%d bytes payload)", len(data))
 	}
 }
 
