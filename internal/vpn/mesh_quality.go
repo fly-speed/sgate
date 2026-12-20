@@ -47,6 +47,7 @@ type meshMetric struct {
 	Cost     int    `json:"cost"`
 }
 type meshQuality struct {
+	sparse                  meshSparseWindow
 	handoverUntil           time.Time
 	provenUntil             time.Time
 	provenScore             int
@@ -134,6 +135,7 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 	tx := l.trafficTX.Load()
 	v := MeshQualitySnapshot{AvailableKiB: -1, LossBP: -1, TXKiB: int(float64(tx-q.tx) / elapsed.Seconds() / 1024)}
 	q.tx, q.last = tx, now
+	sparse := -1
 	if m := l.meshQUIC; m != nil {
 		rtt := m.rtt.Load()
 		if rtt > 0 {
@@ -145,6 +147,9 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 		sent, lost := m.sent.Load(), m.lost.Load()
 		if n := sent - q.sent; n >= 64 {
 			v.LossBP = int(min(10000, (lost-q.lost)*10000/n))
+		}
+		if l.adaptive && sent >= q.sent && lost >= q.lost {
+			sparse = q.sparse.sample(now, sent-q.sent, lost-q.lost)
 		}
 		q.sent, q.lost = sent, lost
 	} else if q.probeRTT > 0 {
@@ -160,6 +165,9 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 				v.LossBP = int(min(10000, (s.lost-q.tcp.lost)*10000/(s.sent-q.tcp.sent)))
 			}
 		}
+		if !q.tcp.at.IsZero() && s.sent >= q.tcp.sent && s.lost >= q.tcp.lost {
+			sparse = q.sparse.sample(now, s.sent-q.tcp.sent, s.lost-q.tcp.lost)
+		}
 		q.tcp = s
 	}
 	if v.RTTMS == 0 {
@@ -173,6 +181,9 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 		}
 	}
 	q.local = v
+	if v.RTTMS >= 100 && sparse >= 0 {
+		v.LossBP = sparse
+	}
 	q.outgoing.Seq++
 	q.outgoing.Score = v.score()
 	if l.adaptive && (l.wire == "tcp" || l.wire == "quic") {
@@ -194,14 +205,16 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 	q.outgoing.Cost = meshEdgeCost(q.outgoing.Cost)
 	if owner && now.Sub(q.received) < meshTopologyTTL {
 		score := max(q.outgoing.Score, q.peer.Score)
-		// Relay links start with placeholder costs. Do not demote an
-		// active, healthy long-haul TCP link before their first sample
-		// series has propagated. Withdrawal and stall alarms bypass this.
-		if l.adaptive && l.wire == "tcp" && q.changed.IsZero() && now.Sub(l.started) < 25*time.Second && score >= 130 && (now.Before(q.provenUntil) || now.Before(q.fastUntil)) {
-			q.streak = 0
-		} else {
-			q.observe(score, now)
+		if l.wire == "tcp" && now.Sub(l.started) < 30*time.Second {
+			if q.deferInitialRise(score) {
+				q.streak = 0
+				return
+			}
+			if l.adaptive && now.Sub(q.received) < 10*time.Second {
+				score = q.warmScore(score, now)
+			}
 		}
+		q.observe(score, now)
 	} else {
 		q.streak = 0
 	}
