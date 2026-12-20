@@ -220,6 +220,8 @@ func TestMeshDirectDrainBeforeDetour(t *testing.T) {
 }
 
 func TestMeshDirectCostSettle(t *testing.T) {
+	// Keep the direct edge 30 above a three-hop route, including both relays.
+	const directPrice = 3*meshDefaultCost + 2*meshTransitCost + 30
 	for _, mode := range []string{"recover", "deadline", "alarm", "pto", "backlog", "large", "revoke", "withdraw", "replace", "closed"} {
 		t.Run(mode, func(t *testing.T) {
 			members := []MeshMember{{ID: "a"}, {ID: "b", Relay: true}, {ID: "c", Relay: true}, {ID: "d", Relay: true}}
@@ -242,14 +244,19 @@ func TestMeshDirectCostSettle(t *testing.T) {
 			a, c := link("a"), link("c")
 			c.routePaths = [][]string{{"c", "d"}, {"c", "d", "a"}}
 			m.rebuildRoutesLocked()
-			a.quality.outgoing.Cost = 210
+			a.quality.outgoing.Cost = directPrice - 2*meshTransitCost
+			m.rebuildRoutesLocked()
+			if r, ok := m.route("a"); !ok || r.link != a || !m.nextRelayChangeLocked().IsZero() {
+				t.Fatal("ignored relay costs")
+			}
+			a.quality.outgoing.Cost = directPrice
 			start := time.Now()
 			m.rebuildRoutesLocked()
 			due := m.nextRelayChangeLocked()
 			if due.Before(start.Add(meshRelaySettle)) || due.After(time.Now().Add(meshRelaySettle)) || len(m.routeWake) != 1 {
 				t.Fatal("deadline", due)
 			}
-			if r, ok := m.route("a"); !ok || r.link != a || r.cost != 210 || r.firstCost != 210 {
+			if r, ok := m.route("a"); !ok || r.link != a || r.cost != directPrice || r.firstCost != directPrice {
 				t.Fatal("incorrect incumbent", r)
 			}
 			m.rebuildRoutesLocked()
@@ -270,7 +277,7 @@ func TestMeshDirectCostSettle(t *testing.T) {
 			case "backlog":
 				a.backlogAlarm.Store(true)
 			case "large":
-				a.quality.outgoing.Cost = 300
+				a.quality.outgoing.Cost = directPrice + 90
 			case "revoke":
 				members[2].Relay = false
 				want = a
@@ -278,7 +285,7 @@ func TestMeshDirectCostSettle(t *testing.T) {
 				c.routePaths = c.routePaths[:1]
 				want = a
 			case "replace":
-				link("a").quality.outgoing.Cost = 210
+				link("a").quality.outgoing.Cost = directPrice
 			case "closed":
 				a.conn.CloseWithError(0, "test")
 			}

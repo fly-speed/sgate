@@ -1,6 +1,9 @@
 package vpn
 
-import "time"
+import (
+	"log"
+	"time"
+)
 
 // Positive additive weights keep shortest subpaths consistent. An unmeasured
 // edge costs the same as a 30 ms link. Never trust an advertised zero cost.
@@ -41,32 +44,38 @@ func (v MeshQualitySnapshot) score() int {
 // direction. Sequence numbers prevent concurrent topology refreshes from
 // reverting it. Link replacement starts a new independent sequence.
 type meshMetric struct {
+	Lossy    bool   `json:"lossy,omitempty"`
 	Degraded bool   `json:"degraded,omitempty"`
 	Seq      uint64 `json:"seq"`
 	Score    int    `json:"score"`
 	Cost     int    `json:"cost"`
 }
 type meshQuality struct {
-	sparse                  meshSparseWindow
-	handoverUntil           time.Time
-	provenUntil             time.Time
-	provenScore             int
-	stall                   meshStall
-	tcp                     meshSample
-	bulkSocket              *recordConnection
-	bulkSample              meshSample
-	rx                      uint64
-	fastUntil               time.Time
-	local                   MeshQualitySnapshot
-	outgoing, peer          meshMetric
-	received, last, changed time.Time
-	sent, lost, tx          uint64
-	probe                   time.Time
-	probeID                 uint64
-	probeRTT                time.Duration
-	candidate, streak       int
-	confirmedRise           int
-	wanSpike                int
+	cleanBulkUntil              time.Time
+	host                        meshHostPolicy
+	sparse                      meshSparseWindow
+	handoverUntil               time.Time
+	provenUntil                 time.Time
+	provenScore                 int
+	stall                       meshStall
+	tcp                         meshSample
+	bulkSocket                  *recordConnection
+	bulkSample                  meshSample
+	bulkDeep                    bool
+	bulkLow                     int
+	reportedFull, reportedWrite uint64
+	rx                          uint64
+	fastUntil                   time.Time
+	local                       MeshQualitySnapshot
+	outgoing, peer              meshMetric
+	received, last, changed     time.Time
+	sent, lost, tx              uint64
+	probe                       time.Time
+	probeID                     uint64
+	probeRTT                    time.Duration
+	candidate, streak           int
+	confirmedRise               int
+	wanSpike                    int
 }
 
 func (q *meshQuality) observe(v int, now time.Time) {
@@ -105,7 +114,7 @@ func (q *meshQuality) observe(v int, now time.Time) {
 		// lock in an unconfirmed detour for the entire cooldown.
 		// Startup TCP_INFO includes handshake retransmissions. Require
 		// the first cost rise to be supported by all three samples too.
-		if v > old && (now.Before(q.fastUntil) || q.changed.IsZero() && !q.tcp.at.IsZero()) {
+		if v > old && (now.Before(q.fastUntil) || !q.tcp.at.IsZero() && (q.changed.IsZero() || q.tcp.rtt >= 100*time.Millisecond)) {
 			q.outgoing.Cost = q.confirmedRise
 		}
 		q.changed = now
@@ -174,12 +183,32 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 		q.tcp = s
 		// After splitting the stream, control retransmits no longer measure
 		// the download. Use a full interval on the same data socket only.
-		data := l.bulk.Load()
+		data := l.activeBulk()
 		var sample meshSample
 		if data != nil {
 			sample = meshTCPSample(data, now)
 		}
+		prev := q.bulkSample
 		if loss, ok := q.bulkLoss(data, sample); ok {
+			q.noteBulkDelivery(prev, sample, loss)
+			// Only the separately authenticated data socket is adjustable.
+			// A slow stream cannot drain a large buffer in a useful time.
+			// Keep outstanding bytes through several RTOs on a lossy WAN.
+			// A new socket starts with the normal blackhole budget.
+			lossy := sample.rtt >= 100*time.Millisecond && (loss >= 500 || data.bulkLossy.Load() && loss >= 200)
+			if data.bulkLossy.Swap(lossy) != lossy {
+				meshBulkTimeout(data.raw, lossy)
+			}
+			deep := meshBulkHeadroom(q.bulkDeep, loss, sample.rtt, v.TXKiB)
+			q.bulkDeep = deep
+			low := meshBulkBudget(deep, lossy, prev, sample)
+			if low != q.bulkLow && setTCPNotSentLowat(data.raw, low) == nil {
+				q.bulkLow = low
+			}
+			// Dense loss-free delivery supersedes a sparse control estimate.
+			if sample.rtt >= 100*time.Millisecond && loss < 50 && v.TXKiB >= 2048 && q.host.window >= 192 {
+				q.host.good = max(q.host.good, 3)
+			}
 			v.LossBP = loss
 			sparse = -1
 		}
@@ -195,6 +224,9 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 		}
 	}
 	q.local = v
+	if l.adaptive && l.wire == "tcp" {
+		q.host.observe(v.RTTMS, q.hostLoss(now, max(v.LossBP, sparse)), now)
+	}
 	if v.RTTMS >= 100 && sparse >= 0 {
 		v.LossBP = sparse
 		// Sparse keepalive loss can be counted in four overlapping windows.
@@ -204,6 +236,7 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 			v.LossBP = min(v.LossBP, 80)
 		}
 	}
+	q.outgoing.Lossy = q.host.window >= 192
 	q.outgoing.Seq++
 	q.outgoing.Score = v.score()
 	if l.adaptive && (l.wire == "tcp" || l.wire == "quic") {
@@ -220,6 +253,11 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 		q.outgoing.Score = q.capacityScore(v, rate, now)
 		if l.wire == "tcp" {
 			q.outgoing.Score = q.tcpStartupScore(v, q.outgoing.Score, rate, now)
+			// Repaired throughput can mask persistent retransmissions. Don't
+			// sell a lossy WAN as cheaper than its propagation cost.
+			if q.host.window >= 192 {
+				q.outgoing.Score = q.wanDeliveryScore(q.outgoing.Score, rate, now)
+			}
 		}
 	}
 	q.outgoing.Cost = meshEdgeCost(q.outgoing.Cost)
@@ -244,6 +282,9 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 				return
 			}
 			score = q.responsiveTCPScore(score, now)
+			if q.host.window >= 192 || q.peer.Lossy {
+				score = max(score, q.outgoing.Score, q.peer.Score)
+			}
 		}
 		q.observe(score, now)
 	} else {
@@ -252,18 +293,41 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 }
 
 func (m *meshNetwork) refreshQuality(now time.Time) {
+	type pressure struct {
+		id                        string
+		peak, full, drops, clamps uint64
+		depth, limit, low, loss   int
+	}
+	var events []pressure
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	for id, l := range m.links {
 		if !l.multiHop {
 			continue
 		}
 		l.measureQuality(now, m.s.cfg.Mesh.ID < id)
+		if l.bulkCapable {
+			q := &l.quality
+			// A short loss burst on a fast WAN must not cut its BDP.
+			// Keep the previous decision through sparse socket replacements.
+			if q.bulkSample.rtt >= 100*time.Millisecond && q.local.LossBP >= 0 {
+				l.bulkImpaired.Store(meshPressureNeeded(l.bulkImpaired.Load(), q.local.LossBP, q.local.TXKiB))
+			}
+			clamps := l.bulkClamps.Swap(0)
+			peak, full, drops := l.bulkQueuePeak.Swap(0), l.queueOverflows.Load(), l.bulkWriteDrops.Load()
+			if clamps > 0 || peak >= 6*queueSize || full != q.reportedFull || drops != q.reportedWrite {
+				events = append(events, pressure{id, peak, full - q.reportedFull, drops - q.reportedWrite, clamps, len(l.queue), l.bulkLimit(), q.bulkLow, q.local.LossBP})
+				q.reportedFull, q.reportedWrite = full, drops
+			}
+		}
 		if l.meshQUIC == nil && l.heartbeat > 0 {
 			l.quality.probeID++
 			l.quality.probe = now
 			_ = l.control(peerMessage{Kind: "mesh-keepalive", ProbeSequence: l.quality.probeID})
 		}
+	}
+	m.mu.Unlock()
+	for _, e := range events {
+		log.Printf("mesh bulk queue peer=%q peak=%d full_delta=%d write_drop_delta=%d depth=%d limit=%d lowat=%d loss_bp=%d clamps=%d", e.id, e.peak, e.full, e.drops, e.depth, e.limit, e.low, e.loss, e.clamps)
 	}
 }
 
@@ -381,8 +445,51 @@ func (q *meshQuality) responsiveTCPScore(score int, now time.Time) int {
 func (q *meshQuality) bulkLoss(data *recordConnection, s meshSample) (int, bool) {
 	old, prev := q.bulkSocket, q.bulkSample
 	q.bulkSocket, q.bulkSample = data, s
+	if data != old {
+		q.cleanBulkUntil = time.Time{}
+		q.bulkDeep = false
+		q.bulkLow = meshBulkLow
+	}
 	if data == nil || old != data || prev.at.IsZero() || !s.at.After(prev.at) || s.sent < prev.sent+64 || s.lost < prev.lost {
 		return 0, false
 	}
 	return int(min(10000, (s.lost-prev.lost)*10000/(s.sent-prev.sent))), true
+}
+
+// Price repaired WAN loss by delivery, without converting every control
+// retransmit into hundreds of milliseconds of extra propagation delay.
+// Slow active paths, stalled queues and missed replies retain full cost.
+func (q *meshQuality) wanDeliveryScore(score, rate int, now time.Time) int {
+	v := q.local
+	base := meshBaseCost + min(400, v.RTTMS)
+	score = max(score, base)
+	if v.RTTMS < 100 || v.RTTMS >= 400 || v.QueueMS >= 20 || q.bulkSocket == nil ||
+		q.outgoing.Degraded || q.peer.Degraded || now.Sub(q.stall.tcpReply) > 6*time.Second {
+		return score
+	}
+	if rate >= 128 || (rate < 64 && v.LossBP < 0) {
+		return min(score, base+15)
+	}
+	return score
+}
+
+// An idle control socket may use another public path. Don't force the
+// next inner flow onto CUBIC on control loss alone after a clean transfer.
+// Never mask a new payload loss sample, a rebind or a route alarm.
+func (q *meshQuality) noteBulkDelivery(prev, s meshSample, loss int) {
+	if loss >= 50 {
+		q.cleanBulkUntil = time.Time{}
+	} else if s.bytes >= prev.bytes && s.bytes-prev.bytes >= 1<<20 && s.rtt >= 100*time.Millisecond {
+		q.cleanBulkUntil = s.at.Add(90 * time.Second)
+	}
+}
+func (q *meshQuality) hostLoss(now time.Time, loss int) int {
+	if now.Before(q.cleanBulkUntil) && !q.peer.Degraded && !q.outgoing.Degraded {
+		return 0
+	}
+	return loss
+}
+
+func meshPressureNeeded(active bool, lossBP, rateKiB int) bool {
+	return rateKiB < 2048 && (lossBP >= 1000 || active && lossBP >= 500)
 }

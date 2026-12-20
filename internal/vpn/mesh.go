@@ -27,6 +27,7 @@ func (h meshHello) heartbeatInterval() time.Duration {
 }
 
 type meshHello struct {
+	BulkStandby    bool                      `json:"bulk_standby_v1,omitempty"`
 	Bulk           bool                      `json:"bulk_tcp_v1,omitempty"`
 	Redundant      bool                      `json:"interactive_copy_v1,omitempty"`
 	Secondary      bool                      `json:"interactive_secondary,omitempty"`
@@ -79,6 +80,7 @@ type meshNetwork struct {
 	drains           map[string]meshDrain
 	retiringDirect   map[string]meshRetiredLink
 	routeWake        chan struct{}
+	hostWake         chan struct{}
 	backlogPending   atomic.Bool
 	dialTransport    meshDialFunc
 	preferencePolicy *meshPreferencePolicy
@@ -259,12 +261,16 @@ func listenMesh(s *Server) (*meshNetwork, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &meshNetwork{s: s, listener: l, routeWake: make(chan struct{}, 1), links: map[string]*overlayLink{}, lastError: map[string]string{}}, nil
+	return &meshNetwork{s: s, listener: l, routeWake: make(chan struct{}, 1), hostWake: make(chan struct{}, 1), links: map[string]*overlayLink{}, lastError: map[string]string{}}, nil
 }
 func (m *meshNetwork) serve(ctx context.Context) {
 	defer m.wg.Wait()
 	m.wg.Add(1)
 	go func() { defer m.wg.Done(); m.watchTopology(ctx) }()
+	if tun, ok := m.s.dev.(*TUN); ok && tun.Name() != "" {
+		m.wg.Add(1)
+		go func() { defer m.wg.Done(); m.watchTCPRoutes(ctx, tun.Name()) }()
+	}
 	for _, n := range m.s.cfg.Mesh.Members {
 		if n.dialsFrom(m.s.cfg.Mesh.ID) {
 			m.wg.Add(1)
@@ -400,7 +406,7 @@ func (m *meshNetwork) attachCandidate(ctx context.Context, c *meshConnection, n 
 		return false
 	}
 	st.SetDeadline(time.Now().Add(8 * time.Second))
-	h := meshHello{Bulk: c.wire == "tcp", Redundant: c.wire == "tcp", Interactive: c.wire == "tcp", SparseStream: c.wire == "quic", GapConfirm: c.wire == "quic", PathBatch: c.wire == "quic", TailWitness: c.wire == "quic", WideBatch: c.wire == "quic", ReliableRepair: c.wire == "quic", GapRepair: c.wire == "quic", SmallBatch: c.wire == "quic", SmallRepair: c.wire == "quic", SplitTCP: c.wire == "quic", TCPStream: c.wire == "quic", Preference: true, Adaptive: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
+	h := meshHello{BulkStandby: c.wire == "tcp", Bulk: c.wire == "tcp", Redundant: c.wire == "tcp", Interactive: c.wire == "tcp", SparseStream: c.wire == "quic", GapConfirm: c.wire == "quic", PathBatch: c.wire == "quic", TailWitness: c.wire == "quic", WideBatch: c.wire == "quic", ReliableRepair: c.wire == "quic", GapRepair: c.wire == "quic", SmallBatch: c.wire == "quic", SmallRepair: c.wire == "quic", SplitTCP: c.wire == "quic", TCPStream: c.wire == "quic", Preference: true, Adaptive: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
 	if h.SelectionNonce == "" {
 		return false
 	}
@@ -524,7 +530,7 @@ func (m *meshNetwork) attachCandidate(ctx context.Context, c *meshConnection, n 
 		if attempt != nil && attempt.from.adaptive && attempt.from.wire == "tcp" && c.wire == "quic" && !attempt.failover {
 			candidate = c.metrics
 		}
-		if err := meshPreferenceExchange(ctx, st, dial, m.preferenceTiming().confirm, limit, candidate); err != nil {
+		if err := meshPreferenceExchange(ctx, st, dial, m.preferenceTiming().confirm, limit, candidate, attempt != nil && attempt.from.adaptive && attempt.from.wire == "quic" && c.wire == "tcp" && limit >= 220*time.Millisecond); err != nil {
 			return false
 		}
 	}
@@ -576,10 +582,10 @@ func (m *meshNetwork) attachCandidate(ctx context.Context, c *meshConnection, n 
 	}
 	l.wire = c.wire
 	if c.wire == "tcp" {
-		// Two extra TUN bursts only for negotiated long-haul TCP. Keep
+		// Reserve bounded space for a WAN GSO burst. Keep
 		// the kernel low-water mark separate from bytes already in flight.
 		if h.Adaptive && remote.Adaptive && h.Preference && remote.Preference && meshTCPSample(l.conn, time.Now()).rtt >= 100*time.Millisecond {
-			l.bulkExtra = 2 * queueSize
+			l.bulkExtra = meshWANBurst - queueSize
 		}
 		l.queue = make(chan *overlayPacket, queueSize+l.bulkExtra+meshSmallReserve)
 		l.bulkReady = make(chan struct{}, 1)
@@ -606,6 +612,7 @@ func (m *meshNetwork) attachCandidate(ctx context.Context, c *meshConnection, n 
 		l.replica = new(meshReplica)
 	}
 	l.selectionID = selectionID
+	l.bulkStandby = l.bulkCapable && h.BulkStandby && remote.BulkStandby
 	l.dialEndpoint = c.endpoint
 	l.meshGrant = usedGrant
 	l.meshControl = true
@@ -675,6 +682,16 @@ func (m *meshNetwork) attachCandidate(ctx context.Context, c *meshConnection, n 
 	if upgraded && old != nil && l.multiHop && old.multiHop {
 		l.quality.inheritCost(&old.quality)
 	}
+	if l.multiHop && l.adaptive && l.quality.outgoing.Cost == 0 {
+		rtt := meshTCPSample(l.conn, l.started).rtt
+		if l.meshQUIC != nil {
+			rtt = time.Duration(l.meshQUIC.rtt.Load()) * time.Microsecond
+		}
+		l.quality.seedWAN(rtt)
+	}
+	if l.bulkCapable && l.multiHop {
+		m.seedHostLocked(l, meshTCPSample(l.conn, l.started))
+	}
 	m.restoreStallLocked(n.ID, l)
 	m.links[n.ID] = l
 	if upgraded {
@@ -727,6 +744,10 @@ func (m *meshNetwork) attachCandidate(ctx context.Context, c *meshConnection, n 
 	if dial && l.bulkCapable && l.bulkExtra > 0 && l.dialEndpoint != "" {
 		m.wg.Add(1)
 		go func() { defer m.wg.Done(); m.watchInteractive(l, n, false, true) }()
+		if l.bulkStandby {
+			m.wg.Add(1)
+			go func() { defer m.wg.Done(); m.watchInteractive(l, n, true, true) }()
+		}
 	}
 	if dial && l.replica != nil && l.dialEndpoint != "" && meshTCPSample(l.conn, time.Now()).rtt >= 100*time.Millisecond {
 		m.wg.Add(1)
@@ -999,10 +1020,15 @@ func (s *Server) receiveMeshChecked(n MeshMember, p []byte, host *[][]byte, inco
 		}
 		// A download served by this host has no forwarding hop to bound
 		// its backlog. Apply the same feedback before handing the reverse
-		// SYN/ACKs to TUN, only for direct peer hosts on WAN QUIC links.
+		// SYN/ACKs to TUN, only for direct peer hosts on WAN links.
 		if src == origin.IP && origin.ID == n.ID && s.mesh != nil && len(p) >= 40 && len(p) <= 80 && p[0] == 0x45 && p[9] == 6 && 20+int(p[32]>>4)*4 == len(p) {
-			if rev, ok := s.mesh.route(origin.ID); ok && rev.next == n.ID && rev.link.meshTCP != nil && rev.link.meshQUIC != nil && rev.link.meshQUIC.rtt.Load() >= 20000 {
-				rev.link.meshTCP.selectLane(p, true).queue.limitWindowRTT(p, time.Duration(rev.link.meshQUIC.rtt.Load())*time.Microsecond)
+			if rev, ok := s.mesh.route(origin.ID); ok && rev.next == n.ID {
+				l := rev.link
+				if l.wire == "tcp" && l.bulkCapable {
+					l.limitBulkACK(p)
+				} else if rev.link.meshTCP != nil && rev.link.meshQUIC != nil && rev.link.meshQUIC.rtt.Load() >= 20000 {
+					rev.link.meshTCP.selectLane(p, true).queue.limitWindowRTT(p, time.Duration(rev.link.meshQUIC.rtt.Load())*time.Microsecond)
+				}
 			}
 		}
 		if host != nil {

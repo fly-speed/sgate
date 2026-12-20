@@ -86,6 +86,16 @@ func (q *meshTCPQueue) limitWindow(p []byte) {
 // Only direct host downloads have an end-to-end outer RTT estimate.
 // Relays keep their larger allowance for the unobserved upstream hops.
 func (q *meshTCPQueue) limitWindowRTT(p []byte, rtt time.Duration) {
+	q.feedback(p, rtt, nil)
+}
+
+// Track SYN even before loss is measurable. Keep the state across a
+// data-socket replacement, but never share it across mesh sessions.
+func (l *overlayLink) limitBulkACK(p []byte) {
+	l.bulkWindows.feedback(p, 0, l)
+}
+
+func (q *meshTCPQueue) feedback(p []byte, rtt time.Duration, bulk *overlayLink) {
 	if len(p) < 40 || p[0] != 0x45 || p[9] != 6 || binary.BigEndian.Uint16(p[6:])&0x3fff != 0 {
 		return
 	}
@@ -139,48 +149,64 @@ func (q *meshTCPQueue) limitWindowRTT(p []byte, rtt time.Duration) {
 	next := offered
 	if meshACKBatchable(p) {
 		w.updateRate(now, ack)
-		minDepth := 32
-		threshold := 100 * time.Millisecond
-		if rtt > 0 {
-			threshold = min(threshold, max(40*time.Millisecond, rtt))
-			if w.rate >= 800<<10 && len(q.flows) == 1 {
-				threshold = min(threshold, max(20*time.Millisecond, rtt/2))
-				// At about 1 MiB/s, 24 full records already represent
-				// a half-RTT of local queueing on a 50 ms path.
-				minDepth = 24
-			}
-		}
-		if f := q.flows[k]; f != nil && f.depth >= minDepth && now.Sub(f.head.queuedAt) >= threshold {
-			// Queue depth divided by head age overestimates the drain
-			// rate while the backlog grows. Prefer cumulative delivery.
-			if rtt > 0 {
-				rate := w.rate
-				if rate == 0 {
-					rate = int64(f.depth) * int64(f.head.n) * int64(time.Second) / int64(now.Sub(f.head.queuedAt))
+		if bulk != nil {
+			// Protect the shared FIFO before the kernel releases another
+			// window. Leave room for retransmits and competing flows.
+			if bulk.bulkImpaired.Load() {
+				w.budget = 1024 << 10
+				if len(bulk.queue) >= 6*queueSize {
+					w.budget = 512 << 10
+					w.nextProbe = now.Add(time.Second)
+				} else if now.Before(w.nextProbe) {
+					w.budget = 512 << 10
 				}
-				shared := len(q.flows) > 1
-				w.budget = meshDirectBudget(rate, rtt, shared, w.rate > 0)
-				// Avoid freezing slow start at a small cwnd before the
-				// first ACK-rate sample. Never extend the peer's window.
-				if elapsed := now.Sub(w.sample); w.rate == 0 && !shared && elapsed >= 100*time.Millisecond && elapsed < 500*time.Millisecond &&
-					int64(ack-w.base)*int64(time.Second) >= int64(elapsed)*(800<<10) {
-					w.budget = max(w.budget, 512<<10)
-				}
-			} else if w.rate > 0 {
-				w.budget = meshDrainBudget(w.rate, now.Sub(f.head.queuedAt), len(q.flows) > 1)
 			} else {
-				age := now.Sub(f.head.queuedAt)
-				w.budget = max(160<<10, int64(f.depth)*1500*int64(400*time.Millisecond)/int64(age))
-			}
-			w.nextProbe = now.Add(500 * time.Millisecond)
-		} else if w.budget != 0 && now.After(w.nextProbe) {
-			// Probe for headroom rather than exposing the entire receive
-			// buffer at once. An idle flow resumes without a stale cap.
-			if now.Sub(w.nextProbe) > time.Second || w.budget >= int64(offered) {
 				w.budget = 0
-			} else {
-				w.budget += w.budget / 4
-				w.nextProbe = now.Add(250 * time.Millisecond)
+			}
+		} else {
+			minDepth := 32
+			threshold := 100 * time.Millisecond
+			if rtt > 0 {
+				threshold = min(threshold, max(40*time.Millisecond, rtt))
+				if w.rate >= 800<<10 && len(q.flows) == 1 {
+					threshold = min(threshold, max(20*time.Millisecond, rtt/2))
+					// At about 1 MiB/s, 24 full records already represent
+					// a half-RTT of local queueing on a 50 ms path.
+					minDepth = 24
+				}
+			}
+			if f := q.flows[k]; f != nil && f.depth >= minDepth && now.Sub(f.head.queuedAt) >= threshold {
+				// Queue depth divided by head age overestimates the drain
+				// rate while the backlog grows. Prefer cumulative delivery.
+				if rtt > 0 {
+					rate := w.rate
+					if rate == 0 {
+						rate = int64(f.depth) * int64(f.head.n) * int64(time.Second) / int64(now.Sub(f.head.queuedAt))
+					}
+					shared := len(q.flows) > 1
+					w.budget = meshDirectBudget(rate, rtt, shared, w.rate > 0)
+					// Avoid freezing slow start at a small cwnd before the
+					// first ACK-rate sample. Never extend the peer's window.
+					if elapsed := now.Sub(w.sample); w.rate == 0 && !shared && elapsed >= 100*time.Millisecond && elapsed < 500*time.Millisecond &&
+						int64(ack-w.base)*int64(time.Second) >= int64(elapsed)*(800<<10) {
+						w.budget = max(w.budget, 512<<10)
+					}
+				} else if w.rate > 0 {
+					w.budget = meshDrainBudget(w.rate, now.Sub(f.head.queuedAt), len(q.flows) > 1)
+				} else {
+					age := now.Sub(f.head.queuedAt)
+					w.budget = max(160<<10, int64(f.depth)*1500*int64(400*time.Millisecond)/int64(age))
+				}
+				w.nextProbe = now.Add(500 * time.Millisecond)
+			} else if w.budget != 0 && now.After(w.nextProbe) {
+				// Probe for headroom rather than exposing the entire receive
+				// buffer at once. An idle flow resumes without a stale cap.
+				if now.Sub(w.nextProbe) > time.Second || w.budget >= int64(offered) {
+					w.budget = 0
+				} else {
+					w.budget += w.budget / 4
+					w.nextProbe = now.Add(250 * time.Millisecond)
+				}
 			}
 		}
 		if w.budget > 0 {
@@ -205,6 +231,9 @@ func (q *meshTCPQueue) limitWindowRTT(p []byte, rtt time.Duration) {
 	binary.BigEndian.PutUint16(p[34:], value)
 	binary.BigEndian.PutUint16(p[36:], ^uint16(sum))
 	q.limited++
+	if bulk != nil {
+		bulk.bulkClamps.Add(1)
+	}
 }
 
 // Use windows of at least half a second to smooth ACK compression.

@@ -272,6 +272,10 @@ const recordPing = 5
 const recordIP = 6
 
 type recordConnection struct {
+	bulkLossy       atomic.Bool
+	bulkReceived    atomic.Bool
+	bulkRetired     atomic.Int64
+	bulkProven      atomic.Bool
 	raw             net.Conn
 	ctx             context.Context
 	cancel          context.CancelFunc

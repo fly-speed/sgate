@@ -158,10 +158,10 @@ func (m *meshNetwork) bindInteractive(c *meshConnection, st controlChannel, n Me
 		return false
 	}
 	if bulk {
-		if secondary || !l.bulkCapable {
+		if !l.bulkCapable || secondary && !l.bulkStandby {
 			return false
 		}
-		return m.bindBulk(l, c, st, n, parent, dial)
+		return m.bindBulk(l, c, st, n, parent, dial, secondary)
 	}
 	s := &meshInteractive{queue: make(chan *overlayPacket, 64), flows: make(map[meshFlowKey]uint8)}
 	if dial {

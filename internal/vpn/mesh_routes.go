@@ -21,6 +21,11 @@ import (
 // explicitly trusted adjacent relay may advertise transit reachability.
 const meshMaxHops = 8
 
+// Include one forwarding cost per intermediate node. Equivalent to a
+// positive constant per edge minus a path-independent constant, so the
+// reverse path and all subpaths retain the same ordering.
+const meshTransitCost = 55
+
 // Wire observations align with the edges of an advertised path. They are
 // Cost ranks already authorized paths. State and age are display only.
 type meshHopState struct {
@@ -201,7 +206,7 @@ func (m *meshNetwork) rebuildRoutesLocked() {
 				if i-1 < len(observations) {
 					c = meshEdgeCost(observations[i-1].Cost)
 				}
-				cost += c
+				cost += c + meshTransitCost
 			}
 			// Keep only freshly validated offers for the current two-hop path.
 			// A withdrawn advertisement or replaced session must never be pinned.
@@ -701,7 +706,7 @@ func (m *meshNetwork) settleRelayCostsLocked(table *meshRouteTable, incumbents m
 		// A remote cost alarm can overtake the last aggregate on the
 		// still-connected two-hop path. Only a relay with a healthy first
 		// hop may finish that batch. Never wait through withdrawal or PTO.
-		remoteAlarm := old.cost-old.firstCost == meshMaxCost
+		remoteAlarm := old.cost-old.firstCost == meshMaxCost+meshTransitCost
 		if remoteAlarm {
 			if !m.s.cfg.Mesh.local().Relay || len(old.observations) != 1 || old.observations[0].State != "connected" || old.link.meshQUIC == nil || old.link.meshQUIC.consecutivePTO.Load() != 0 || old.link.backlogAlarm.Load() || len(old.link.queue) >= meshBacklogThreshold || best.cost >= meshMaxCost {
 				continue

@@ -11,4 +11,4 @@ func setTCPNotSentLowat(net.Conn, int) error {
 	return errors.New("TCP_NOTSENT_LOWAT is enabled by sgate on Linux only")
 }
 
-func meshBulkTimeout(net.Conn) {}
+func meshBulkTimeout(net.Conn, bool) {}

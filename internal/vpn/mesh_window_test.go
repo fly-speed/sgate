@@ -231,3 +231,41 @@ func TestMeshMeasuredBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestMeshWindowBulkPressure(t *testing.T) {
+	l := new(overlayLink)
+	syn := append(meshTestACK(0), 3, 3, 7, 0)
+	syn[32], syn[33] = 0x60, 2
+	binary.BigEndian.PutUint32(syn[24:], 123)
+	l.limitBulkACK(syn)
+	b := queuedTCP(35000)
+	b.data[32], b.data[33] = 0x60, 0x12
+	copy(b.data[40:], syn[40:])
+	binary.BigEndian.PutUint32(b.data[28:], 124)
+	l.bulkWindows.confirmWindow(b.data[:44], meshTCPKey(b.data[:44]))
+	ack := func(n uint32, win, want uint16) {
+		p := meshTestACK(n)
+		binary.BigEndian.PutUint16(p[34:], win)
+		binary.BigEndian.PutUint16(p[36:], 0)
+		binary.BigEndian.PutUint16(p[36:], testTCPChecksum(p))
+		l.limitBulkACK(p)
+		if testTCPChecksum(p) != 0 || binary.BigEndian.Uint16(p[34:]) != want {
+			t.Fatalf("ack %d window %d want %d", n, binary.BigEndian.Uint16(p[34:]), want)
+		}
+	}
+	ack(10, 16384, 16384)
+	l.bulkImpaired.Store(true)
+	ack(138, 16384, 16383)
+	ack(10+1<<20, 16384, 8192)
+	l.queue = make(chan *overlayPacket, 6*queueSize)
+	for len(l.queue) < cap(l.queue) {
+		l.queue <- nil
+	}
+	ack(10+2<<20, 16384, 4096)
+	ack(11+2<<20, 0, 0)
+	l.bulkImpaired.Store(false)
+	ack(12+2<<20, 16384, 16384)
+	if l.bulkClamps.Load() != 3 {
+		t.Fatal("wrong pressure counter")
+	}
+}

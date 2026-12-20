@@ -76,7 +76,7 @@ type meshPreferenceMessage struct {
 	Sequence int    `json:"sequence,omitempty"`
 }
 
-func meshPreferenceExchange(ctx context.Context, st controlChannel, dial bool, interval, limit time.Duration, candidate *meshQUICMetrics) error {
+func meshPreferenceExchange(ctx context.Context, st controlChannel, dial bool, interval, limit time.Duration, candidate *meshQUICMetrics, recoveringTCP bool) error {
 	// Authenticated candidate traffic is kept separate from the active route.
 	// The old connection remains usable throughout readiness confirmation.
 	deadline := time.Now().Add(8 * time.Second)
@@ -100,6 +100,10 @@ func meshPreferenceExchange(ctx context.Context, st controlChannel, dial bool, i
 		if err := read("mesh-prefer-ready", 0); err != nil {
 			return err
 		}
+		repaired := false
+		if recoveringTCP {
+			interval = min(interval, 250*time.Millisecond)
+		}
 		for seq := 0; seq < 3; seq++ {
 			if seq > 0 {
 				timer := time.NewTimer(interval)
@@ -117,7 +121,14 @@ func meshPreferenceExchange(ctx context.Context, st controlChannel, dial bool, i
 			if err := read("mesh-prefer-pong", seq); err != nil {
 				return err
 			}
-			if limit > 0 && time.Since(start) > limit {
+			if elapsed := time.Since(start); limit > 0 && elapsed > limit {
+				// A single repaired TCP segment need not veto two timely
+				// authenticated replies. Neither the deadline nor the
+				// checks for a return to QUIC are relaxed.
+				if recoveringTCP && !repaired && elapsed <= min(3*limit, 1200*time.Millisecond) {
+					repaired = true
+					continue
+				}
 				return errors.New("candidate RTT too high")
 			}
 		}
@@ -195,7 +206,7 @@ func (m *meshNetwork) watchPreference(ctx context.Context, n MeshMember) {
 			trend = meshTrend{}
 		}
 		degraded := current.adaptive && (!ok || active.link == current) && trend.update(current.transportSample(now))
-		if current.adaptive && current.wire == "quic" && (trend.lossyControlPath() || trend.weakDatagrams()) {
+		if current.adaptive && current.wire == "quic" && (cooldown.IsZero() && now.Sub(current.started) < 45*time.Second && trend.coldLoss() || trend.lossyControlPath() || trend.weakDatagrams()) {
 			trend.until = now.Add(30 * time.Second)
 			degraded = true
 		}
@@ -216,7 +227,7 @@ func (m *meshNetwork) watchPreference(ctx context.Context, n MeshMember) {
 			endpoint = ""
 		}
 		timing := p
-		if cooldown.IsZero() && now.Sub(current.started) < 45*time.Second && current.adaptive && current.wire == "quic" && endpoint != "" && coldPair(n.endpoints()) && endpoint == n.endpoints()[0] {
+		if cooldown.IsZero() && now.Sub(current.started) < 90*time.Second && current.adaptive && current.wire == "quic" && endpoint != "" && (degraded || coldPair(n.endpoints()) && endpoint == n.endpoints()[0]) {
 			timing = p.coldTCP()
 		}
 		if current != observed || endpoint != candidate {
@@ -274,8 +285,8 @@ func (m *meshNetwork) watchPreference(ctx context.Context, n MeshMember) {
 		conn, err := dial(auth, n, endpoint, m.s.cfg.Mesh.TLS, m.s.cfg.Stats)
 		cancel()
 		if err != nil {
-			m.logLifecycle("preference_candidate_failed", n.ID, "outbound", current.wire, current, meshErrorClass(err), p.backoff.Milliseconds())
-			next = time.Now().Add(p.backoff)
+			m.logLifecycle("preference_candidate_failed", n.ID, "outbound", current.wire, current, meshErrorClass(err), timing.backoff.Milliseconds())
+			next = time.Now().Add(timing.backoff)
 			continue
 		}
 		if degraded && meshBulkRecovered(trend.prev, current.transportSample(time.Now())) {
@@ -297,7 +308,7 @@ func (m *meshNetwork) watchPreference(ctx context.Context, n MeshMember) {
 			return
 		case ok := <-attempt.ready:
 			if !ok {
-				next = time.Now().Add(p.backoff)
+				next = time.Now().Add(timing.backoff)
 			} else if degraded {
 				// Quarantine the impaired endpoint across link replacement. Repeated
 				// failed recoveries increase the hold, bounded at ten cooldowns.
@@ -422,4 +433,15 @@ func (t *meshTrend) weakDatagrams() bool {
 		}
 	}
 	return total < 256<<10 && bins >= 3 && sent >= 24 && lost >= 4 && lost*100 >= sent*3
+}
+
+// A single burst cannot start a migration. Require independent recent
+// loss samples, then still authenticate and confirm the candidate.
+func (t *meshTrend) coldLoss() bool {
+	if t.prev.rtt < 100*time.Millisecond {
+		return false
+	}
+	a, b := t.history[4], t.history[5]
+	n := a.sent + b.sent
+	return a.lost >= 2 && b.lost >= 2 && n >= 24 && (a.lost+b.lost)*100 >= n*12 && a.bytes+b.bytes < 512<<10
 }

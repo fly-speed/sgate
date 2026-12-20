@@ -52,7 +52,13 @@ type overlayLink struct {
 	replica              *meshReplica
 	sideProgress         atomic.Uint64
 	bulkRecent           atomic.Int64
+	bulkMove             atomic.Pointer[meshBulkMove]
 	bulkBound            atomic.Bool
+	bulkStandby          bool
+	spareBound           atomic.Bool
+	spare                atomic.Pointer[recordConnection]
+	bulkUsingSpare       atomic.Bool
+	bulkSwitched         atomic.Int64
 	bulkCapable          bool
 	bulk                 atomic.Pointer[recordConnection]
 	interactiveCapable   bool
@@ -71,6 +77,11 @@ type overlayLink struct {
 	bulkWaiting          atomic.Bool
 	bulkRetry            atomic.Int64
 	queueOverflows       atomic.Uint64
+	bulkQueuePeak        atomic.Uint64
+	bulkWindows          meshTCPQueue
+	bulkImpaired         atomic.Bool
+	bulkClamps           atomic.Uint64
+	bulkWriteDrops       atomic.Uint64
 	preference           bool
 	adaptive             bool
 	selectionID          string
@@ -285,6 +296,12 @@ func (l *overlayLink) enqueuePacket(p []byte, transit bool, downstream *meshTCPS
 		l.meshTCP.enqueue(l, packet)
 		return true
 	}
+	if !transit && l.bulkCapable && len(p) >= 40 && p[0] == 0x45 && p[9] == 6 && p[33]&0x3f == 0x12 {
+		q := &l.bulkWindows
+		q.mu.Lock()
+		q.confirmWindow(p, meshTCPKey(p))
+		q.mu.Unlock()
+	}
 	side := l.interactive.Load()
 	if side == nil && l.replica != nil {
 		side = l.replica.backup.Load()
@@ -347,6 +364,7 @@ func (l *overlayLink) enqueuePacket(p []byte, transit bool, downstream *meshTCPS
 	// for small replies and ACKs even during a burst of TUN segments.
 	admission := outgoing
 	if l.wire == "tcp" && l.meshServer != nil && len(p) > 256 && len(outgoing) >= queueSize {
+		storeMax(&l.bulkQueuePeak, uint64(len(outgoing)))
 		if packet.transit || redirects != 0 || p[9] != 6 || !l.waitBulkSpace(done) {
 			admission = nil
 		}
@@ -687,13 +705,14 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 				}
 				var err error
 				if reliable != nil {
-					if data := l.bulk.Load(); data != nil && hasTCP && meshBulkBatch(accepted) {
+					if data := l.bulkWriter(accepted); data != nil {
 						// Never replay an ambiguous partial write. Inner TCP recovers
 						// missing segments. The route and its control stream stay alive.
 						l.bulkRecent.Store(time.Now().UnixNano())
-						data.raw.SetWriteDeadline(time.Now().Add(2 * time.Second))
+						data.raw.SetWriteDeadline(time.Now().Add(data.bulkWriteTimeout()))
 						if e := data.sendIPs(accepted); e != nil {
-							l.bulk.CompareAndSwap(data, nil)
+							l.bulkWriteDrops.Add(uint64(len(accepted)))
+							l.removeBulk(data)
 							data.finish(e)
 							l.stats.drops.Add(uint64(len(accepted)))
 						}
@@ -1161,8 +1180,22 @@ func (b *meshHostBatch) enqueueLocalPrefix(s *Server, packets [][]byte) [][]byte
 
 // Give the writer one short chance to drain a local TCP burst without
 // consuming ACK slots. Never block transit or repeatedly wait on a stall.
+// Keep GSO headroom across recovery. Shrinking admission on loss would
+// discard the very segments needed to close the inner TCP gap.
+const meshWANBurst = 24 * queueSize
+
+func (l *overlayLink) bulkLimit() int {
+	limit := queueSize + l.bulkExtra
+	if limit > 6*queueSize {
+		if l.activeBulk() == nil {
+			return 6 * queueSize
+		}
+	}
+	return limit
+}
+
 func (l *overlayLink) waitBulkSpace(done <-chan struct{}) bool {
-	if len(l.queue) < queueSize+l.bulkExtra {
+	if len(l.queue) < l.bulkLimit() {
 		return true
 	}
 	if l.bulkReady == nil || time.Now().UnixNano() < l.bulkRetry.Load() || !l.bulkWaiting.CompareAndSwap(false, true) {
@@ -1171,7 +1204,7 @@ func (l *overlayLink) waitBulkSpace(done <-chan struct{}) bool {
 	defer l.bulkWaiting.Store(false)
 	timer := time.NewTimer(2 * time.Millisecond)
 	defer timer.Stop()
-	for len(l.queue) >= queueSize+l.bulkExtra {
+	for len(l.queue) >= l.bulkLimit() {
 		select {
 		case <-l.bulkReady:
 		case <-done:

@@ -97,3 +97,59 @@ func TestMeshColdHelloRecords(t *testing.T) {
 		}
 	}
 }
+
+type coldConfirmStream struct {
+	controlChannel
+	replies  bytes.Buffer
+	requests bytes.Buffer
+	delays   int
+}
+
+func (s *coldConfirmStream) SetDeadline(time.Time) error { return nil }
+func (s *coldConfirmStream) Read(p []byte) (int, error)  { return s.replies.Read(p) }
+func (s *coldConfirmStream) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("mesh-prefer-ping")) && s.delays > 0 {
+		s.delays--
+		time.Sleep(150 * time.Millisecond)
+	}
+	return s.requests.Write(p)
+}
+func TestMeshColdConfirmTCP(t *testing.T) {
+	for _, tc := range []struct {
+		recovering bool
+		delays     int
+		want       bool
+	}{{true, 1, true}, {true, 2, false}, {false, 1, false}, {false, 0, true}} {
+		s := &coldConfirmStream{delays: tc.delays}
+		for i, k := range []string{"ready", "pong", "pong", "pong", "committed"} {
+			seq := 0
+			if i > 0 && i < 4 {
+				seq = i - 1
+			}
+			if err := writeJSON(&s.replies, meshPreferenceMessage{"mesh-prefer-" + k, seq}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := meshPreferenceExchange(context.Background(), s, true, 0, 100*time.Millisecond, nil, tc.recovering)
+		if (err == nil) != tc.want || bytes.Contains(s.requests.Bytes(), []byte("mesh-prefer-commit")) != tc.want {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+	}
+}
+
+func TestMeshColdLossBins(t *testing.T) {
+	var w meshTrend
+	w.prev.rtt = 180 * time.Millisecond
+	w.history[5] = meshSample{sent: 18, lost: 3}
+	if w.coldLoss() {
+		t.Fatal("single burst")
+	}
+	w.history[4] = w.history[5]
+	if !w.coldLoss() {
+		t.Fatal("missed loss")
+	}
+	w.history[5].bytes = 1 << 20
+	if w.coldLoss() {
+		t.Fatal("fast path")
+	}
+}

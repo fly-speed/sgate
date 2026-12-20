@@ -137,3 +137,29 @@ func TestMeshDownloadCommonCredit(t *testing.T) {
 		t.Fatal("discounted loss")
 	}
 }
+
+func TestMeshBulkLossBudget(t *testing.T) {
+	l := &overlayLink{bulkExtra: meshWANBurst - queueSize}
+	if l.bulkLimit() != 384 {
+		t.Fatal("missing data socket")
+	}
+	r := new(recordConnection)
+	l.bulk.Store(r)
+	if l.bulkLimit() != meshWANBurst {
+		t.Fatal("clean path")
+	}
+	r.bulkLossy.Store(true)
+	if l.bulkLimit() != meshWANBurst {
+		t.Fatal("lossy path")
+	}
+	prev := meshSample{at: time.Now(), bytes: 4096}
+	for _, c := range []struct{ rate, want int }{{120, 256}, {900, 384}, {8000, 384}} {
+		s := meshSample{at: prev.at.Add(5 * time.Second), rtt: 200 * time.Millisecond, bytes: prev.bytes + uint64(c.rate*5120)}
+		if n := meshBulkBudget(true, true, prev, s); n != c.want*1024 {
+			t.Fatal(c, n)
+		}
+		if meshBulkBudget(false, false, prev, s) != meshBulkLow {
+			t.Fatal("clean budget")
+		}
+	}
+}

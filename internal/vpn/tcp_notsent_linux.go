@@ -52,10 +52,14 @@ func setTCPNotSentLowat(conn net.Conn, bytes int) error {
 }
 
 // Limit unacknowledged data on the disposable socket only.
-func meshBulkTimeout(c net.Conn) {
+func meshBulkTimeout(c net.Conn, lossy bool) {
+	ms := 2500
+	if lossy {
+		ms = 6000
+	}
 	if t := underlyingTCP(c); t != nil {
 		if fd, e := t.SyscallConn(); e == nil {
-			_ = fd.Control(func(v uintptr) { _ = unix.SetsockoptInt(int(v), unix.IPPROTO_TCP, unix.TCP_USER_TIMEOUT, 2500) })
+			_ = fd.Control(func(v uintptr) { _ = unix.SetsockoptInt(int(v), unix.IPPROTO_TCP, unix.TCP_USER_TIMEOUT, ms) })
 		}
 	}
 }
