@@ -386,3 +386,120 @@ func TestMeshStallCorroboratedBurst(t *testing.T) {
 		}
 	}
 }
+
+func TestMeshCapacityCredit(t *testing.T) {
+	var q meshQuality
+	v := MeshQualitySnapshot{RTTMS: 210, AvailableKiB: -1, LossBP: -1}
+	now := time.Now()
+	if q.capacityScore(v, 0, now) != v.score() || q.capacityScore(v, 2048, now) != 190 || q.capacityScore(v, 0, now.Add(time.Minute)) != 190 || q.capacityScore(v, 0, now.Add(6*time.Minute)) != v.score() {
+		t.Fatal("capacity memory")
+	}
+	q.capacityScore(v, 2048, now)
+	v.LossBP = 250
+	if q.capacityScore(v, 2048, now) != v.score() || !q.fastUntil.IsZero() {
+		t.Fatal("masked impairment")
+	}
+}
+
+func TestMeshRecoveredTCPThroughput(t *testing.T) {
+	var q meshQuality
+	now := time.Now()
+	v := MeshQualitySnapshot{RTTMS: 210, LossBP: 850, AvailableKiB: -1}
+	if score := q.capacityScore(q.tcpRouteSample(v, 2700, now), 2700, now); score >= 240 {
+		t.Fatal("fast TCP displaced by slow relay", score)
+	}
+	if q.tcpRouteSample(v, 100, now).LossBP != 850 {
+		t.Fatal("masked stalled TCP")
+	}
+	v.QueueMS = 30
+	if q.tcpRouteSample(v, 2700, now).LossBP != 850 {
+		t.Fatal("masked queue pressure")
+	}
+}
+
+func TestMeshAdaptiveCostHandoff(t *testing.T) {
+	for _, c := range []int{0, 40, 60, 230, 450, meshMaxCost} {
+		old := meshQuality{outgoing: meshMetric{Cost: c, Seq: 90, Degraded: true}}
+		var q meshQuality
+		q.inheritCost(&old)
+		want := meshDefaultCost
+		if c == 230 || c == 450 {
+			want = c
+		}
+		if q.edgeCost() != want || q.outgoing.Seq != 0 {
+			t.Fatal(c, q.outgoing)
+		}
+		if want >= 130 {
+			for i := 0; i < 3; i++ {
+				q.observe(120, time.Now())
+			}
+			if q.edgeCost() != want {
+				t.Fatal("premature shortcut")
+			}
+			q.outgoing.Degraded = true
+			if q.edgeCost() != meshMaxCost {
+				t.Fatal("masked failure")
+			}
+			q.outgoing.Degraded = false
+		}
+		for i := 0; i < 3; i++ {
+			q.observe(120, time.Now().Add(time.Minute))
+		}
+		if q.edgeCost() != 120 {
+			t.Fatal(q.outgoing)
+		}
+	}
+	now := time.Now()
+	var h meshEndpointHold
+	for _, n := range []int{2, 4, 8, 10, 10} {
+		h = h.failed(now, time.Minute)
+		if h.delay != time.Duration(n)*time.Minute {
+			t.Fatal(h)
+		}
+		now = h.until
+	}
+	if h.failed(now.Add(time.Hour), time.Minute).delay != 2*time.Minute {
+		t.Fatal("stale hold")
+	}
+}
+
+func TestMeshAdaptiveColdCost(t *testing.T) {
+	now := time.Now()
+	q := meshQuality{tcp: meshSample{at: now}}
+	for _, v := range []int{540, 220, 230} {
+		q.observe(v, now)
+	}
+	if q.edgeCost() != 220 {
+		t.Fatal(q.edgeCost())
+	}
+}
+
+func TestMeshAdaptiveRecoverDetour(t *testing.T) {
+	now := time.Now()
+	for _, v := range [][2]int{{570, 262}, {262, 207}} {
+		var q meshQuality
+		q.inheritCost(&meshQuality{outgoing: meshMetric{Cost: v[0]}})
+		q.tcp.rtt = 205 * time.Millisecond
+		for range 3 {
+			q.observe(v[1], now)
+		}
+		if q.edgeCost() != v[0] {
+			t.Fatal("unconfirmed recovery")
+		}
+		q.peer.Score = v[1]
+		if v[0] == 262 {
+			q.changed = now
+			q.provenUntil = now.Add(time.Second * 30)
+		}
+		for range 2 {
+			q.observe(v[1], now)
+		}
+		if q.edgeCost() != v[0] {
+			t.Fatal("transient sample")
+		}
+		q.observe(v[1], now)
+		if q.edgeCost() != v[1] {
+			t.Fatal("stale cost", q.edgeCost())
+		}
+	}
+}

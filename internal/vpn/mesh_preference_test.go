@@ -166,3 +166,147 @@ func TestMeshPreferenceReplacementGuards(t *testing.T) {
 		t.Fatal("malformed binding accepted")
 	}
 }
+
+func TestMeshAdaptiveTrend(t *testing.T) {
+	var trend meshTrend
+	s := meshSample{at: time.Now(), rtt: 100 * time.Millisecond}
+	trend.update(s)
+	step := func(kib, lost uint64, ms int) bool {
+		s.at = s.at.Add(2 * time.Second)
+		s.bytes += kib * 2048
+		s.sent += 1000
+		s.lost += lost
+		s.rtt = time.Duration(ms) * time.Millisecond
+		return trend.update(s)
+	}
+	if step(4096, 0, 100) || step(160, 100, 500) || step(4096, 0, 100) {
+		t.Fatal("transient loss")
+	}
+	for range 5 {
+		if step(50, 0, 100) {
+			t.Fatal("application limited")
+		}
+	}
+	if step(150, 50, 100) || step(150, 50, 100) || !step(150, 50, 100) {
+		t.Fatal("expected sustained throughput collapse and loss")
+	}
+	if step(4096, 0, 100) {
+		t.Fatal("did not recover")
+	}
+	n := MeshMember{Endpoints: []string{"tcp://127.0.0.1:123", "quic://127.0.0.1:123"}}
+	l := &overlayLink{preference: true, adaptive: true, wire: "tcp", dialEndpoint: n.Endpoints[0]}
+	if adaptiveEndpoint(n, l, false) != "" || adaptiveEndpoint(n, l, true) != n.Endpoints[1] {
+		t.Fatal("incorrect fallback")
+	}
+	l.adaptive = false
+	if adaptiveEndpoint(n, l, true) != "" {
+		t.Fatal("legacy downgrade")
+	}
+}
+
+func TestMeshAdaptiveTCPReturn(t *testing.T) {
+	var available atomic.Bool
+	policy := meshPreferencePolicy{scan: 10 * time.Millisecond, settle: 50 * time.Millisecond, successGap: 20 * time.Millisecond, cooldown: time.Second, backoff: 50 * time.Millisecond, maxBackoff: 100 * time.Millisecond, confirm: 20 * time.Millisecond, drain: 20 * time.Millisecond, successes: 3}
+	nodes, _, devices := meshFixtureWithSetup(t, 2, false, func(nodes []*Server) {
+		for i, s := range nodes {
+			s.cfg.Mesh.Members = append([]MeshMember(nil), s.cfg.Mesh.Members...)
+			for j := range s.cfg.Mesh.Members {
+				s.cfg.Mesh.Members[j].IP = s.cfg.Mesh.Members[j].Pool.Addr().Next()
+				if i == j {
+					continue
+				}
+				peer := &s.cfg.Mesh.Members[j]
+				peer.Endpoints = nil
+				if i == 0 {
+					peer.Endpoints = []string{"tcp://" + nodes[j].mesh.listener.tcp.Addr().String(), "quic://" + nodes[j].mesh.listener.quic.Addr().String()}
+				}
+			}
+			s.mesh.preferencePolicy = &policy
+			s.mesh.dialTransport = func(ctx context.Context, n MeshMember, ep string, cfg *tls.Config, stats *Stats) (*meshConnection, error) {
+				if wire, _, _ := meshEndpoint(ep); wire == "tcp" && !available.Load() {
+					return nil, errors.New("temporarily unavailable")
+				}
+				return dialMeshTransport(ctx, n, ep, cfg, stats)
+			}
+		}
+	}, "dual")
+	m := nodes[0].mesh
+	wire := func() string {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if l := m.links[nodes[1].cfg.Mesh.ID]; l != nil {
+			return l.wire
+		}
+		return ""
+	}
+	if wire() != "quic" {
+		t.Fatal("missing fallback")
+	}
+	available.Store(true)
+	await(t, "return to configured TCP", func() bool { return wire() == "tcp" })
+	for i := range 2 {
+		packet := ipPacket(nodes[i].cfg.gateway().String(), nodes[1-i].cfg.gateway().String(), 160)
+		devices[i].out <- packet
+		receivePacket(t, devices[1-i], packet)
+	}
+}
+
+func TestMeshAdaptiveSparseLoss(t *testing.T) {
+	var trend meshTrend
+	s := meshSample{at: time.Now(), rtt: 210 * time.Millisecond}
+	trend.update(s)
+	for i, d := range []uint64{2, 0, 1, 0, 2, 1, 0, 0} {
+		s.at = s.at.Add(2 * time.Second)
+		s.sent += 12
+		s.bytes += 8192
+		s.lost += d
+		if trend.update(s) != (i >= 5) {
+			t.Fatalf("sparse interval %d", i)
+		}
+	}
+	for i := range 2 {
+		s.at = s.at.Add(2 * time.Second)
+		s.bytes += 4 << 20
+		s.sent += 3000
+		if trend.update(s) != (i == 0) {
+			t.Fatal("healthy recovery")
+		}
+	}
+}
+
+func TestMeshAdaptiveRecoveredDuringProbe(t *testing.T) {
+	s := meshSample{at: time.Now(), rtt: 200 * time.Millisecond}
+	tr := meshTrend{prev: s, until: s.at.Add(time.Minute), bad: 5}
+	p := s
+	s.at = s.at.Add(2 * time.Second)
+	s.bytes += 9 << 20
+	s.sent += 6800
+	if !meshBulkRecovered(p, s) || tr.update(s) {
+		t.Fatal("recovered transfer still marked for migration")
+	}
+	s.lost++
+	if meshBulkRecovered(p, s) {
+		t.Fatal("ignored fresh loss")
+	}
+}
+
+func TestMeshAdaptiveThinWAN(t *testing.T) {
+	var tr meshTrend
+	s := meshSample{at: time.Now(), rtt: 185 * time.Millisecond}
+	tr.update(s)
+	for i := 0; i < 12; i++ {
+		s.sent += 12
+		s.bytes += 2048
+		if i < 6 {
+			s.lost += 2
+		}
+		s.at = s.at.Add(2 * time.Second)
+		tr.update(s)
+		if i == 5 && !tr.lossyControlPath() {
+			t.Fatal("ignored persistent loss")
+		}
+		if i == 11 && tr.lossyControlPath() {
+			t.Fatal("stale loss")
+		}
+	}
+}

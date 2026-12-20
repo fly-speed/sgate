@@ -47,7 +47,13 @@ type meshMetric struct {
 	Cost     int    `json:"cost"`
 }
 type meshQuality struct {
+	handoverUntil           time.Time
+	provenUntil             time.Time
+	provenScore             int
 	stall                   meshStall
+	tcp                     meshSample
+	rx                      uint64
+	fastUntil               time.Time
 	local                   MeshQualitySnapshot
 	outgoing, peer          meshMetric
 	received, last, changed time.Time
@@ -56,27 +62,48 @@ type meshQuality struct {
 	probeID                 uint64
 	probeRTT                time.Duration
 	candidate, streak       int
+	confirmedRise           int
 }
 
 func (q *meshQuality) observe(v int, now time.Time) {
 	old := meshEdgeCost(q.outgoing.Cost)
-	if !q.changed.IsZero() && (now.Sub(q.changed) < 40*time.Second || max(v-old, old-v) < max(15, old/8)) {
+	// Keep the common edge cost through the new transport's sampling
+	// warmup. Failure and withdrawal are handled separately by edgeCost.
+	// A failed transport can leave a grossly inflated cost behind.
+	// Accept corroborated recovery without freezing that detour for 40s.
+	// Still require the usual consecutive samples, never a placeholder.
+	recovered := q.tcp.rtt >= 100*time.Millisecond && q.peer.Score >= 130 && v >= 130 &&
+		(old >= 400 && v*3 <= old*2 || now.Before(q.provenUntil) && old-v >= 30)
+	if now.Before(q.handoverUntil) && v < old && !recovered {
+		q.streak = 0
+		return
+	}
+	if !q.changed.IsZero() && !(recovered && v < old) && (now.Sub(q.changed) < 40*time.Second || max(v-old, old-v) < max(15, old/8)) {
 		q.streak = 0
 		return
 	}
 	if q.streak == 0 || (v > old) != (q.candidate > old) {
 		q.candidate = v
+		q.confirmedRise = v
 		q.streak = 1
 	} else {
+		q.confirmedRise = min(q.confirmedRise, v)
 		q.candidate = (q.candidate + v) / 2
 		q.streak++
 	}
 	need := 3
-	if v < old && !q.changed.IsZero() {
+	if v < old && !q.changed.IsZero() && !recovered {
 		need = 5
 	}
 	if q.streak >= need {
 		q.outgoing.Cost = q.candidate
+		// A single large delay at the end of three modest rises must not
+		// lock in an unconfirmed detour for the entire cooldown.
+		// Startup TCP_INFO includes handshake retransmissions. Require
+		// the first cost rise to be supported by all three samples too.
+		if v > old && (now.Before(q.fastUntil) || q.changed.IsZero() && !q.tcp.at.IsZero()) {
+			q.outgoing.Cost = q.confirmedRise
+		}
 		q.changed = now
 		q.streak = 0
 	}
@@ -123,6 +150,18 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 	} else if q.probeRTT > 0 {
 		v.RTTMS = max(1, int(q.probeRTT.Milliseconds()))
 	}
+	if l.adaptive && l.wire == "tcp" {
+		// The heartbeat shares the record stream with bulk traffic. Kernel
+		// RTT avoids mistaking local buffering for a longer physical path.
+		s := meshTCPSample(l.conn, now)
+		if s.rtt > 0 {
+			v.RTTMS = max(1, int(s.rtt.Milliseconds()))
+			if !q.tcp.at.IsZero() && s.sent >= q.tcp.sent+64 && s.lost >= q.tcp.lost {
+				v.LossBP = int(min(10000, (s.lost-q.tcp.lost)*10000/(s.sent-q.tcp.sent)))
+			}
+		}
+		q.tcp = s
+	}
 	if v.RTTMS == 0 {
 		v.RTTMS = meshDefaultCost - meshBaseCost
 	}
@@ -136,9 +175,33 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 	q.local = v
 	q.outgoing.Seq++
 	q.outgoing.Score = v.score()
+	if l.adaptive && (l.wire == "tcp" || l.wire == "quic") {
+		rx := l.trafficRX.Load()
+		rate := max(v.TXKiB, int(float64(rx-q.rx)/elapsed.Seconds()/1024))
+		q.rx = rx
+		if l.wire == "tcp" {
+			// Retransmissions have already been repaired by TCP. With proven
+			// delivery, bound their penalty so a slow relay cannot displace a
+			// fast direct link just because its counter includes retransmits.
+			// Retain raw telemetry in q.local. Stalls still override edgeCost.
+			v = q.tcpRouteSample(v, rate, now)
+		}
+		q.outgoing.Score = q.capacityScore(v, rate, now)
+		if l.wire == "tcp" {
+			q.outgoing.Score = q.tcpStartupScore(v, q.outgoing.Score, rate, now)
+		}
+	}
 	q.outgoing.Cost = meshEdgeCost(q.outgoing.Cost)
 	if owner && now.Sub(q.received) < meshTopologyTTL {
-		q.observe(max(q.outgoing.Score, q.peer.Score), now)
+		score := max(q.outgoing.Score, q.peer.Score)
+		// Relay links start with placeholder costs. Do not demote an
+		// active, healthy long-haul TCP link before their first sample
+		// series has propagated. Withdrawal and stall alarms bypass this.
+		if l.adaptive && l.wire == "tcp" && q.changed.IsZero() && now.Sub(l.started) < 25*time.Second && score >= 130 && (now.Before(q.provenUntil) || now.Before(q.fastUntil)) {
+			q.streak = 0
+		} else {
+			q.observe(score, now)
+		}
 	} else {
 		q.streak = 0
 	}
@@ -180,5 +243,59 @@ func (m *meshNetwork) probeQuality(l *overlayLink, msg peerMessage) {
 			q.stall.tcpReply = time.Time{}
 		}
 		q.probe = time.Time{}
+	}
+}
+
+// Remember demonstrated capacity across idle intervals. Apply the bounded
+// credit before the common cost owner commits it, never per destination.
+func (q *meshQuality) capacityScore(v MeshQualitySnapshot, rate int, now time.Time) int {
+	score := v.score()
+	if v.LossBP >= 200 || v.QueueMS >= 20 {
+		q.fastUntil = time.Time{}
+	} else if rate >= 1024 {
+		q.fastUntil = now.Add(5 * time.Minute)
+	}
+	if now.Before(q.fastUntil) {
+		score -= min(50, v.RTTMS/4)
+	}
+	return max(meshBaseCost, score)
+}
+
+func (q *meshQuality) tcpRouteSample(v MeshQualitySnapshot, rate int, now time.Time) MeshQualitySnapshot {
+	if v.QueueMS < 20 && v.LossBP >= 0 && (rate >= 1024 || now.Before(q.fastUntil) && rate >= 512 || now.Before(q.provenUntil) && rate >= 256 && v.RTTMS < 400) {
+		v.LossBP = min(v.LossBP, 40)
+	}
+	return v
+}
+
+// Preserve a recently demonstrated route through short public loss bursts.
+// Each low-throughput sample consumes the grace period, even if the socket
+// remains connected. A withdrawal or explicit stall still wins immediately.
+func (q *meshQuality) tcpStartupScore(v MeshQualitySnapshot, score, rate int, now time.Time) int {
+	if v.QueueMS >= 20 || v.RTTMS >= 500 {
+		q.provenUntil = time.Time{}
+		return score
+	}
+	if rate >= 1024 && v.RTTMS >= 100 {
+		if !now.Before(q.provenUntil) || score < q.provenScore {
+			q.provenScore = score
+		}
+		q.provenUntil = now.Add(30 * time.Second)
+	}
+	if now.Before(q.provenUntil) {
+		return min(score, q.provenScore+20)
+	}
+	return score
+}
+
+// A transport upgrade changes the session, not the geographic distance.
+// Do not advertise an unmeasured cheap shortcut during reconvergence.
+// New samples can replace this seed without waiting out a cost cooldown.
+func (q *meshQuality) inheritCost(old *meshQuality) {
+	if c := meshEdgeCost(old.outgoing.Cost); c > meshDefaultCost && c < meshMaxCost {
+		q.outgoing.Cost = c
+		if c >= 130 {
+			q.handoverUntil = time.Now().Add(40 * time.Second)
+		}
 	}
 }

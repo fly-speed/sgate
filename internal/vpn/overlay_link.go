@@ -49,6 +49,9 @@ func (l *overlayListener) Close() error {
 // overlayLink owns a bounded unreliable IP queue and one serialized control
 // stream. The authenticated transport supplies encryption and replay protection.
 type overlayLink struct {
+	replica              *meshReplica
+	interactiveCapable   bool
+	interactive          atomic.Pointer[meshInteractive]
 	inlineRelayID        string
 	inlinePackets        [reliableBatchPackets][]byte
 	inlineHost           meshHostWriter
@@ -60,6 +63,7 @@ type overlayLink struct {
 	backlogLoss          atomic.Uint64
 	queueOverflows       atomic.Uint64
 	preference           bool
+	adaptive             bool
 	selectionID          string
 	dialEndpoint         string
 	started              time.Time
@@ -107,6 +111,7 @@ type overlayLink struct {
 	onProbe              func([]byte)
 }
 type overlayPacket struct {
+	copyID            uint64
 	queuedAt          time.Time
 	transit           bool
 	ingress           string
@@ -162,6 +167,8 @@ func (l *overlayLink) enqueueIP(p []byte, transit bool, downstream *meshTCPStrea
 func (l *overlayLink) enqueueSmall(p []byte, transit bool, ingress string) bool {
 	return l.enqueueClassified(p, transit, nil, 0, ingress, true, nil)
 }
+
+const meshSmallReserve = 8
 
 func (l *overlayLink) enqueueClassified(p []byte, transit bool, downstream *meshTCPStream, redirects uint8, ingress string, small bool, incoming *overlayLink) bool {
 	return l.enqueuePacket(p, transit, downstream, redirects, ingress, small, incoming, nil)
@@ -269,6 +276,13 @@ func (l *overlayLink) enqueuePacket(p []byte, transit bool, downstream *meshTCPS
 		l.meshTCP.enqueue(l, packet)
 		return true
 	}
+	side := l.interactive.Load()
+	if side == nil && l.replica != nil {
+		side = l.replica.backup.Load()
+	}
+	if side != nil && side.offer(packet) {
+		return true
+	}
 	outgoing := l.queue
 	if !small && l.tcpQueue != nil && len(p) > 9 && p[9] == 6 && !tcpACKOnly(p) {
 		outgoing = l.tcpQueue
@@ -320,8 +334,14 @@ func (l *overlayLink) enqueuePacket(p []byte, transit bool, downstream *meshTCPS
 		}
 	}
 	packet.urgent = urgent
+	// Preserve the existing bulk limit. Leave space in the same FIFO
+	// for small replies and ACKs even during a burst of TUN segments.
+	admission := outgoing
+	if l.wire == "tcp" && l.meshServer != nil && len(p) > 256 && len(outgoing) >= queueSize {
+		admission = nil
+	}
 	select {
-	case outgoing <- packet:
+	case admission <- packet:
 		if burst != nil {
 			burst.queued = true
 			burst.urgent = burst.urgent || urgent

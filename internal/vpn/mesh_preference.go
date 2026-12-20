@@ -43,7 +43,7 @@ func preferredMeshEndpoint(n MeshMember, l *overlayLink) string {
 			break
 		}
 		wire, _, err := meshEndpoint(endpoint)
-		if err == nil && meshWirePriority(wire) < meshWirePriority(l.wire) {
+		if err == nil && (meshWirePriority(wire) < meshWirePriority(l.wire) || l.adaptive && adaptivePair(wire, l.wire)) {
 			return endpoint
 		}
 	}
@@ -66,6 +66,7 @@ func meshSelectionID(local, remote string, h, peer meshHello) string {
 }
 
 type meshUpgradeAttempt struct {
+	limit time.Duration
 	from  *overlayLink
 	ready chan bool
 }
@@ -74,7 +75,7 @@ type meshPreferenceMessage struct {
 	Sequence int    `json:"sequence,omitempty"`
 }
 
-func meshPreferenceExchange(ctx context.Context, st controlChannel, dial bool, interval time.Duration) error {
+func meshPreferenceExchange(ctx context.Context, st controlChannel, dial bool, interval, limit time.Duration) error {
 	// Authenticated candidate traffic is kept separate from the active route.
 	// The old connection remains usable throughout readiness confirmation.
 	deadline := time.Now().Add(8 * time.Second)
@@ -108,11 +109,15 @@ func meshPreferenceExchange(ctx context.Context, st controlChannel, dial bool, i
 				case <-timer.C:
 				}
 			}
+			start := time.Now()
 			if err := write("mesh-prefer-ping", seq); err != nil {
 				return err
 			}
 			if err := read("mesh-prefer-pong", seq); err != nil {
 				return err
+			}
+			if limit > 0 && time.Since(start) > limit {
+				return errors.New("candidate RTT too high")
 			}
 		}
 		if err := write("mesh-prefer-commit", 0); err != nil {
@@ -154,6 +159,8 @@ func (m *meshNetwork) watchPreference(ctx context.Context, n MeshMember) {
 	var observed *overlayLink
 	var candidate string
 	var next time.Time
+	var trend meshTrend
+	holds := make(map[string]meshEndpointHold)
 	streak, failures := 0, 0
 	for {
 		select {
@@ -171,7 +178,31 @@ func (m *meshNetwork) watchPreference(ctx context.Context, n MeshMember) {
 			streak = 0
 			continue
 		}
-		endpoint := preferredMeshEndpoint(n, current)
+		now := time.Now()
+		if current != observed {
+			trend = meshTrend{}
+		}
+		// Once routing has diverted the transfer, idle control samples
+		// cannot justify a second, independent protocol migration.
+		active, ok := m.route(n.ID)
+		if ok && active.link != current {
+			trend = meshTrend{}
+		}
+		degraded := current.adaptive && (!ok || active.link == current) && trend.update(current.transportSample(now))
+		if current.adaptive && current.wire == "quic" && trend.lossyControlPath() {
+			trend.until = now.Add(30 * time.Second)
+			degraded = true
+		}
+		endpoint := adaptiveEndpoint(n, current, degraded)
+		if current.adaptive && endpoint != "" {
+			wire, _, _ := meshEndpoint(endpoint)
+			if current.wire == "tcp" && wire == "quic" && (trend.lossyControlPath() || trend.deferQUIC(degraded)) {
+				endpoint = ""
+			}
+		}
+		if now.Before(holds[endpoint].until) {
+			endpoint = ""
+		}
 		if current != observed || endpoint != candidate {
 			observed = current
 			candidate = endpoint
@@ -179,11 +210,15 @@ func (m *meshNetwork) watchPreference(ctx context.Context, n MeshMember) {
 			failures = 0
 			next = current.started.Add(p.settle)
 		}
-		now := time.Now()
 		if endpoint == "" || now.Before(next) || now.Before(cooldown) {
 			continue
 		}
-		if !m.probePreferred(ctx, n, endpoint) {
+		probeStarted := time.Now()
+		probeOK := m.probePreferred(ctx, n, endpoint)
+		if current.adaptive && current.wire == "tcp" && trend.prev.rtt >= 100*time.Millisecond && time.Since(probeStarted) > 8*trend.prev.rtt {
+			probeOK = false
+		}
+		if !probeOK {
 			streak = 0
 			failures++
 			delay := p.backoff
@@ -227,8 +262,18 @@ func (m *meshNetwork) watchPreference(ctx context.Context, n MeshMember) {
 			next = time.Now().Add(p.backoff)
 			continue
 		}
+		if degraded && meshBulkRecovered(trend.prev, current.transportSample(time.Now())) {
+			conn.CloseWithError(0, "active link recovered")
+			trend = meshTrend{}
+			next = time.Now().Add(p.settle)
+			continue
+		}
 		conn.endpoint = endpoint
-		attempt := &meshUpgradeAttempt{from: current, ready: make(chan bool, 1)}
+		var limit time.Duration
+		if current.adaptive && trend.prev.rtt > 0 {
+			limit = max(80*time.Millisecond, trend.prev.rtt*2+20*time.Millisecond)
+		}
+		attempt := &meshUpgradeAttempt{limit: limit, from: current, ready: make(chan bool, 1)}
 		m.wg.Add(1)
 		go func() { defer m.wg.Done(); m.attachPreference(ctx, conn, n, true, attempt) }()
 		select {
@@ -237,12 +282,20 @@ func (m *meshNetwork) watchPreference(ctx context.Context, n MeshMember) {
 		case ok := <-attempt.ready:
 			if !ok {
 				next = time.Now().Add(p.backoff)
+			} else if degraded {
+				// Quarantine the impaired endpoint across link replacement. Repeated
+				// failed recoveries increase the hold, bounded at ten cooldowns.
+				now = time.Now()
+				h := holds[current.dialEndpoint].failed(now, p.cooldown)
+				holds[current.dialEndpoint] = h
+				penalty := h.delay
+				m.logLifecycle("preference_hold", n.ID, "outbound", current.wire, current, "sustained_degradation", penalty.Milliseconds())
 			}
 		}
 	}
 }
 func (m *meshNetwork) upgradeAllowedLocked(old *overlayLink, n MeshMember, wire, initiator, token string) bool {
-	return old != nil && old.preference && old.conn.Context().Err() == nil && old.selectionID != "" && old.selectionID == token && m.initiators[n.ID] == initiator && meshWirePriority(wire) < meshWirePriority(old.wire) && !time.Now().Before(m.upgradeAfter[n.ID])
+	return old != nil && old.preference && old.conn.Context().Err() == nil && old.selectionID != "" && old.selectionID == token && m.initiators[n.ID] == initiator && (meshWirePriority(wire) < meshWirePriority(old.wire) || old.adaptive && adaptivePair(wire, old.wire)) && !time.Now().Before(m.upgradeAfter[n.ID])
 }
 func (m *meshNetwork) closeReplacedLink(ctx context.Context, old *overlayLink, upgraded bool, id, wire string) {
 	if old == nil {
@@ -266,4 +319,19 @@ func (m *meshNetwork) closeReplacedLink(ctx context.Context, old *overlayLink, u
 		old.noteEnd("protocol_replaced", nil)
 		old.conn.CloseWithError(0, "preferred protocol ready")
 	}()
+}
+
+// Track each endpoint independently. Alternating failures of TCP and QUIC
+// must not reset the backoff for the other transport.
+type meshEndpointHold struct {
+	until time.Time
+	delay time.Duration
+}
+
+func (h meshEndpointHold) failed(now time.Time, cooldown time.Duration) meshEndpointHold {
+	d := 2 * cooldown
+	if h.delay > 0 && now.Sub(h.until.Add(-h.delay)) <= 15*cooldown {
+		d = min(10*cooldown, 2*h.delay)
+	}
+	return meshEndpointHold{now.Add(d), d}
 }

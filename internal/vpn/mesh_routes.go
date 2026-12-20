@@ -242,7 +242,10 @@ func (m *meshNetwork) rebuildRoutesLocked() {
 	m.settleRelayCostsLocked(table, incumbents, now)
 	m.updateDrainsLocked(table, now)
 	m.routes.Store(table)
-	if len(m.pendingIP) > 0 {
+	m.startup.Lock()
+	waiting := len(m.startup.entries) > 0
+	m.startup.Unlock()
+	if waiting || len(m.pendingIP) > 0 {
 		m.signalRouteWatcher()
 	}
 }
@@ -329,6 +332,9 @@ func (m *meshNetwork) watchTopology(ctx context.Context) {
 			m.mu.Unlock()
 		}
 		next := m.drainHandover(time.Now())
+		if start := m.drainStart(time.Now()); !start.IsZero() && (next.IsZero() || start.Before(next)) {
+			next = start
+		}
 		if !due.IsZero() && (next.IsZero() || due.Before(next)) {
 			next = due
 		}

@@ -27,6 +27,10 @@ func (h meshHello) heartbeatInterval() time.Duration {
 }
 
 type meshHello struct {
+	Redundant      bool                      `json:"interactive_copy_v1,omitempty"`
+	Secondary      bool                      `json:"interactive_secondary,omitempty"`
+	Interactive    bool                      `json:"interactive_tcp_v1,omitempty"`
+	Parent         string                    `json:"interactive_parent,omitempty"`
 	SparseStream   bool                      `json:"sparse_stream_v1,omitempty"`
 	ReliableRepair bool                      `json:"small_reliable_repair_v1,omitempty"`
 	GapConfirm     bool                      `json:"small_gap_confirm_v1,omitempty"`
@@ -39,6 +43,7 @@ type meshHello struct {
 	SplitTCP       bool                      `json:"split_tcp_v1,omitempty"`
 	TCPStream      bool                      `json:"tcp_stream,omitempty"`
 	Preference     bool                      `json:"preference,omitempty"`
+	Adaptive       bool                      `json:"adaptive_preference,omitempty"`
 	SelectionNonce string                    `json:"selection_nonce,omitempty"`
 	ReplaceToken   string                    `json:"replace_token,omitempty"`
 	MultiHop       bool                      `json:"multi_hop,omitempty"`
@@ -66,6 +71,7 @@ type meshNetwork struct {
 	lastError        map[string]string
 	wg               sync.WaitGroup
 	routes           atomic.Pointer[meshRouteTable]
+	startup          meshStartupQueue
 	pendingIP        []meshPendingIP
 	pendingReap      time.Time // minimum expiry across both handover TTLs
 	settling         map[string]time.Time
@@ -298,34 +304,24 @@ func (m *meshNetwork) dial(ctx context.Context, n MeshMember) {
 			}
 			continue
 		}
-		for _, endpoint := range n.endpoints() {
-			auth, cancel := context.WithTimeout(ctx, 8*time.Second)
-			dial := m.dialTransport
-			if dial == nil {
-				dial = dialMeshTransport
-			}
-			m.mu.Lock()
-			if m.dialAttempts == nil {
-				m.dialAttempts = make(map[string]uint64)
-			}
-			m.dialAttempts[n.ID]++
-			m.mu.Unlock()
-			wire, _, _ := meshEndpoint(endpoint)
-			m.logLifecycle("dial_start", n.ID, "outbound", wire, nil, "", retry.Milliseconds())
-			c, err := dial(auth, n, endpoint, m.s.cfg.Mesh.TLS, m.s.cfg.Stats)
-			cancel()
-			if err == nil {
-				c.endpoint = endpoint
-				if m.attach(ctx, c, n, true) {
-					retry = 250 * time.Millisecond
+		endpoints := n.endpoints()
+		for len(endpoints) > 0 {
+			var connected bool
+			if coldPair(endpoints) {
+				var winner int
+				connected, winner = m.dialColdPair(ctx, n, endpoints, retry)
+				// Preserve immediate fallback after TCP authentication failure or disconnect.
+				if winner == 0 {
+					endpoints = endpoints[1:]
+				} else {
+					endpoints = nil
 				}
 			} else {
-				m.logLifecycle("dial_failed", n.ID, "outbound", wire, nil, meshErrorClass(err), retry.Milliseconds())
-				m.mu.Lock()
-				if current := m.links[n.ID]; current == nil || current.conn.Context().Err() != nil {
-					m.lastError[n.ID] = err.Error()
-				}
-				m.mu.Unlock()
+				connected = m.dialEndpoint(ctx, n, endpoints[0], retry, nil)
+				endpoints = endpoints[1:]
+			}
+			if connected {
+				retry = 250 * time.Millisecond
 			}
 			if ctx.Err() != nil {
 				return
@@ -365,6 +361,9 @@ func (m *meshNetwork) attach(ctx context.Context, c *meshConnection, n MeshMembe
 	return m.attachPreference(ctx, c, n, dial, nil)
 }
 func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n MeshMember, dial bool, attempt *meshUpgradeAttempt) (established bool) {
+	return m.attachCandidate(ctx, c, n, dial, attempt, nil)
+}
+func (m *meshNetwork) attachCandidate(ctx context.Context, c *meshConnection, n MeshMember, dial bool, attempt *meshUpgradeAttempt, claim func() bool) (established bool) {
 	direction := "inbound"
 	if dial {
 		direction = "outbound"
@@ -400,7 +399,7 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 		return false
 	}
 	st.SetDeadline(time.Now().Add(8 * time.Second))
-	h := meshHello{SparseStream: c.wire == "quic", GapConfirm: c.wire == "quic", PathBatch: c.wire == "quic", TailWitness: c.wire == "quic", WideBatch: c.wire == "quic", ReliableRepair: c.wire == "quic", GapRepair: c.wire == "quic", SmallBatch: c.wire == "quic", SmallRepair: c.wire == "quic", SplitTCP: c.wire == "quic", TCPStream: c.wire == "quic", Preference: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
+	h := meshHello{Redundant: c.wire == "tcp", Interactive: c.wire == "tcp", SparseStream: c.wire == "quic", GapConfirm: c.wire == "quic", PathBatch: c.wire == "quic", TailWitness: c.wire == "quic", WideBatch: c.wire == "quic", ReliableRepair: c.wire == "quic", GapRepair: c.wire == "quic", SmallBatch: c.wire == "quic", SmallRepair: c.wire == "quic", SplitTCP: c.wire == "quic", TCPStream: c.wire == "quic", Preference: true, Adaptive: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
 	if h.SelectionNonce == "" {
 		return false
 	}
@@ -426,7 +425,11 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 	stage = "hello_identity_network_mtu"
 	var remote meshHello
 	if dial {
-		e = writeJSONLimit(st, h, 64<<10)
+		if claim != nil && c.wire == "tcp" {
+			e = writeColdHello(st, h, meshTCPSample(c.connection, time.Now()))
+		} else {
+			e = writeJSONLimit(st, h, 64<<10)
+		}
 		if e == nil {
 			e = readJSONLimit(st, &remote, 64<<10)
 		}
@@ -437,6 +440,12 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 		}
 	}
 	if e != nil || remote.ID != n.ID || remote.Network != h.Network || remote.MTU != h.MTU || !c.supportsPackets() {
+		return false
+	}
+	// Elect before sending the access proof. Even a simultaneous hello
+	// cannot authenticate two sessions or publish conflicting routes.
+	if claim != nil && ((c.wire == "tcp" && !waitColdTCP(ctx, meshTCPSample(c.connection, time.Now()))) || !claim()) {
+		stage = "cold_superseded"
 		return false
 	}
 	stage = "access_source_ip"
@@ -453,10 +462,17 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 	}
 	stage = "access_authentication"
 	if err := authConfig.authenticateMesh(c, st, n, h, remote, dial); err != nil {
-		if attempt == nil && remote.ReplaceToken == "" {
+		if attempt == nil && remote.ReplaceToken == "" && remote.Parent == "" {
 			m.setAddressError(n.ID, err)
 		}
 		return false
+	}
+	if remote.Parent != "" {
+		stage = "interactive_binding"
+		if dial || c.wire != "tcp" || !remote.Interactive || remote.ReplaceToken != "" {
+			return false
+		}
+		return m.bindInteractive(c, st, n, remote.Parent, usedGrant, false, remote.Secondary)
 	}
 	stage = "address_advertisement"
 	if m.s.cfg.Mesh.addresses != nil {
@@ -499,7 +515,11 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 			return false
 		}
 		stage = "protocol_upgrade_confirmation"
-		if err := meshPreferenceExchange(ctx, st, dial, m.preferenceTiming().confirm); err != nil {
+		var limit time.Duration
+		if attempt != nil {
+			limit = attempt.limit
+		}
+		if err := meshPreferenceExchange(ctx, st, dial, m.preferenceTiming().confirm, limit); err != nil {
 			return false
 		}
 	}
@@ -550,7 +570,25 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 		}
 	}
 	l.wire = c.wire
+	if c.wire == "tcp" {
+		l.queue = make(chan *overlayPacket, queueSize+meshSmallReserve)
+	}
 	l.preference = h.Preference && remote.Preference
+	l.adaptive = l.preference && h.Adaptive && remote.Adaptive
+	// Limit only data waiting for transmission, not the in-flight BDP.
+	if l.adaptive && l.wire == "tcp" {
+		if r, ok := l.conn.(*recordConnection); ok {
+			raw := r.raw
+			if b, ok := raw.(*bufferedConnection); ok {
+				raw = b.Conn
+			}
+			_ = setTCPNotSentLowat(raw, 256<<10)
+		}
+	}
+	l.interactiveCapable = h.Interactive && remote.Interactive && selectionID != ""
+	if l.interactiveCapable && h.Redundant && remote.Redundant {
+		l.replica = new(meshReplica)
+	}
 	l.selectionID = selectionID
 	l.dialEndpoint = c.endpoint
 	l.meshGrant = usedGrant
@@ -618,6 +656,9 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 	}
 	m.initiators[n.ID] = initiator
 	l.started = time.Now()
+	if upgraded && old != nil && l.multiHop && old.multiHop {
+		l.quality.inheritCost(&old.quality)
+	}
 	m.restoreStallLocked(n.ID, l)
 	m.links[n.ID] = l
 	if upgraded {
@@ -662,6 +703,14 @@ func (m *meshNetwork) attachPreference(ctx context.Context, c *meshConnection, n
 			l.inlineHost, _ = m.s.dev.(meshHostWriter)
 		}
 		l.transitCache = &incomingHosts
+	}
+	if dial && l.interactiveCapable && l.dialEndpoint != "" {
+		m.wg.Add(1)
+		go func() { defer m.wg.Done(); m.watchInteractive(l, n, false) }()
+	}
+	if dial && l.replica != nil && l.dialEndpoint != "" && meshTCPSample(l.conn, time.Now()).rtt >= 100*time.Millisecond {
+		m.wg.Add(1)
+		go func() { defer m.wg.Done(); m.watchInteractive(l, n, true) }()
 	}
 	l.run(ctx, m.s.cfg.MTU, func(p []byte) { m.s.receiveMeshPacket(n, p, nil, l, true) }, func(msg peerMessage) error {
 		if msg.Kind == "mesh-keepalive" && remote.Heartbeat {
@@ -708,7 +757,10 @@ func (m *meshNetwork) send(ip netip.Addr, p []byte) bool {
 		return false
 	}
 	route, ok := m.route(n.ID)
-	return ok && route.link.send(p)
+	if !ok {
+		return m.holdStart(n, ip, p)
+	}
+	return route.link.send(p)
 }
 func (m *meshNetwork) message(id string, msg peerMessage) bool {
 	route, ok := m.route(id)
