@@ -55,7 +55,7 @@ func setTCPNotSentLowat(conn net.Conn, bytes int) error {
 func meshBulkTimeout(c net.Conn) {
 	if t := underlyingTCP(c); t != nil {
 		if fd, e := t.SyscallConn(); e == nil {
-			_ = fd.Control(func(v uintptr) { _ = unix.SetsockoptInt(int(v), unix.IPPROTO_TCP, unix.TCP_USER_TIMEOUT, 4000) })
+			_ = fd.Control(func(v uintptr) { _ = unix.SetsockoptInt(int(v), unix.IPPROTO_TCP, unix.TCP_USER_TIMEOUT, 2500) })
 		}
 	}
 }

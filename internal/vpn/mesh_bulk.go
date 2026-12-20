@@ -44,7 +44,10 @@ func (m *meshNetwork) bindBulk(l *overlayLink, c *meshConnection, st controlChan
 		return false
 	}
 	st.SetDeadline(time.Time{})
-	_ = setTCPNotSentLowat(r.raw, 64<<10)
+	// This socket carries neither heartbeats nor short requests. Allow
+	// one local WAN queue worth of segments to cross short ACK gaps
+	// without spilling a GSO burst back into the inner TCP sender.
+	_ = setTCPNotSentLowat(r.raw, 256<<10)
 	meshBulkTimeout(r.raw)
 	// A one-way outage can also swallow FIN/RST. Do not hold the
 	// binding lock for the lifetime of the old socket. Only the current

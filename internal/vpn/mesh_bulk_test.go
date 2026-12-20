@@ -101,3 +101,24 @@ func TestMeshBulkGrace(t *testing.T) {
 		t.Fatal("unbounded grace")
 	}
 }
+
+func TestMeshBulkCostRebind(t *testing.T) {
+	var q meshQuality
+	a, b := new(recordConnection), new(recordConnection)
+	now := time.Now()
+	tick := func(c *recordConnection, n, d uint64, want int) {
+		t.Helper()
+		now = now.Add(5 * time.Second)
+		loss, ok := q.bulkLoss(c, meshSample{at: now, sent: n, lost: d})
+		if ok != (want >= 0) || ok && loss != want {
+			t.Fatalf("loss=%d valid=%v want=%d", loss, ok, want)
+		}
+	}
+	tick(a, 100, 1, -1)
+	tick(a, 200, 3, 200)
+	tick(b, 500, 40, -1)
+	tick(b, 510, 41, -1)
+	tick(b, 710, 42, 50)
+	tick(nil, 0, 0, -1)
+	tick(a, 900, 10, -1)
+}

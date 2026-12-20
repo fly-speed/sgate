@@ -53,6 +53,8 @@ type meshQuality struct {
 	provenScore             int
 	stall                   meshStall
 	tcp                     meshSample
+	bulkSocket              *recordConnection
+	bulkSample              meshSample
 	rx                      uint64
 	fastUntil               time.Time
 	local                   MeshQualitySnapshot
@@ -170,6 +172,17 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 			sparse = q.sparse.sample(now, s.sent-q.tcp.sent, s.lost-q.tcp.lost)
 		}
 		q.tcp = s
+		// After splitting the stream, control retransmits no longer measure
+		// the download. Use a full interval on the same data socket only.
+		data := l.bulk.Load()
+		var sample meshSample
+		if data != nil {
+			sample = meshTCPSample(data, now)
+		}
+		if loss, ok := q.bulkLoss(data, sample); ok {
+			v.LossBP = loss
+			sparse = -1
+		}
 	}
 	if v.RTTMS == 0 {
 		v.RTTMS = meshDefaultCost - meshBaseCost
@@ -184,6 +197,12 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 	q.local = v
 	if v.RTTMS >= 100 && sparse >= 0 {
 		v.LossBP = sparse
+		// Sparse keepalive loss can be counted in four overlapping windows.
+		// On a responsive, idle split TCP link don't price it like sustained
+		// payload loss. Keep a penalty, and never discount an alarm.
+		if l.wire == "tcp" && q.bulkSocket != nil && v.TXKiB < 64 && l.trafficRX.Load()-q.rx < uint64(elapsed.Seconds()*65536) && v.QueueMS < 20 && v.RTTMS < 400 && !q.peer.Degraded && !q.outgoing.Degraded && now.Sub(q.stall.tcpReply) <= 6*time.Second {
+			v.LossBP = min(v.LossBP, 80)
+		}
 	}
 	q.outgoing.Seq++
 	q.outgoing.Score = v.score()
@@ -355,4 +374,15 @@ func (q *meshQuality) responsiveTCPScore(score int, now time.Time) int {
 		return score
 	}
 	return min(score, max(v.RTTMS+10, score-25))
+}
+
+// Rebinding resets TCP_INFO counters even if the new socket has already
+// sent more data than its predecessor by the next topology refresh.
+func (q *meshQuality) bulkLoss(data *recordConnection, s meshSample) (int, bool) {
+	old, prev := q.bulkSocket, q.bulkSample
+	q.bulkSocket, q.bulkSample = data, s
+	if data == nil || old != data || prev.at.IsZero() || !s.at.After(prev.at) || s.sent < prev.sent+64 || s.lost < prev.lost {
+		return 0, false
+	}
+	return int(min(10000, (s.lost-prev.lost)*10000/(s.sent-prev.sent))), true
 }

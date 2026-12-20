@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/netip"
 	"slices"
 	"sort"
@@ -242,6 +243,21 @@ func (m *meshNetwork) rebuildRoutesLocked() {
 	m.settleRelayCostsLocked(table, incumbents, now)
 	m.updateDrainsLocked(table, now)
 	m.routes.Store(table)
+	// Only report changes of next hop. A connection event alone cannot
+	// distinguish metric-driven detours from loss of the direct session.
+	if prev != nil {
+		for id, r := range table.routes {
+			old := prev.routes[id]
+			if old.next == r.next || old.next == "" || (old.hops != 1 && r.hops != 1) {
+				continue
+			}
+			direct := 0
+			if l := m.links[id]; l != nil && l.conn.Context().Err() == nil {
+				direct = l.quality.edgeCost()
+			}
+			log.Printf("mesh route node=%q dst=%q from=%q to=%q direct_cost=%d selected_cost=%d", m.s.cfg.Mesh.ID, id, old.next, r.next, direct, r.cost)
+		}
+	}
 	m.startup.Lock()
 	waiting := len(m.startup.entries) > 0
 	m.startup.Unlock()

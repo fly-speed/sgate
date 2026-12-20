@@ -87,8 +87,12 @@ func (m *meshNetwork) watchInteractive(l *overlayLink, n MeshMember, secondary, 
 	retry := time.Second
 	for l.ctx.Err() == nil {
 		start := time.Now()
-		m.dialInteractive(l, n, retry, secondary, bulk)
-		if time.Since(start) > time.Minute {
+		bound := m.dialInteractive(l, n, retry, secondary, bulk)
+		if bound && bulk && time.Since(start) >= time.Second {
+			// Repair a previously authenticated data lane promptly. Failed
+			// handshakes still back off and never disturb the parent.
+			retry = 250 * time.Millisecond
+		} else if time.Since(start) > time.Minute {
 			retry = time.Second
 		}
 		select {
@@ -100,19 +104,19 @@ func (m *meshNetwork) watchInteractive(l *overlayLink, n MeshMember, secondary, 
 	}
 }
 
-func (m *meshNetwork) dialInteractive(l *overlayLink, n MeshMember, retry time.Duration, secondary, bulk bool) {
+func (m *meshNetwork) dialInteractive(l *overlayLink, n MeshMember, retry time.Duration, secondary, bulk bool) bool {
 	ctx, cancel := context.WithTimeout(l.ctx, 8*time.Second)
 	defer cancel()
 	c, err := dialMeshTransport(ctx, n, l.dialEndpoint, m.s.cfg.Mesh.TLS, m.s.cfg.Stats)
 	if err != nil {
-		return
+		return false
 	}
 	defer c.CloseWithError(0, "interactive finished")
 	stop := context.AfterFunc(l.ctx, func() { c.CloseWithError(0, "parent finished") })
 	defer stop()
 	st, err := c.OpenStreamSync(ctx)
 	if err != nil {
-		return
+		return false
 	}
 	st.SetDeadline(time.Now().Add(8 * time.Second))
 	cfg := m.s.cfg.Mesh
@@ -125,16 +129,16 @@ func (m *meshNetwork) dialInteractive(l *overlayLink, n MeshMember, retry time.D
 		sample = meshSample{}
 	}
 	if h.Nonce == "" || writeColdHello(st, h, sample) != nil || readJSONLimit(st, &peer, 64<<10) != nil || !peer.Interactive || bulk && !peer.Bulk || peer.ID != n.ID || peer.Network != h.Network || peer.MTU != h.MTU {
-		return
+		return false
 	}
-	if sample.rtt >= 100*time.Millisecond && meshTCPSample(c.connection, time.Now()).lost > 0 {
+	if !bulk && sample.rtt >= 100*time.Millisecond && meshTCPSample(c.connection, time.Now()).lost > 0 {
 		m.logLifecycle("interactive_retry", n.ID, "outbound", "tcp", l, "hello_retransmission", retry.Milliseconds())
-		return
+		return false
 	}
 	if cfg.authenticateMesh(c, st, n, h, peer, true) != nil {
-		return
+		return false
 	}
-	m.bindInteractive(c, st, n, l.selectionID, nil, true, secondary, bulk)
+	return m.bindInteractive(c, st, n, l.selectionID, nil, true, secondary, bulk)
 }
 
 func (m *meshNetwork) bindInteractive(c *meshConnection, st controlChannel, n MeshMember, parent string, grant *MeshAccessGrant, dial, secondary, bulk bool) bool {
