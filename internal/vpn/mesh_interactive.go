@@ -83,11 +83,11 @@ func (s *meshInteractive) offer(packet *overlayPacket) bool {
 	}
 }
 
-func (m *meshNetwork) watchInteractive(l *overlayLink, n MeshMember, secondary bool) {
+func (m *meshNetwork) watchInteractive(l *overlayLink, n MeshMember, secondary, bulk bool) {
 	retry := time.Second
 	for l.ctx.Err() == nil {
 		start := time.Now()
-		m.dialInteractive(l, n, retry, secondary)
+		m.dialInteractive(l, n, retry, secondary, bulk)
 		if time.Since(start) > time.Minute {
 			retry = time.Second
 		}
@@ -100,7 +100,7 @@ func (m *meshNetwork) watchInteractive(l *overlayLink, n MeshMember, secondary b
 	}
 }
 
-func (m *meshNetwork) dialInteractive(l *overlayLink, n MeshMember, retry time.Duration, secondary bool) {
+func (m *meshNetwork) dialInteractive(l *overlayLink, n MeshMember, retry time.Duration, secondary, bulk bool) {
 	ctx, cancel := context.WithTimeout(l.ctx, 8*time.Second)
 	defer cancel()
 	c, err := dialMeshTransport(ctx, n, l.dialEndpoint, m.s.cfg.Mesh.TLS, m.s.cfg.Stats)
@@ -116,7 +116,7 @@ func (m *meshNetwork) dialInteractive(l *overlayLink, n MeshMember, retry time.D
 	}
 	st.SetDeadline(time.Now().Add(8 * time.Second))
 	cfg := m.s.cfg.Mesh
-	h := meshHello{Secondary: secondary, Redundant: l.replica != nil, ID: cfg.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Access: true, ReceiverAuth: true, Nonce: meshNonce(), Interactive: true, Parent: l.selectionID}
+	h := meshHello{Bulk: bulk, Secondary: secondary, Redundant: l.replica != nil, ID: cfg.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Access: true, ReceiverAuth: true, Nonce: meshNonce(), Interactive: true, Parent: l.selectionID}
 	var peer meshHello
 	// Reuse the bounded primary hello sample. Do not repeatedly probe a
 	// uniformly lossy network or delay primary forwarding.
@@ -124,7 +124,7 @@ func (m *meshNetwork) dialInteractive(l *overlayLink, n MeshMember, retry time.D
 	if retry >= 8*time.Second {
 		sample = meshSample{}
 	}
-	if h.Nonce == "" || writeColdHello(st, h, sample) != nil || readJSONLimit(st, &peer, 64<<10) != nil || !peer.Interactive || peer.ID != n.ID || peer.Network != h.Network || peer.MTU != h.MTU {
+	if h.Nonce == "" || writeColdHello(st, h, sample) != nil || readJSONLimit(st, &peer, 64<<10) != nil || !peer.Interactive || bulk && !peer.Bulk || peer.ID != n.ID || peer.Network != h.Network || peer.MTU != h.MTU {
 		return
 	}
 	if sample.rtt >= 100*time.Millisecond && meshTCPSample(c.connection, time.Now()).lost > 0 {
@@ -134,10 +134,10 @@ func (m *meshNetwork) dialInteractive(l *overlayLink, n MeshMember, retry time.D
 	if cfg.authenticateMesh(c, st, n, h, peer, true) != nil {
 		return
 	}
-	m.bindInteractive(c, st, n, l.selectionID, nil, true, secondary)
+	m.bindInteractive(c, st, n, l.selectionID, nil, true, secondary, bulk)
 }
 
-func (m *meshNetwork) bindInteractive(c *meshConnection, st controlChannel, n MeshMember, parent string, grant *MeshAccessGrant, dial, secondary bool) bool {
+func (m *meshNetwork) bindInteractive(c *meshConnection, st controlChannel, n MeshMember, parent string, grant *MeshAccessGrant, dial, secondary, bulk bool) bool {
 	m.mu.Lock()
 	l := m.links[n.ID]
 	initiator := n.ID
@@ -152,6 +152,12 @@ func (m *meshNetwork) bindInteractive(c *meshConnection, st controlChannel, n Me
 	m.mu.Unlock()
 	if !valid {
 		return false
+	}
+	if bulk {
+		if secondary || !l.bulkCapable {
+			return false
+		}
+		return m.bindBulk(l, c, st, n, parent, dial)
 	}
 	s := &meshInteractive{queue: make(chan *overlayPacket, 64), flows: make(map[meshFlowKey]uint8)}
 	if dial {
@@ -244,6 +250,9 @@ func (m *meshNetwork) bindInteractive(c *meshConnection, st controlChannel, n Me
 		ctx, cancel := context.WithTimeout(l.ctx, 20*time.Second)
 		p, err := c.ReceiveDatagram(ctx)
 		cancel()
+		if err == nil {
+			l.sideProgress.Add(1)
+		}
 		if err == nil && len(p) == 1 && p[0] == 0 {
 			continue
 		}

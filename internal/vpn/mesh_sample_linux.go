@@ -1,8 +1,6 @@
 package vpn
 
 import (
-	"crypto/tls"
-	"net"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -13,15 +11,8 @@ func meshTCPSample(c connection, now time.Time) (s meshSample) {
 	if !ok {
 		return
 	}
-	raw := r.raw
-	if b, ok := raw.(*bufferedConnection); ok {
-		raw = b.Conn
-	}
-	if tlsConn, ok := raw.(*tls.Conn); ok {
-		raw = tlsConn.NetConn()
-	}
-	tcp, ok := raw.(*net.TCPConn)
-	if !ok {
+	tcp := underlyingTCP(r.raw)
+	if tcp == nil {
 		return
 	}
 	fd, err := tcp.SyscallConn()

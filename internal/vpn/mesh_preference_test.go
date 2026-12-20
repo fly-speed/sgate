@@ -205,8 +205,16 @@ func TestMeshAdaptiveTrend(t *testing.T) {
 }
 
 func TestMeshAdaptiveTCPReturn(t *testing.T) {
+	t.Run("distinctPorts", func(t *testing.T) { testMeshTCPReturn(t, false) })
+	t.Run("coldSamePort", func(t *testing.T) { testMeshTCPReturn(t, true) })
+}
+func testMeshTCPReturn(t *testing.T, cold bool) {
 	var available atomic.Bool
 	policy := meshPreferencePolicy{scan: 10 * time.Millisecond, settle: 50 * time.Millisecond, successGap: 20 * time.Millisecond, cooldown: time.Second, backoff: 50 * time.Millisecond, maxBackoff: 100 * time.Millisecond, confirm: 20 * time.Millisecond, drain: 20 * time.Millisecond, successes: 3}
+	if cold {
+		policy.settle = 15 * time.Second
+		policy.successGap = 5 * time.Second
+	}
 	nodes, _, devices := meshFixtureWithSetup(t, 2, false, func(nodes []*Server) {
 		for i, s := range nodes {
 			s.cfg.Mesh.Members = append([]MeshMember(nil), s.cfg.Mesh.Members...)
@@ -219,12 +227,19 @@ func TestMeshAdaptiveTCPReturn(t *testing.T) {
 				peer.Endpoints = nil
 				if i == 0 {
 					peer.Endpoints = []string{"tcp://" + nodes[j].mesh.listener.tcp.Addr().String(), "quic://" + nodes[j].mesh.listener.quic.Addr().String()}
+					if cold {
+						peer.Endpoints[1] = "quic://" + nodes[j].mesh.listener.tcp.Addr().String()
+					}
 				}
 			}
 			s.mesh.preferencePolicy = &policy
 			s.mesh.dialTransport = func(ctx context.Context, n MeshMember, ep string, cfg *tls.Config, stats *Stats) (*meshConnection, error) {
 				if wire, _, _ := meshEndpoint(ep); wire == "tcp" && !available.Load() {
 					return nil, errors.New("temporarily unavailable")
+				}
+				// The fixture uses ephemeral, distinct ports. Remap only the UDP socket.
+				if wire, _, _ := meshEndpoint(ep); cold && wire == "quic" {
+					ep = "quic://" + nodes[1].mesh.listener.quic.Addr().String()
 				}
 				return dialMeshTransport(ctx, n, ep, cfg, stats)
 			}
@@ -243,7 +258,17 @@ func TestMeshAdaptiveTCPReturn(t *testing.T) {
 		t.Fatal("missing fallback")
 	}
 	available.Store(true)
-	await(t, "return to configured TCP", func() bool { return wire() == "tcp" })
+	if cold {
+		deadline := time.Now().Add(8 * time.Second)
+		for wire() != "tcp" && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
+		if wire() != "tcp" {
+			t.Fatal("TCP-first cold fallback missed early recovery")
+		}
+	} else {
+		await(t, "return to configured TCP", func() bool { return wire() == "tcp" })
+	}
 	for i := range 2 {
 		packet := ipPacket(nodes[i].cfg.gateway().String(), nodes[1-i].cfg.gateway().String(), 160)
 		devices[i].out <- packet
@@ -308,5 +333,61 @@ func TestMeshAdaptiveThinWAN(t *testing.T) {
 		if i == 11 && tr.lossyControlPath() {
 			t.Fatal("stale loss")
 		}
+	}
+}
+
+func TestMeshPreferenceReturnGuard(t *testing.T) {
+	var g meshReturnGuard
+	now := time.Now()
+	tr := meshTrend{prev: meshSample{rtt: 185 * time.Millisecond}}
+	tr.history[1] = meshSample{sent: 20, lost: 3}
+	if g.deferReturn(&tr, now, false) {
+		t.Fatal("one burst")
+	}
+	tr.history[4] = meshSample{sent: 20, lost: 1}
+	if !g.deferReturn(&tr, now, false) {
+		t.Fatal("repeated loss")
+	}
+	tr.history = [6]meshSample{}
+	if !g.deferReturn(&tr, now.Add(60*time.Second), false) || g.deferReturn(&tr, now, true) || g.deferReturn(&tr, now.Add(91*time.Second), false) {
+		t.Fatal("hold or failover")
+	}
+	q := new(meshQUICMetrics)
+	if !meshQUICReady(q) || !meshQUICReady(nil) {
+		t.Fatal("clean candidate")
+	}
+	q.lost.Add(1)
+	if meshQUICReady(q) {
+		t.Fatal("candidate loss")
+	}
+	q.lost.Store(0)
+	q.pto.Add(1)
+	if meshQUICReady(q) {
+		t.Fatal("candidate timeout")
+	}
+}
+
+func TestMeshPreferenceSparseRecovery(t *testing.T) {
+	now := time.Now()
+	tr := meshTrend{prev: meshSample{at: now, rtt: 180 * time.Millisecond}, until: now.Add(30 * time.Second)}
+	for i := range tr.history {
+		tr.history[i] = meshSample{at: now.Add(-time.Duration(6-i) * 2 * time.Second), bytes: 5000, sent: 20, lost: 1}
+	}
+	if !tr.weakDatagrams() || tr.tcpStalled() {
+		t.Fatal("lossy but progressing")
+	}
+	var g meshReturnGuard
+	if !g.deferReturn(&tr, now, tr.tcpStalled()) {
+		t.Fatal("stale degradation bypassed guard")
+	}
+	for i := 3; i < 6; i++ {
+		tr.history[i].bytes = 0
+	}
+	if !tr.tcpStalled() || g.deferReturn(&tr, now, tr.tcpStalled()) {
+		t.Fatal("blocked real stall")
+	}
+	tr.history = [6]meshSample{}
+	if tr.tcpStalled() || tr.weakDatagrams() {
+		t.Fatal("idle")
 	}
 }

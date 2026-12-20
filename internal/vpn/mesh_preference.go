@@ -66,16 +66,17 @@ func meshSelectionID(local, remote string, h, peer meshHello) string {
 }
 
 type meshUpgradeAttempt struct {
-	limit time.Duration
-	from  *overlayLink
-	ready chan bool
+	failover bool
+	limit    time.Duration
+	from     *overlayLink
+	ready    chan bool
 }
 type meshPreferenceMessage struct {
 	Kind     string `json:"kind"`
 	Sequence int    `json:"sequence,omitempty"`
 }
 
-func meshPreferenceExchange(ctx context.Context, st controlChannel, dial bool, interval, limit time.Duration) error {
+func meshPreferenceExchange(ctx context.Context, st controlChannel, dial bool, interval, limit time.Duration, candidate *meshQUICMetrics) error {
 	// Authenticated candidate traffic is kept separate from the active route.
 	// The old connection remains usable throughout readiness confirmation.
 	deadline := time.Now().Add(8 * time.Second)
@@ -120,6 +121,10 @@ func meshPreferenceExchange(ctx context.Context, st controlChannel, dial bool, i
 				return errors.New("candidate RTT too high")
 			}
 		}
+		// Inspect the authenticated candidate before either peer replaces the route.
+		if !meshQUICReady(candidate) {
+			return errors.New("QUIC candidate lost packets during confirmation")
+		}
 		if err := write("mesh-prefer-commit", 0); err != nil {
 			return err
 		}
@@ -160,6 +165,7 @@ func (m *meshNetwork) watchPreference(ctx context.Context, n MeshMember) {
 	var candidate string
 	var next time.Time
 	var trend meshTrend
+	var recovery meshReturnGuard
 	holds := make(map[string]meshEndpointHold)
 	streak, failures := 0, 0
 	for {
@@ -189,26 +195,36 @@ func (m *meshNetwork) watchPreference(ctx context.Context, n MeshMember) {
 			trend = meshTrend{}
 		}
 		degraded := current.adaptive && (!ok || active.link == current) && trend.update(current.transportSample(now))
-		if current.adaptive && current.wire == "quic" && trend.lossyControlPath() {
+		if current.adaptive && current.wire == "quic" && (trend.lossyControlPath() || trend.weakDatagrams()) {
 			trend.until = now.Add(30 * time.Second)
 			degraded = true
+		}
+		wasHeld := now.Before(recovery.until)
+		emergency := degraded && trend.tcpStalled()
+		holdQUIC := current.adaptive && current.wire == "tcp" && recovery.deferReturn(&trend, now, emergency)
+		if holdQUIC && !wasHeld {
+			m.logLifecycle("preference_hold", n.ID, "outbound", "quic", current, "recent_tcp_retransmissions", recovery.until.Sub(now).Milliseconds())
 		}
 		endpoint := adaptiveEndpoint(n, current, degraded)
 		if current.adaptive && endpoint != "" {
 			wire, _, _ := meshEndpoint(endpoint)
-			if current.wire == "tcp" && wire == "quic" && (trend.lossyControlPath() || trend.deferQUIC(degraded)) {
+			if current.wire == "tcp" && wire == "quic" && !emergency && (holdQUIC || now.Sub(time.Unix(0, current.bulkRecent.Load())) < 6*time.Second || trend.lossyControlPath() || trend.deferQUIC(degraded)) {
 				endpoint = ""
 			}
 		}
 		if now.Before(holds[endpoint].until) {
 			endpoint = ""
 		}
+		timing := p
+		if cooldown.IsZero() && now.Sub(current.started) < 45*time.Second && current.adaptive && current.wire == "quic" && endpoint != "" && coldPair(n.endpoints()) && endpoint == n.endpoints()[0] {
+			timing = p.coldTCP()
+		}
 		if current != observed || endpoint != candidate {
 			observed = current
 			candidate = endpoint
 			streak = 0
 			failures = 0
-			next = current.started.Add(p.settle)
+			next = current.started.Add(timing.settle)
 		}
 		if endpoint == "" || now.Before(next) || now.Before(cooldown) {
 			continue
@@ -221,7 +237,7 @@ func (m *meshNetwork) watchPreference(ctx context.Context, n MeshMember) {
 		if !probeOK {
 			streak = 0
 			failures++
-			delay := p.backoff
+			delay := timing.backoff
 			for i := 1; i < failures && delay < p.maxBackoff; i++ {
 				delay = min(delay*2, p.maxBackoff)
 			}
@@ -232,7 +248,7 @@ func (m *meshNetwork) watchPreference(ctx context.Context, n MeshMember) {
 		failures = 0
 		streak++
 		m.logLifecycle("preference_probe_passed", n.ID, "outbound", current.wire, current, "candidate_authenticated", 0)
-		next = time.Now().Add(p.successGap)
+		next = time.Now().Add(timing.successGap)
 		if streak < p.successes {
 			continue
 		}
@@ -273,7 +289,7 @@ func (m *meshNetwork) watchPreference(ctx context.Context, n MeshMember) {
 		if current.adaptive && trend.prev.rtt > 0 {
 			limit = max(80*time.Millisecond, trend.prev.rtt*2+20*time.Millisecond)
 		}
-		attempt := &meshUpgradeAttempt{limit: limit, from: current, ready: make(chan bool, 1)}
+		attempt := &meshUpgradeAttempt{failover: emergency, limit: limit, from: current, ready: make(chan bool, 1)}
 		m.wg.Add(1)
 		go func() { defer m.wg.Done(); m.attachPreference(ctx, conn, n, true, attempt) }()
 		select {
@@ -334,4 +350,76 @@ func (h meshEndpointHold) failed(now time.Time, cooldown time.Duration) meshEndp
 		d = min(10*cooldown, 2*h.delay)
 	}
 	return meshEndpointHold{now.Add(d), d}
+}
+
+// Only a TCP-first cold fallback can accelerate probes. Keep the full
+// authentication streak, replacement cooldown and failure holds.
+func (p meshPreferencePolicy) coldTCP() meshPreferencePolicy {
+	p.settle = min(p.settle, 2*time.Second)
+	p.successGap = min(p.successGap, time.Second)
+	p.backoff = min(p.backoff, 2*time.Second)
+	return p
+}
+
+// A few clean idle samples must not erase repeated retransmissions on a WAN.
+// Keep this timer per neighbor across protocol upgrades, without delaying reconnects.
+type meshReturnGuard struct{ until time.Time }
+
+func (g *meshReturnGuard) deferReturn(t *meshTrend, now time.Time, emergency bool) bool {
+	if t.prev.rtt < 100*time.Millisecond {
+		return false
+	}
+	var lost, sent uint64
+	bins := 0
+	for _, d := range t.history {
+		lost += d.lost
+		sent += d.sent
+		if d.lost > 0 {
+			bins++
+		}
+	}
+	if bins >= 2 && lost >= 3 && lost*100 >= sent*2 {
+		g.until = now.Add(90 * time.Second)
+	}
+	// Preserve failover for a genuinely stalled TCP transfer.
+	return !emergency && now.Before(g.until)
+}
+
+func meshQUICReady(q *meshQUICMetrics) bool {
+	return q == nil || q.pto.Load() == 0 && q.lost.Load() == 0
+}
+
+// "degraded" can remain true for 30s after a lossy interval. Only waive
+// the return guard if delivery actually stopped despite retransmissions.
+func (t *meshTrend) tcpStalled() bool {
+	if t.prev.rtt < 100*time.Millisecond {
+		return false
+	}
+	var retries uint64
+	for _, h := range t.history[len(t.history)-3:] {
+		if h.at.IsZero() || h.bytes != 0 {
+			return false
+		}
+		retries += h.lost
+	}
+	return retries >= 2
+}
+
+// Small WAN datagrams do not benefit from TCP retransmission. Detect
+// sustained loss even when control traffic is too light for bulk thresholds.
+func (t *meshTrend) weakDatagrams() bool {
+	if t.prev.rtt < 100*time.Millisecond || t.history[0].at.IsZero() {
+		return false
+	}
+	var sent, lost, total uint64
+	bins := 0
+	for _, h := range t.history {
+		sent += h.sent
+		lost += h.lost
+		total += h.bytes
+		if h.lost > 0 {
+			bins++
+		}
+	}
+	return total < 256<<10 && bins >= 3 && sent >= 24 && lost >= 4 && lost*100 >= sent*3
 }

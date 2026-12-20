@@ -7,8 +7,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func setTCPNotSentLowat(conn net.Conn, bytes int) error {
+// Both client and accepted mesh sockets can be wrapped by HTTP buffering,
+// TLS and the Linux record reader. Unwrap only for socket operations.
+func underlyingTCP(conn net.Conn) *net.TCPConn {
 	for {
+		if b, ok := conn.(*bufferedConnection); ok {
+			conn = b.Conn
+			continue
+		}
 		if batched, ok := conn.(*tlsWriteBatchConn); ok {
 			conn = batched.Conn
 			continue
@@ -23,8 +29,13 @@ func setTCPNotSentLowat(conn net.Conn, bytes int) error {
 		}
 		break
 	}
-	tcp, ok := conn.(*net.TCPConn)
-	if !ok {
+	tcp, _ := conn.(*net.TCPConn)
+	return tcp
+}
+
+func setTCPNotSentLowat(conn net.Conn, bytes int) error {
+	tcp := underlyingTCP(conn)
+	if tcp == nil {
 		return unix.ENOTSOCK
 	}
 	raw, err := tcp.SyscallConn()
@@ -38,4 +49,13 @@ func setTCPNotSentLowat(conn net.Conn, bytes int) error {
 		return err
 	}
 	return socketErr
+}
+
+// Limit unacknowledged data on the disposable socket only.
+func meshBulkTimeout(c net.Conn) {
+	if t := underlyingTCP(c); t != nil {
+		if fd, e := t.SyscallConn(); e == nil {
+			_ = fd.Control(func(v uintptr) { _ = unix.SetsockoptInt(int(v), unix.IPPROTO_TCP, unix.TCP_USER_TIMEOUT, 4000) })
+		}
+	}
 }

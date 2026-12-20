@@ -97,7 +97,7 @@ func TestMeshReplicaDelayedPrimary(t *testing.T) {
 	m := nodes[dial].mesh
 	n, _ := m.s.cfg.Mesh.member(nodes[1-dial].cfg.Mesh.ID)
 	m.wg.Add(1)
-	go func() { defer m.wg.Done(); m.dialInteractive(l, n, time.Second, true) }()
+	go func() { defer m.wg.Done(); m.dialInteractive(l, n, time.Second, true, false) }()
 	await(t, "backup", func() bool { return l.replica.backup.Load() != nil && other.replica.backup.Load() != nil })
 	p := ipPacket(nodes[dial].cfg.gateway().String(), nodes[1-dial].cfg.gateway().String(), 84)
 	orig := overlayPackets.Get().(*overlayPacket)

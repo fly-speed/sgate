@@ -64,6 +64,7 @@ type meshQuality struct {
 	probeRTT                time.Duration
 	candidate, streak       int
 	confirmedRise           int
+	wanSpike                int
 }
 
 func (q *meshQuality) observe(v int, now time.Time) {
@@ -205,14 +206,25 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 	q.outgoing.Cost = meshEdgeCost(q.outgoing.Cost)
 	if owner && now.Sub(q.received) < meshTopologyTTL {
 		score := max(q.outgoing.Score, q.peer.Score)
-		if l.wire == "tcp" && now.Sub(l.started) < 30*time.Second {
+		// A temporary QUIC fallback advertises the same edge while the
+		// preferred TCP transport is being authenticated. Avoid committing
+		// a noisy initial price for a whole cooldown on either transport.
+		if (l.wire == "tcp" || l.adaptive && l.wire == "quic" && now.Sub(q.received) < 10*time.Second) && now.Sub(l.started) < 30*time.Second {
 			if q.deferInitialRise(score) {
+				q.wanSpike = 0
 				q.streak = 0
 				return
 			}
-			if l.adaptive && now.Sub(q.received) < 10*time.Second {
+			if l.wire == "tcp" && l.adaptive && now.Sub(q.received) < 10*time.Second {
 				score = q.warmScore(score, now)
 			}
+		}
+		if l.adaptive && l.wire == "tcp" {
+			if q.deferTCPSpike(score, now) {
+				q.streak = 0
+				return
+			}
+			score = q.responsiveTCPScore(score, now)
 		}
 		q.observe(score, now)
 	} else {
@@ -311,4 +323,36 @@ func (q *meshQuality) inheritCost(old *meshQuality) {
 			q.handoverUntil = time.Now().Add(40 * time.Second)
 		}
 	}
+}
+
+// A single loss episode can inflate several successive TCP_INFO samples.
+// Require two additional intervals before committing a severe cost jump
+// on a responsive WAN socket. Never suppress a withdrawal or stall alarm.
+func (q *meshQuality) deferTCPSpike(score int, now time.Time) bool {
+	old := meshEdgeCost(q.outgoing.Cost)
+	if score < 400 || score-old < 120 || q.tcp.rtt < 100*time.Millisecond ||
+		q.local.RTTMS >= 500 || q.local.QueueMS >= 20 || q.peer.Degraded || q.outgoing.Degraded ||
+		q.stall.tcpReply.IsZero() || now.Sub(q.stall.tcpReply) > 6*time.Second {
+		q.wanSpike = 0
+		return false
+	}
+	if q.wanSpike >= 2 {
+		return false
+	}
+	q.wanSpike++
+	return true
+}
+
+// Apply a small, bounded credit at the common cost owner, never locally
+// per destination. Do not stack it with the measured capacity discount.
+// A healthy long-haul socket shouldn't be displaced by a few ms of jitter.
+func (q *meshQuality) responsiveTCPScore(score int, now time.Time) int {
+	v := q.local
+	if q.tcp.rtt < 100*time.Millisecond || v.RTTMS >= 400 || v.QueueMS >= 20 ||
+		v.LossBP >= 200 || q.outgoing.Degraded || q.peer.Degraded ||
+		now.Sub(q.received) > 10*time.Second || now.Sub(q.stall.tcpReply) > 6*time.Second ||
+		q.peer.Score < 130 || score > v.RTTMS+60 {
+		return score
+	}
+	return min(score, max(v.RTTMS+10, score-25))
 }

@@ -27,6 +27,7 @@ func (h meshHello) heartbeatInterval() time.Duration {
 }
 
 type meshHello struct {
+	Bulk           bool                      `json:"bulk_tcp_v1,omitempty"`
 	Redundant      bool                      `json:"interactive_copy_v1,omitempty"`
 	Secondary      bool                      `json:"interactive_secondary,omitempty"`
 	Interactive    bool                      `json:"interactive_tcp_v1,omitempty"`
@@ -399,7 +400,7 @@ func (m *meshNetwork) attachCandidate(ctx context.Context, c *meshConnection, n 
 		return false
 	}
 	st.SetDeadline(time.Now().Add(8 * time.Second))
-	h := meshHello{Redundant: c.wire == "tcp", Interactive: c.wire == "tcp", SparseStream: c.wire == "quic", GapConfirm: c.wire == "quic", PathBatch: c.wire == "quic", TailWitness: c.wire == "quic", WideBatch: c.wire == "quic", ReliableRepair: c.wire == "quic", GapRepair: c.wire == "quic", SmallBatch: c.wire == "quic", SmallRepair: c.wire == "quic", SplitTCP: c.wire == "quic", TCPStream: c.wire == "quic", Preference: true, Adaptive: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
+	h := meshHello{Bulk: c.wire == "tcp", Redundant: c.wire == "tcp", Interactive: c.wire == "tcp", SparseStream: c.wire == "quic", GapConfirm: c.wire == "quic", PathBatch: c.wire == "quic", TailWitness: c.wire == "quic", WideBatch: c.wire == "quic", ReliableRepair: c.wire == "quic", GapRepair: c.wire == "quic", SmallBatch: c.wire == "quic", SmallRepair: c.wire == "quic", SplitTCP: c.wire == "quic", TCPStream: c.wire == "quic", Preference: true, Adaptive: true, SelectionNonce: meshNonce(), ID: m.s.cfg.Mesh.ID, Network: m.s.cfg.Network.String(), MTU: m.s.cfg.MTU, Heartbeat: true, FastHeartbeat: true, RoutingHash: m.s.cfg.Mesh.routingHash()}
 	if h.SelectionNonce == "" {
 		return false
 	}
@@ -472,7 +473,7 @@ func (m *meshNetwork) attachCandidate(ctx context.Context, c *meshConnection, n 
 		if dial || c.wire != "tcp" || !remote.Interactive || remote.ReplaceToken != "" {
 			return false
 		}
-		return m.bindInteractive(c, st, n, remote.Parent, usedGrant, false, remote.Secondary)
+		return m.bindInteractive(c, st, n, remote.Parent, usedGrant, false, remote.Secondary, remote.Bulk)
 	}
 	stage = "address_advertisement"
 	if m.s.cfg.Mesh.addresses != nil {
@@ -519,7 +520,11 @@ func (m *meshNetwork) attachCandidate(ctx context.Context, c *meshConnection, n 
 		if attempt != nil {
 			limit = attempt.limit
 		}
-		if err := meshPreferenceExchange(ctx, st, dial, m.preferenceTiming().confirm, limit); err != nil {
+		var candidate *meshQUICMetrics
+		if attempt != nil && attempt.from.adaptive && attempt.from.wire == "tcp" && c.wire == "quic" && !attempt.failover {
+			candidate = c.metrics
+		}
+		if err := meshPreferenceExchange(ctx, st, dial, m.preferenceTiming().confirm, limit, candidate); err != nil {
 			return false
 		}
 	}
@@ -571,7 +576,13 @@ func (m *meshNetwork) attachCandidate(ctx context.Context, c *meshConnection, n 
 	}
 	l.wire = c.wire
 	if c.wire == "tcp" {
-		l.queue = make(chan *overlayPacket, queueSize+meshSmallReserve)
+		// Two extra TUN bursts only for negotiated long-haul TCP. Keep
+		// the kernel low-water mark separate from bytes already in flight.
+		if h.Adaptive && remote.Adaptive && h.Preference && remote.Preference && meshTCPSample(l.conn, time.Now()).rtt >= 100*time.Millisecond {
+			l.bulkExtra = 2 * queueSize
+		}
+		l.queue = make(chan *overlayPacket, queueSize+l.bulkExtra+meshSmallReserve)
+		l.bulkReady = make(chan struct{}, 1)
 	}
 	l.preference = h.Preference && remote.Preference
 	l.adaptive = l.preference && h.Adaptive && remote.Adaptive
@@ -582,10 +593,15 @@ func (m *meshNetwork) attachCandidate(ctx context.Context, c *meshConnection, n 
 			if b, ok := raw.(*bufferedConnection); ok {
 				raw = b.Conn
 			}
-			_ = setTCPNotSentLowat(raw, 256<<10)
+			low := 256 << 10
+			if l.bulkExtra > 0 {
+				low = 128 << 10
+			}
+			_ = setTCPNotSentLowat(raw, low)
 		}
 	}
 	l.interactiveCapable = h.Interactive && remote.Interactive && selectionID != ""
+	l.bulkCapable = l.interactiveCapable && l.adaptive && h.Bulk && remote.Bulk && l.wire == "tcp"
 	if l.interactiveCapable && h.Redundant && remote.Redundant {
 		l.replica = new(meshReplica)
 	}
@@ -706,11 +722,15 @@ func (m *meshNetwork) attachCandidate(ctx context.Context, c *meshConnection, n 
 	}
 	if dial && l.interactiveCapable && l.dialEndpoint != "" {
 		m.wg.Add(1)
-		go func() { defer m.wg.Done(); m.watchInteractive(l, n, false) }()
+		go func() { defer m.wg.Done(); m.watchInteractive(l, n, false, false) }()
+	}
+	if dial && l.bulkCapable && l.bulkExtra > 0 && l.dialEndpoint != "" {
+		m.wg.Add(1)
+		go func() { defer m.wg.Done(); m.watchInteractive(l, n, false, true) }()
 	}
 	if dial && l.replica != nil && l.dialEndpoint != "" && meshTCPSample(l.conn, time.Now()).rtt >= 100*time.Millisecond {
 		m.wg.Add(1)
-		go func() { defer m.wg.Done(); m.watchInteractive(l, n, true) }()
+		go func() { defer m.wg.Done(); m.watchInteractive(l, n, true, false) }()
 	}
 	l.run(ctx, m.s.cfg.MTU, func(p []byte) { m.s.receiveMeshPacket(n, p, nil, l, true) }, func(msg peerMessage) error {
 		if msg.Kind == "mesh-keepalive" && remote.Heartbeat {

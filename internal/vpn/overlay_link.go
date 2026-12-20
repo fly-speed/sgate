@@ -50,6 +50,11 @@ func (l *overlayListener) Close() error {
 // stream. The authenticated transport supplies encryption and replay protection.
 type overlayLink struct {
 	replica              *meshReplica
+	sideProgress         atomic.Uint64
+	bulkRecent           atomic.Int64
+	bulkBound            atomic.Bool
+	bulkCapable          bool
+	bulk                 atomic.Pointer[recordConnection]
 	interactiveCapable   bool
 	interactive          atomic.Pointer[meshInteractive]
 	inlineRelayID        string
@@ -61,6 +66,10 @@ type overlayLink struct {
 	backlogAlarm         atomic.Bool
 	retirementPending    atomic.Uint32
 	backlogLoss          atomic.Uint64
+	bulkExtra            int
+	bulkReady            chan struct{}
+	bulkWaiting          atomic.Bool
+	bulkRetry            atomic.Int64
 	queueOverflows       atomic.Uint64
 	preference           bool
 	adaptive             bool
@@ -334,11 +343,13 @@ func (l *overlayLink) enqueuePacket(p []byte, transit bool, downstream *meshTCPS
 		}
 	}
 	packet.urgent = urgent
-	// Preserve the existing bulk limit. Leave space in the same FIFO
+	// Only local TCP data can use the WAN burst allowance. Leave space in the same FIFO
 	// for small replies and ACKs even during a burst of TUN segments.
 	admission := outgoing
 	if l.wire == "tcp" && l.meshServer != nil && len(p) > 256 && len(outgoing) >= queueSize {
-		admission = nil
+		if packet.transit || redirects != 0 || p[9] != 6 || !l.waitBulkSpace(done) {
+			admission = nil
+		}
 	}
 	select {
 	case admission <- packet:
@@ -603,6 +614,12 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 				} else {
 					n = collectMeshACKBatch(ctx, l.queue, owned[:limit], delay, ackTimer)
 				}
+				if l.bulkReady != nil && l.bulkWaiting.Load() && len(l.queue) < queueSize+l.bulkExtra {
+					select {
+					case l.bulkReady <- struct{}{}:
+					default:
+					}
+				}
 				accepted := packets[:0]
 				routes, addresses := batch.routes, batch.addresses
 				if l.meshServer != nil && (n > 1 || firstSmall) {
@@ -670,7 +687,20 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 				}
 				var err error
 				if reliable != nil {
-					err = reliable.sendIPs(accepted)
+					if data := l.bulk.Load(); data != nil && hasTCP && meshBulkBatch(accepted) {
+						// Never replay an ambiguous partial write. Inner TCP recovers
+						// missing segments. The route and its control stream stay alive.
+						l.bulkRecent.Store(time.Now().UnixNano())
+						data.raw.SetWriteDeadline(time.Now().Add(2 * time.Second))
+						if e := data.sendIPs(accepted); e != nil {
+							l.bulk.CompareAndSwap(data, nil)
+							data.finish(e)
+							l.stats.drops.Add(uint64(len(accepted)))
+						}
+						data.raw.SetWriteDeadline(time.Time{})
+					} else {
+						err = reliable.sendIPs(accepted)
+					}
 				} else if l.packetPipe != nil && l.packetPipe.udp != nil {
 					// ACKs must not wait behind a reliable outer TCP stream or
 					// its loss recovery. UDP/ICMP also retain datagram semantics.
@@ -1036,6 +1066,11 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 		}
 	}()
 	var controlReader io.Reader = l.stream
+	var grace *meshControlGrace
+	if l.bulkCapable && l.heartbeat == time.Second {
+		grace = &meshControlGrace{controlChannel: l.stream, link: l}
+		controlReader = grace
+	}
 	var fast *meshControlRead
 	if l.multiHop && l.heartbeat == time.Second && l.meshQUIC != nil {
 		fast = &meshControlRead{stream: l.stream, metrics: l.meshQUIC}
@@ -1045,6 +1080,9 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 		var m peerMessage
 		if l.heartbeat > 0 {
 			deadline := time.Now().Add(6 * l.heartbeat)
+			if grace != nil {
+				grace.begin(deadline)
+			}
 			if fast != nil {
 				fast.deadline = deadline
 			}
@@ -1119,4 +1157,29 @@ func (b *meshHostBatch) enqueueLocalPrefix(s *Server, packets [][]byte) [][]byte
 		}
 	}
 	return packets
+}
+
+// Give the writer one short chance to drain a local TCP burst without
+// consuming ACK slots. Never block transit or repeatedly wait on a stall.
+func (l *overlayLink) waitBulkSpace(done <-chan struct{}) bool {
+	if len(l.queue) < queueSize+l.bulkExtra {
+		return true
+	}
+	if l.bulkReady == nil || time.Now().UnixNano() < l.bulkRetry.Load() || !l.bulkWaiting.CompareAndSwap(false, true) {
+		return false
+	}
+	defer l.bulkWaiting.Store(false)
+	timer := time.NewTimer(2 * time.Millisecond)
+	defer timer.Stop()
+	for len(l.queue) >= queueSize+l.bulkExtra {
+		select {
+		case <-l.bulkReady:
+		case <-done:
+			return false
+		case <-timer.C:
+			l.bulkRetry.Store(time.Now().Add(5 * time.Millisecond).UnixNano())
+			return false
+		}
+	}
+	return true
 }
