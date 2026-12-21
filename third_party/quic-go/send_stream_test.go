@@ -1626,3 +1626,87 @@ func TestSendStreamEarlierRepair(t *testing.T) {
 		}
 	}
 }
+
+func TestSendStreamBurstRepair(t *testing.T) {
+	for _, size := range []int{1, 32, 33, 64, 100} {
+		s := SendStream{repairEarlier: true}
+		frames := map[*wire.StreamFrame]bool{}
+		for j := size; j >= 1; j-- {
+			f := &wire.StreamFrame{Offset: protocol.ByteCount(j), Data: []byte{1}}
+			frames[f] = true
+			s.enqueueRepair(f)
+		}
+		for i := 1; i <= size; i++ {
+			f, more := s.maybeGetRetransmission(1200, protocol.Version1)
+			if !frames[f] || more != (i < size) || (i <= 64 && int(f.Offset) != i) {
+				t.Fatalf("size=%d i=%d offset=%d", size, i, f.Offset)
+			}
+			delete(frames, f)
+		}
+	}
+}
+
+func TestBoundedRepairCopy(t *testing.T) {
+	const v = protocol.Version1
+	s := &SendStream{repairEarlier: true, writeOffset: 64 << 10}
+	f := &wire.StreamFrame{Data: bytes.Repeat([]byte{0xaa}, 1100), Offset: 700, RepairCount: 2}
+	s.enqueueRepair(f)
+	main, _, more := s.popStreamFrame(1300, v)
+	require.Same(t, f, main.Frame)
+	require.True(t, more)
+	f.Data[0] = 0
+	spare, _, more := s.popStreamFrame(1300, v)
+	require.True(t, more)
+	require.Equal(t, byte(0xaa), spare.Frame.Data[0])
+	require.Equal(t, f.Offset, spare.Frame.Offset)
+	spare.Handler.OnLost(spare.Frame)
+	require.Equal(t, int64(1), s.numOutstandingFrames)
+	require.Empty(t, s.retransmissionQueue)
+	s.enqueueRepair(f)
+	s.popStreamFrame(1300, v)
+	require.Nil(t, s.spare)
+}
+
+func TestRepairCopyExclusions(t *testing.T) {
+	for _, tc := range []struct {
+		count        uint8
+		fin, enabled bool
+	}{{1, false, true}, {3, false, true}, {2, true, true}, {2, false, false}} {
+		s := &SendStream{repairEarlier: tc.enabled, writeOffset: 100000}
+		s.enqueueRepair(&wire.StreamFrame{Data: make([]byte, 1100), RepairCount: tc.count, Fin: tc.fin})
+		s.popStreamFrame(1300, protocol.Version1)
+		require.Nil(t, s.spare)
+	}
+}
+
+func TestRepairSpareAckRetiresOnlyMatchingData(t *testing.T) {
+	s := &SendStream{repairEarlier: true, writeOffset: 100000}
+	s.enqueueRepair(&wire.StreamFrame{Data: make([]byte, 1100), Offset: 300, RepairCount: 2})
+	main, _, _ := s.popStreamFrame(1300, protocol.Version1)
+	spare, _, _ := s.popStreamFrame(1300, protocol.Version1)
+	spare.Handler.OnAcked(spare.Frame)
+	require.Equal(t, int64(1), s.numOutstandingFrames)
+	main.Handler.OnLost(main.Frame)
+	require.Zero(t, s.numOutstandingFrames)
+	require.Empty(t, s.retransmissionQueue)
+}
+
+func TestRepairBurstSingleNotification(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	sender := NewMockStreamSender(ctrl)
+	s := &SendStream{repairEarlier: true, sender: sender, numOutstandingFrames: 2, writeOffset: 100000}
+	sender.EXPECT().onHasStreamData(s.streamID, s).Times(1)
+	for _, off := range []protocol.ByteCount{1000, 3000} {
+		(*sendStreamAckHandler)(s).OnLost(&wire.StreamFrame{Offset: off, Data: make([]byte, 1100), RepairCount: 1})
+	}
+	_, _, more := s.popStreamFrame(1300, protocol.Version1)
+	require.True(t, more)
+	require.Nil(t, s.spare)
+	s.popStreamFrame(1300, protocol.Version1)
+	require.NotNil(t, s.spare)
+	s.enqueueRepair(&wire.StreamFrame{Offset: 90000, Data: make([]byte, 1100), RepairCount: 2})
+	got, _, _ := s.popStreamFrame(1300, protocol.Version1)
+	require.Equal(t, protocol.ByteCount(90000), got.Frame.Offset)
+	require.Nil(t, s.spare)
+	require.Zero(t, s.protectedAt)
+}

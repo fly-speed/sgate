@@ -257,3 +257,82 @@ func TestBBRRecoveryBatchCredit(t *testing.T) {
 		t.Fatal("congestion should shorten the batch")
 	}
 }
+
+func TestBBRRecoveryWANGain(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		phase      int
+		loss, want float64
+		cut        bool
+	}{
+		{0, .10, 1.125 / .90, false}, {1, .10, .875 / .90, false}, {0, .10, 1.25, true}, {0, .17, 1.25, false},
+	} {
+		b := NewBBRSender(&utils.RTTStats{}, 1200)
+		b.rtt.UpdateRTT(180*time.Millisecond, 0)
+		b.mode, b.minRTT, b.phaseAt = probeBW, 180*time.Millisecond, now
+		b.phase, b.loss, b.bw = tc.phase, tc.loss, 1000000
+		b.OnPacketSent(now, 20000, 1, 1200, true)
+		b.recovery, b.cut, b.constrained, b.roundEnd = true, 1, tc.cut, 5000
+		b.OnPacketAcked(1, 1200, 20000, now.Add(time.Millisecond))
+		if got := b.pacing / b.bw; got < tc.want-.0001 || got > tc.want+.0001 {
+			t.Fatalf("%+v got %v", tc, got)
+		}
+	}
+}
+
+func TestBBRWANStartupBound(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		rtt       time.Duration
+		wantDrain bool
+	}{{180 * time.Millisecond, false}, {250 * time.Millisecond, true}} {
+		b := NewBBRSender(&utils.RTTStats{}, 1200)
+		b.minRTT = 180 * time.Millisecond
+		b.rtt.UpdateRTT(tc.rtt, 0)
+		b.cwnd = 500000
+		b.bw = 1000000
+		b.rates[6] = b.bw
+		b.pacing = 6000000
+		b.OnPacketSent(now, 400000, 1, 1200, true)
+		b.OnPacketAcked(1, 1200, 400000, now.Add(tc.rtt))
+		if b.cwnd > 364000 || b.pacing > 1850001 || (b.mode == drain) != tc.wantDrain {
+			t.Fatalf("rtt=%s cwnd=%d pace=%f mode=%d", tc.rtt, b.cwnd, b.pacing, b.mode)
+		}
+	}
+}
+
+func TestBBRStartupPacingBatch(t *testing.T) {
+	b := NewBBRSender(&utils.RTTStats{}, 1200)
+	b.minRTT = 180 * time.Millisecond
+	b.pacing = 2000000
+	if b.budgetTarget() != 6*b.mtu {
+		t.Fatal("WAN startup batch")
+	}
+	b.constrained = true
+	if b.budgetTarget() != b.mtu {
+		t.Fatal("constrained")
+	}
+	b.constrained = false
+	b.minRTT = 10 * time.Millisecond
+	if b.budgetTarget() != b.mtu {
+		t.Fatal("LAN")
+	}
+}
+
+func TestWANQueueGain(t *testing.T) {
+	for _, tc := range []struct {
+		rtt  time.Duration
+		want float64
+	}{{180, 1.2}, {207, 1.092}, {225, .98}, {240, .98}} {
+		b := NewBBRSender(&utils.RTTStats{}, 1200)
+		b.rtt.UpdateRTT(tc.rtt*time.Millisecond, 0)
+		b.mode, b.minRTT, b.loss = probeBW, 180*time.Millisecond, .10
+		if got := b.queueGain(1.2); got < tc.want-.00001 || got > tc.want+.00001 || b.queueGain(.75) != .75 {
+			t.Fatal(tc, got)
+		}
+		b.mode = startup
+		if b.queueGain(1.85) != 1.85 {
+			t.Fatal("startup")
+		}
+	}
+}

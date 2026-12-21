@@ -72,6 +72,15 @@ func TestMeshHostRoutes(t *testing.T) {
 	check(64, "change ")
 	check(0, "del ")
 	existing = ""
+	check(meshInnerCubic, "metric 4775 congctl cubic")
+	if strings.Contains(cmd, "initcwnd") || strings.Contains(cmd, "rto_min") {
+		t.Fatal(cmd)
+	}
+	check(meshInnerCubic, "")
+	check(128, "change ")
+	check(meshInnerCubic, "change ")
+	check(0, "del ")
+	existing = ""
 	check(192, "add ")
 	existing = dst + " dev sgate0 proto static"
 	check(0, "")
@@ -129,5 +138,47 @@ func TestMeshHostEarlyLoss(t *testing.T) {
 	m.seedHostLocked(l, s)
 	if l.quality.host.window != 384 || !l.bulkImpaired.Load() || len(m.hostWake) != 1 {
 		t.Fatal("WAN")
+	}
+}
+
+func TestMeshInnerCubicScope(t *testing.T) {
+	l := &overlayLink{wire: "quic", meshQUIC: new(meshQUICMetrics), meshTCP: new(meshTCPStream)}
+	if l.hostPolicy("b", "b") != meshInnerCubic || l.hostPolicy("b", "") != 0 || l.hostPolicy("a", "b") != 0 {
+		t.Fatal("peer scope")
+	}
+	l.meshTCP = nil
+	if l.hostPolicy("b", "b") != 0 {
+		t.Fatal("datagram-only peer")
+	}
+	l.wire = "tcp"
+	l.quality.host.window = 128
+	if l.hostPolicy("b", "b") != 128 {
+		t.Fatal("TCP transport changed")
+	}
+}
+
+func TestMeshInnerCubicAdaptive(t *testing.T) {
+	var h meshHostPolicy
+	h.observeQUIC(60, 500)
+	if h.innerCubic {
+		t.Fatal("short path")
+	}
+	h.observeQUIC(160, 500)
+	for range 7 {
+		h.observeQUIC(160, 20)
+	}
+	h.observeQUIC(160, -1)
+	if !h.innerCubic {
+		t.Fatal("premature exit")
+	}
+	h.observeQUIC(160, 20)
+	h.observeQUIC(160, -1)
+	if h.innerCubic {
+		t.Fatal("idle reactivated clean path")
+	}
+	var cold meshHostPolicy
+	cold.observeQUIC(165, -1)
+	if !cold.innerCubic {
+		t.Fatal("cold WAN")
 	}
 }

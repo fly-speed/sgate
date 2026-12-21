@@ -19,6 +19,7 @@ func init() {
 
 func GetStreamFrame() *StreamFrame {
 	f := pool.Get().(*StreamFrame)
+	f.RepairCount = 0
 	return f
 }
 

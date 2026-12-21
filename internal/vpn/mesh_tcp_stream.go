@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/netip"
 	"os"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 // Override with -X for process managers that don't pass a service environment.
 // An explicit SGATE_MESH_QUIC_CC always wins, including an empty value.
 var meshQUICDefaultCC = "cubic"
+var meshQUICDefaultReorder = "20"
 
 func meshQUICConfig() *quic.Config {
 	c := quicConfig()
@@ -34,6 +36,17 @@ func meshQUICConfig() *quic.Config {
 	c.CoalesceDatagrams = true
 	c.InlineSinglePackets = true
 	c.PacketReorderingThreshold = 20
+	if c.UseBBRCongestionControl {
+		// A gap on a pinned bulk stream stalls delivery until repair.
+		// Retain a per-process override for paths with substantial reordering.
+		raw, ok := os.LookupEnv("SGATE_MESH_QUIC_BBR_REORDER")
+		if !ok {
+			raw = meshQUICDefaultReorder
+		}
+		if n, err := strconv.ParseUint(raw, 10, 8); err == nil && n >= 3 && n <= 64 {
+			c.PacketReorderingThreshold = n
+		}
+	}
 	c.Tracer = meshQUICTracerProfile(c.UseCubicCongestionControl, c.UseBBRCongestionControl, c.PacketReorderingThreshold)
 	c.MaxIncomingStreams = 3 + meshLaneCount // control, TCP lanes, repair and sparse streams
 	c.InitialStreamReceiveWindow = 256 << 10

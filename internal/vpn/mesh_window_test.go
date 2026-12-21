@@ -295,4 +295,10 @@ func TestMeshWindowWANHeadroom(t *testing.T) {
 	check(148, 32000, 9830)
 	check(159, 50, 50)
 	check(160, 0, 0)
+	q.wanPressure.Store(true)
+	check(161, 32000, 3072)
+	w.rate = 2 << 20
+	check(162, 32000, 8192)
+	w.rate = 0
+	check(290, 32000, 8191)
 }

@@ -16,7 +16,8 @@ type StreamFrame struct {
 	Fin            bool
 	DataLenPresent bool
 
-	fromPool bool
+	RepairCount uint8 // sender-local metadata only, never serialized
+	fromPool    bool
 }
 
 func ParseStreamFrame(b []byte, typ FrameType, _ protocol.Version) (*StreamFrame, int, error) {
@@ -170,6 +171,7 @@ func (f *StreamFrame) MaybeSplitOffFrame(maxSize protocol.ByteCount, version pro
 
 	new := GetStreamFrame()
 	new.StreamID = f.StreamID
+	new.RepairCount = f.RepairCount
 	new.Offset = f.Offset
 	new.Fin = false
 	new.DataLenPresent = f.DataLenPresent

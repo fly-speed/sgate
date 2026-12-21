@@ -74,14 +74,21 @@ func (b *BBRSender) probeBudget(now time.Time) protocol.ByteCount {
 // Accumulate up to 8ms of credit after exhaustion. Let a GSO batch
 // consume the remaining whole datagrams without waiting again.
 func (b *BBRSender) budgetTarget() protocol.ByteCount {
-	if b.pace.budgetAtLastSent >= b.mtu || (b.mode != probeBW && !(b.mode == probeRTT && b.probeWindow >= 16*b.mtu)) {
+	if b.pace.budgetAtLastSent >= b.mtu {
+		return b.mtu
+	}
+	if b.mode == startup && b.minRTT >= 80*time.Millisecond && !b.constrained && b.cwnd >= 32*b.mtu {
+		// Amortize WAN timer wakes without delaying an isolated packet.
+		return min(6, max(1, protocol.ByteCount(b.pacing*.005)/b.mtu)) * b.mtu
+	}
+	if b.mode != probeBW && !(b.mode == probeRTT && b.probeWindow >= 16*b.mtu) {
 		return b.mtu
 	}
 	delay := .004
 	// Random loss may keep recovery active for whole rounds. Preserve
 	// batching until queue inflation or congestion actually warrants a cut.
 	if b.mode == probeBW && b.minRTT >= 80*time.Millisecond && !b.constrained && b.rtt.SmoothedRTT() <= b.minRTT*5/4 {
-		delay = .008
+		delay = .009
 	}
 	return min(8, max(1, protocol.ByteCount(b.pacing*delay)/b.mtu)) * b.mtu
 }
@@ -241,6 +248,11 @@ func (b *BBRSender) OnPacketAcked(pn protocol.PacketNumber, n, in protocol.ByteC
 		} else {
 			b.flat++
 		}
+		// A climbing RTT can precede a full bandwidth plateau by several
+		// rounds. Drain early instead of growing into the bottleneck queue.
+		if b.minRTT >= 80*time.Millisecond && b.cwnd >= 64*b.mtu && b.rtt.SmoothedRTT() > b.minRTT*5/4 {
+			b.flat = 3
+		}
 		if b.flat >= 3 {
 			b.mode = drain
 		}
@@ -293,6 +305,9 @@ func (b *BBRSender) OnPacketAcked(pn protocol.PacketNumber, n, in protocol.ByteC
 	switch b.mode {
 	case startup:
 		gain, cgain = highGain, highGain
+		if b.minRTT >= 80*time.Millisecond {
+			gain, cgain = 1.85, 2
+		}
 	case drain:
 		gain = 1 / highGain
 	case probeBW:
@@ -305,26 +320,58 @@ func (b *BBRSender) OnPacketAcked(pn protocol.PacketNumber, n, in protocol.ByteC
 	// Delivery rate excludes losses. Only replenish modest loss when
 	// the RTT shows no persistent queue. Never compensate an ECN cut.
 	if b.mode == probeBW && !b.constrained && b.rtt.SmoothedRTT() <= b.minRTT*5/4 && b.loss < .16 {
-		gain /= 1 - min(.10, b.loss)
+		// Under sustained WAN loss avoid a large probe followed by a
+		// deep drain. Compensate only while measured RTT remains close
+		// to the path minimum. ECN and severe loss retain their cuts.
+		if b.minRTT >= 100*time.Millisecond && b.loss >= .04 && b.rtt.SmoothedRTT() <= b.minRTT*9/8 {
+			gain = (1 + (gain-1)*.5) / (1 - min(.13, b.loss))
+		} else {
+			gain /= 1 - min(.10, b.loss)
+		}
 	}
-	if b.mode == probeBW && b.minRTT >= 80*time.Millisecond && b.rtt.SmoothedRTT() > b.minRTT*5/4 {
-		gain = min(gain, .98)
-	}
+	gain = b.queueGain(gain)
 	rate := gain * b.bw
 	if b.mode == startup {
-		rate = max(b.pacing, rate)
+		if b.minRTT >= 80*time.Millisecond {
+			// Retain an initial flight floor, not a peak from a compressed ACK train.
+			rate = max(float64(initialCongestionWindow*b.mtu)/b.minRTT.Seconds(), rate)
+		} else {
+			rate = max(b.pacing, rate)
+		}
 	}
 	b.pacing = min(rate, 1e10)
+	if b.mode == probeBW && b.minRTT >= 80*time.Millisecond && b.rtt.SmoothedRTT() > b.minRTT*5/4 {
+		cgain = 1.5
+	}
 	target := protocol.ByteCount(cgain*bdp) + 3*b.mtu
 	if b.constrained {
 		b.cwnd = min(b.cwnd, target)
 	} else if b.mode == startup {
 		b.cwnd += n
+		if b.minRTT >= 80*time.Millisecond {
+			b.cwnd = min(b.cwnd, max(2*initialCongestionWindow*b.mtu, target))
+		}
 	} else {
 		b.cwnd = min(b.cwnd+n, target)
 	}
 	b.cwnd = min(b.mtu*protocol.MaxCongestionWindowPackets, max(4*b.mtu, b.cwnd))
 }
+
+// Gradually remove loss compensation as the WAN queue builds up.
+func (b *BBRSender) queueGain(gain float64) float64 {
+	if b.mode != probeBW || b.minRTT < 80*time.Millisecond {
+		return gain
+	}
+	excess := b.rtt.SmoothedRTT() - b.minRTT
+	if excess > b.minRTT/4 {
+		return min(gain, .98)
+	}
+	if excess > b.minRTT/8 && b.loss >= .04 {
+		return min(gain, 1.12-.14*float64(excess-b.minRTT/8)/float64(b.minRTT/8))
+	}
+	return gain
+}
+
 func (b *BBRSender) OnCongestionEvent(pn protocol.PacketNumber, n, in protocol.ByteCount) {
 	if n > 0 {
 		delete(b.marks, pn)

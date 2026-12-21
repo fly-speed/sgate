@@ -38,3 +38,17 @@ func TestMeshInitialCredit(t *testing.T) {
 		}
 	}
 }
+
+func TestMeshBBRReordering(t *testing.T) {
+	for raw, want := range map[string]uint64{"": 20, "2": 20, "bad": 20, "3": 3, "5": 5, "8": 8, "20": 20, "64": 64, "65": 20} {
+		t.Setenv("SGATE_MESH_QUIC_BBR_REORDER", raw)
+		t.Setenv("SGATE_MESH_QUIC_CC", "bbr")
+		if got := meshQUICConfig().PacketReorderingThreshold; got != want {
+			t.Fatalf("%q got %d want %d", raw, got, want)
+		}
+		t.Setenv("SGATE_MESH_QUIC_CC", "cubic")
+		if meshQUICConfig().PacketReorderingThreshold != 20 || quicConfig().PacketReorderingThreshold != 0 {
+			t.Fatal("non-BBR settings changed")
+		}
+	}
+}

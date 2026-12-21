@@ -21,17 +21,18 @@ type meshFlow struct {
 }
 
 type meshTCPQueue struct {
-	mu       sync.Mutex
-	shared   *atomic.Int32
-	windows  map[meshFlowKey]*meshWindow
-	limited  uint64
-	flows    map[meshFlowKey]*meshFlow
-	tail     *meshFlow // circular list, tail.next is the next flow to serve
-	count    int
-	spare    *meshFlow // one drained flow per lane, never shared between queues
-	waiting  bool
-	priority bool // one new flow per dequeue round
-	ready    chan struct{}
+	mu          sync.Mutex
+	shared      *atomic.Int32
+	windows     map[meshFlowKey]*meshWindow
+	limited     uint64
+	wanPressure atomic.Bool
+	flows       map[meshFlowKey]*meshFlow
+	tail        *meshFlow // circular list, tail.next is the next flow to serve
+	count       int
+	spare       *meshFlow // one drained flow per lane, never shared between queues
+	waiting     bool
+	priority    bool // one new flow per dequeue round
+	ready       chan struct{}
 }
 
 func newMeshTCPQueue() *meshTCPQueue {

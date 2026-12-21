@@ -96,19 +96,41 @@ func TestMeshCCLab(t *testing.T) {
 			t.Fatal(mode)
 		}
 		t.Setenv("SGATE_MESH_QUIC_CC", mode)
+		if val := os.Getenv("SG_CC_THRESHOLD"); val != "" {
+			threshold, e := strconv.ParseUint(val, 10, 64)
+			check(e)
+			if threshold < 3 || threshold > 64 {
+				t.Fatal("threshold")
+			}
+			t.Setenv("SGATE_MESH_QUIC_BBR_REORDER", val)
+		}
 		q := meshQUICConfig()
 		var c *quic.Conn
-		if listen {
+		if listen && os.Getenv("SG_CC_MESH_SOCKET") == "1" {
+			u, e := net.ResolveUDPAddr("udp4", addr)
+			check(e)
+			sock, e := net.ListenUDP("udp4", u)
+			check(e)
+			defer sock.Close()
+			ln, e := quic.Listen(meshFastSocket(sock), cfg, q)
+			check(e)
+			defer ln.Close()
+			c, err = ln.Accept(ctx)
+		} else if listen {
 			ln, e := quic.ListenAddr(addr, cfg, q)
 			check(e)
 			defer ln.Close()
 			c, err = ln.Accept(ctx)
+		} else if os.Getenv("SG_CC_MESH_SOCKET") == "1" {
+			c, metrics, err = dialMeshQUIC(ctx, addr, cfg)
 		} else {
 			c, err = quic.DialAddr(ctx, addr, cfg, q)
 		}
 		check(err)
 		defer c.CloseWithError(0, "end")
-		metrics = takeMeshQUICMetrics(c)
+		if metrics == nil {
+			metrics = takeMeshQUICMetrics(c)
+		}
 		if metrics == nil || metrics.snapshot().CongestionControl != mode {
 			t.Fatal("controller mismatch")
 		}
@@ -149,7 +171,28 @@ func TestMeshCCLab(t *testing.T) {
 				}
 			}
 		}()
-		time.Sleep(duration)
+		if os.Getenv("SG_CC_DETAIL") == "1" {
+			start := time.Now()
+			for j := 1; j <= seconds*2; j++ {
+				time.Sleep(time.Until(start.Add(time.Duration(j) * 500 * time.Millisecond)))
+				if tcp != nil {
+					fd, e := tcp.SyscallConn()
+					check(e)
+					check(fd.Control(func(f uintptr) {
+						v, e := unix.GetsockoptTCPInfo(int(f), unix.IPPROTO_TCP, unix.TCP_INFO)
+						err = e
+						if e == nil {
+							fmt.Printf("MODEL %d %d %d %d %d\n", j, v.Snd_cwnd*v.Snd_mss, v.Unacked*v.Snd_mss, v.Rtt, v.Total_retrans)
+						}
+					}))
+					check(err)
+				} else {
+					fmt.Printf("MODEL %d %d %d %d %d\n", j, metrics.cwnd.Load(), metrics.inflight.Load(), metrics.rtt.Load(), metrics.lost.Load())
+				}
+			}
+		} else {
+			time.Sleep(duration)
+		}
 		var sent, lost uint64
 		if tcp != nil {
 			fd, e := tcp.SyscallConn()
@@ -166,6 +209,7 @@ func TestMeshCCLab(t *testing.T) {
 		} else {
 			sent = metrics.sent.Load()
 			lost = metrics.lost.Load()
+			fmt.Printf("LOSS reorder=%d time=%d pto=%d blocked=%d\n", metrics.reorderLoss.Load(), metrics.timeLoss.Load(), metrics.pto.Load(), metrics.flowBlocked.Load())
 		}
 		fmt.Printf("TX %s cpu=%.3f sent=%d loss=%d\n", mode, 100*(ccCPU()-cpu)/duration.Seconds(), sent, lost)
 		time.Sleep(2 * time.Second)
@@ -196,6 +240,15 @@ func TestMeshCCLab(t *testing.T) {
 			samples <- time.Since(start).Microseconds() - int64(binary.BigEndian.Uint64(b[:]))
 		}
 	}()
+	if os.Getenv("SG_CC_DETAIL") == "1" {
+		fmt.Println("START", start.UnixMilli())
+		go func() {
+			for j := 1; j < seconds*2; j++ {
+				time.Sleep(time.Until(start.Add(time.Duration(j) * 500 * time.Millisecond)))
+				fmt.Printf("READ %d %d\n", j, n.Load())
+			}
+		}()
+	}
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	stop := time.NewTimer(duration)

@@ -163,6 +163,9 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 		if l.adaptive && sent >= q.sent && lost >= q.lost {
 			sparse = q.sparse.sample(now, sent-q.sent, lost-q.lost)
 		}
+		if m.bbr.Load() && l.meshTCP != nil && l.wire == "quic" {
+			q.host.observeQUIC(v.RTTMS, v.LossBP)
+		}
 		q.sent, q.lost = sent, lost
 	} else if q.probeRTT > 0 {
 		v.RTTMS = max(1, int(q.probeRTT.Milliseconds()))
@@ -222,6 +225,9 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 	v.QueueMS = len(l.queue) / 4
 	if l.meshTCP != nil {
 		for _, lane := range l.meshTCP.streams() {
+			if l.meshQUIC != nil && l.meshQUIC.bbr.Load() {
+				lane.queue.wanPressure.Store(q.host.innerCubic)
+			}
 			depth, wait, _ := lane.queue.state()
 			v.QueueMS = max(v.QueueMS, int(wait/1000), depth/4)
 		}

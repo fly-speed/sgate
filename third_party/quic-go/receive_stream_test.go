@@ -790,3 +790,58 @@ func TestReceiveStreamNoIdleWakeup(t *testing.T) {
 	require.Equal(t, 2, n)
 	require.Equal(t, "ok", string(b))
 }
+
+func TestReceiveStreamWakeOnContiguousData(t *testing.T) {
+	fc := mocks.NewMockStreamFlowController(gomock.NewController(t))
+	s := newReceiveStream(42, nil, fc)
+	now := time.Now()
+	push := func(offset protocol.ByteCount, data string, fin bool) {
+		fc.EXPECT().UpdateHighestReceived(offset+protocol.ByteCount(len(data)), fin, now)
+		require.NoError(t, s.handleStreamFrame(&wire.StreamFrame{Offset: offset, Data: []byte(data), Fin: fin}, now))
+	}
+	s.readWaiting = true
+	push(2, "cd", false)
+	push(2, "cd", false)
+	require.True(t, s.readWaiting)
+	require.Empty(t, s.readChan)
+	push(0, "ab", false)
+	require.False(t, s.readWaiting)
+	require.Len(t, s.readChan, 1)
+	<-s.readChan
+	fc.EXPECT().AddBytesRead(protocol.ByteCount(2)).Times(2)
+	buf := make([]byte, 4)
+	_, err := io.ReadFull(s, buf)
+	require.NoError(t, err)
+	require.Equal(t, "abcd", string(buf))
+	s.readWaiting = true
+	push(4, "", true)
+	require.Len(t, s.readChan, 1)
+}
+
+func TestReceiveStreamWakeAfterOverlapAndEarlyFin(t *testing.T) {
+	fc := mocks.NewMockStreamFlowController(gomock.NewController(t))
+	s := newReceiveStream(42, nil, fc)
+	now := time.Now()
+	push := func(offset protocol.ByteCount, data string, fin bool) {
+		fc.EXPECT().UpdateHighestReceived(offset+protocol.ByteCount(len(data)), fin, now)
+		require.NoError(t, s.handleStreamFrame(&wire.StreamFrame{Offset: offset, Data: []byte(data), Fin: fin}, now))
+	}
+	fc.EXPECT().AddBytesRead(protocol.ByteCount(2)).Times(2)
+	push(0, "ab", false)
+	buf := make([]byte, 2)
+	n, err := s.Read(buf)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	s.readWaiting = true
+	push(4, "", true)
+	require.Empty(t, s.readChan)
+	push(1, "bcd", false)
+	require.Len(t, s.readChan, 1)
+	sender := NewMockStreamSender(gomock.NewController(t))
+	sender.EXPECT().onStreamCompleted(protocol.StreamID(42))
+	s.sender = sender
+	n, err = s.Read(buf)
+	require.ErrorIs(t, err, io.EOF)
+	require.Equal(t, 2, n)
+	require.Equal(t, "cd", string(buf))
+}

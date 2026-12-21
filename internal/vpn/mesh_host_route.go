@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/netip"
+	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -24,8 +25,10 @@ func (q *meshQuality) seedWAN(rtt time.Duration) {
 }
 
 type meshHostPolicy struct {
-	window, good int
-	lastLoss     time.Time
+	window, good        int
+	lastLoss            time.Time
+	innerCubic, sampled bool
+	clean               int
 }
 
 // loss is the local retransmission ratio in basis points, or -1 when
@@ -59,6 +62,49 @@ func (p *meshHostPolicy) observe(ms, loss int, now time.Time) {
 	}
 }
 
+// Use long RTT to seed a new socket before dense loss samples exist.
+// Ignore idle intervals. Require sustained clean delivery before reverting.
+func (p *meshHostPolicy) observeQUIC(ms, loss int) {
+	if ms <= 0 {
+		return
+	}
+	if !p.sampled && ms >= 140 {
+		p.innerCubic = true
+	}
+	if loss < 0 {
+		return
+	}
+	p.sampled = true
+	switch {
+	case ms >= 100 && loss >= 300:
+		p.innerCubic = true
+		p.clean = 0
+	case ms < 80 || loss < 100:
+		if p.innerCubic {
+			p.clean++
+			if p.clean >= 8 {
+				p.innerCubic = false
+				p.clean = 0
+			}
+		}
+	default:
+		p.clean = 0
+	}
+}
+
+// Negative policy values never become initcwnd arguments. Zero removes
+// an owned route, and positive values retain the TCP transport policy.
+const meshInnerCubic = -1
+
+// An explicit peer override also applies before sampling. The destination must still be a
+// current, authenticated, single-hop QUIC peer with reliable TCP streams.
+func (l *overlayLink) hostPolicy(id, cubicPeer string) int {
+	if id != "" && (id == cubicPeer || l.quality.host.innerCubic) && l.wire == "quic" && l.meshTCP != nil && l.meshQUIC != nil {
+		return meshInnerCubic
+	}
+	return l.quality.host.window
+}
+
 type meshHostRoutes struct {
 	dev, src string
 	owned    map[string]int
@@ -87,7 +133,11 @@ func (h *meshHostRoutes) sync(dst string, window int) error {
 		if old == 0 || strings.Contains(existing, "\n") {
 			return nil
 		}
-		for _, field := range []string{"dev " + h.dev, "proto 242", "src " + h.src, "metric 4775", "initcwnd " + strconv.Itoa(old)} {
+		policy := "initcwnd " + strconv.Itoa(old)
+		if old == meshInnerCubic {
+			policy = "congctl cubic"
+		}
+		for _, field := range []string{"dev " + h.dev, "proto 242", "src " + h.src, "metric 4775", policy} {
 			if !strings.Contains(line, " "+field+" ") {
 				delete(h.owned, dst)
 				return nil
@@ -108,7 +158,9 @@ func (h *meshHostRoutes) sync(dst string, window int) error {
 		op = "add"
 	}
 	args := []string{op, prefix, "dev", h.dev, "src", h.src, "proto", "242", "metric", "4775"}
-	if window != 0 {
+	if window == meshInnerCubic {
+		args = append(args, "congctl", "cubic")
+	} else if window != 0 {
 		args = append(args, "initcwnd", strconv.Itoa(window))
 		if window >= 192 {
 			args = append(args, "congctl", "cubic", "rto_min", "1200ms")
@@ -124,16 +176,21 @@ func (h *meshHostRoutes) sync(dst string, window int) error {
 	} else {
 		h.owned[dst] = window
 	}
-	log.Printf("mesh tcp route %s dst=%s dev=%s initcwnd=%d", op, dst, h.dev, window)
+	if window == meshInnerCubic {
+		log.Printf("mesh tcp route %s dst=%s dev=%s inner_cc=cubic", op, dst, h.dev)
+	} else {
+		log.Printf("mesh tcp route %s dst=%s dev=%s initcwnd=%d", op, dst, h.dev, window)
+	}
 	return nil
 }
 
-func (m *meshNetwork) hostWindows(src netip.Addr) map[string]int {
+func (m *meshNetwork) hostWindows(src netip.Addr, cubicPeer string) map[string]int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make(map[string]int)
 	for id, l := range m.links {
-		if l.quality.host.window == 0 {
+		policy := l.hostPolicy(id, cubicPeer)
+		if policy == 0 {
 			continue
 		}
 		r, ok := m.route(id)
@@ -142,7 +199,7 @@ func (m *meshNetwork) hostWindows(src netip.Addr) map[string]int {
 		}
 		n, ok := m.s.cfg.Mesh.member(id)
 		if ok && n.IP.Is4() && n.IP != src && n.Pool.Contains(n.IP) && m.s.cfg.Network.Contains(n.IP) {
-			out[n.IP.String()] = l.quality.host.window
+			out[n.IP.String()] = policy
 		}
 	}
 	return out
@@ -158,6 +215,7 @@ func (m *meshNetwork) watchTCPRoutes(ctx context.Context, dev string) {
 	if !src.Is4() {
 		return
 	}
+	cubicPeer := strings.TrimSpace(os.Getenv("SGATE_MESH_QUIC_INNER_CUBIC_PEER"))
 	h := meshHostRoutes{dev: dev, src: src.String(), owned: map[string]int{}}
 	h.run = func(args ...string) (string, error) {
 		t, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -178,7 +236,7 @@ func (m *meshNetwork) watchTCPRoutes(ctx context.Context, dev string) {
 		case <-tick.C:
 		case <-m.hostWake:
 		}
-		wanted := m.hostWindows(src)
+		wanted := m.hostWindows(src, cubicPeer)
 		for dst := range h.owned {
 			if wanted[dst] == 0 {
 				wanted[dst] = 0

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quic-go/quic-go/internal/ackhandler"
@@ -33,6 +34,8 @@ type SendStream struct {
 	mutex         sync.Mutex
 	sample        writeSample
 	repairEarlier bool
+	spare         *protectedRepair
+	protectedAt   protocol.ByteCount
 
 	numOutstandingFrames int64 // outstanding STREAM and RESET_STREAM frames
 	retransmissionQueue  []*wire.StreamFrame
@@ -256,7 +259,25 @@ func (s *SendStream) canBufferStreamFrame() bool {
 // maxBytes is the maximum length this frame (including frame header) will have.
 func (s *SendStream) popStreamFrame(maxBytes protocol.ByteCount, v protocol.Version) (_ ackhandler.StreamFrame, _ *wire.StreamDataBlockedFrame, hasMore bool) {
 	s.mutex.Lock()
+	// A protection copy never creates a retransmission obligation or
+	// consumes stream credit twice. The normal packet pacer still applies.
+	if pair := s.spare; pair != nil {
+		copyFrame := pair.copyFrame
+		s.spare = nil
+		if len(s.retransmissionQueue) == 0 && !pair.delivered.Load() && !s.completed && s.resetErr == nil && s.shutdownErr == nil && copyFrame.Length(v) <= maxBytes {
+			s.protectedAt = s.writeOffset
+			s.mutex.Unlock()
+			return ackhandler.StreamFrame{Frame: copyFrame, Handler: (*spareHandler)(pair)}, nil, true
+		}
+	}
 	f, blocked, hasMoreData := s.popNewOrRetransmittedStreamFrame(maxBytes, v)
+	var handler ackhandler.FrameHandler = (*sendStreamAckHandler)(s)
+	// Protect only a deep hole, never queue a copy ahead of real repairs.
+	if f != nil && s.repairEarlier && f.RepairCount == 2 && !f.Fin && len(f.Data) >= 1000 && s.writeOffset-s.protectedAt >= 64<<10 && s.resetErr == nil && len(s.retransmissionQueue) == 0 && s.writeOffset-f.Offset >= 48<<10 {
+		s.spare = &protectedRepair{stream: (*sendStreamAckHandler)(s), copyFrame: &wire.StreamFrame{StreamID: f.StreamID, Offset: f.Offset, DataLenPresent: true, Data: append([]byte(nil), f.Data...)}}
+		handler = s.spare
+		hasMoreData = true
+	}
 	if f != nil {
 		s.numOutstandingFrames++
 	}
@@ -267,7 +288,7 @@ func (s *SendStream) popStreamFrame(maxBytes protocol.ByteCount, v protocol.Vers
 	}
 	return ackhandler.StreamFrame{
 		Frame:   f,
-		Handler: (*sendStreamAckHandler)(s),
+		Handler: handler,
 	}, blocked, hasMoreData
 }
 
@@ -402,7 +423,12 @@ func (s *SendStream) maybeGetRetransmission(maxBytes protocol.ByteCount, v proto
 	if needsSplit {
 		return newFrame, true
 	}
-	s.retransmissionQueue = s.retransmissionQueue[1:]
+	s.retransmissionQueue[0] = nil
+	if s.repairEarlier && len(s.retransmissionQueue) == 1 && cap(s.retransmissionQueue) <= 64 {
+		s.retransmissionQueue = s.retransmissionQueue[:0]
+	} else {
+		s.retransmissionQueue = s.retransmissionQueue[1:]
+	}
 	return f, len(s.retransmissionQueue) > 0
 }
 
@@ -749,10 +775,17 @@ func (s *sendStreamAckHandler) OnLost(f wire.Frame) {
 	}
 
 	sf.DataLenPresent = true
+	if s.repairEarlier && sf.RepairCount < 3 {
+		sf.RepairCount++
+	}
+	// A pending repair keeps the stream active until the queue drains.
+	notify := !s.repairEarlier || len(s.retransmissionQueue) == 0
 	(*SendStream)(s).enqueueRepair(sf)
 	s.mutex.Unlock()
 
-	s.sender.onHasStreamData(s.streamID, (*SendStream)(s))
+	if notify {
+		s.sender.onHasStreamData(s.streamID, (*SendStream)(s))
+	}
 }
 
 type sendStreamResetStreamHandler SendStream
@@ -806,16 +839,43 @@ func (s *SendStream) enqueueRepair(f *wire.StreamFrame) {
 	if !s.repairEarlier || n == 0 || f.Offset >= q[n-1].Offset {
 		return
 	}
-	if n > 32 {
-		if f.Offset < q[0].Offset {
-			q[0], q[n] = f, q[0]
-		}
+	// Keep the earliest prefix ordered across repeated losses. Bound
+	// movement under the stream lock even on a long repair backlog.
+	end := min(n, 64)
+	if f.Offset >= q[end-1].Offset {
 		return
 	}
-	i := n
+	i := end - 1
 	for i > 0 && q[i-1].Offset > f.Offset {
-		q[i] = q[i-1]
 		i--
 	}
+	q[n] = q[end-1]
+	copy(q[i+1:end], q[i:end-1])
 	q[i] = f
 }
+
+// Only the main frame owns an outstanding stream reference. A prior
+// ACK for its exact duplicate retires the byte range on main loss,
+// without altering packet loss accounting or acknowledging other data.
+type protectedRepair struct {
+	stream    *sendStreamAckHandler
+	copyFrame *wire.StreamFrame
+	delivered atomic.Bool
+}
+
+func (p *protectedRepair) OnAcked(f wire.Frame) {
+	p.delivered.Store(true)
+	p.stream.OnAcked(f)
+}
+func (p *protectedRepair) OnLost(f wire.Frame) {
+	if p.delivered.Load() {
+		p.stream.OnAcked(f)
+		return
+	}
+	p.stream.OnLost(f)
+}
+
+type spareHandler protectedRepair
+
+func (*spareHandler) OnLost(wire.Frame)    {}
+func (p *spareHandler) OnAcked(wire.Frame) { p.delivered.Store(true) }

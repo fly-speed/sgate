@@ -64,6 +64,7 @@ type alarmTimer struct {
 
 type sentPacketHandler struct {
 	appDataReorderingThreshold protocol.PacketNumber
+	lateLoss                   lateLossEvidence
 	initialPackets             *packetNumberSpace
 	handshakePackets           *packetNumberSpace
 	appDataPackets             *packetNumberSpace
@@ -366,6 +367,9 @@ func (h *sentPacketHandler) ReceivedAck(ack *wire.AckFrame, encLevel protocol.En
 
 	priorInFlight := h.bytesInFlight
 	ackedPackets, err := h.detectAndRemoveAckedPackets(ack, encLevel)
+	if err == nil && h.bbr && encLevel == protocol.Encryption1RTT && h.appDataReorderingThreshold == 8 {
+		h.lateLoss.observe(ack, rcvTime, h.rttStats.SmoothedRTT())
+	}
 	if err != nil || len(ackedPackets) == 0 {
 		return false, err
 	}
@@ -699,6 +703,9 @@ func (h *sentPacketHandler) detectLostPackets(now time.Time, encLevel protocol.E
 	reorderingThreshold := protocol.PacketNumber(packetThreshold)
 	if encLevel == protocol.Encryption1RTT && h.appDataReorderingThreshold >= packetThreshold {
 		reorderingThreshold = h.appDataReorderingThreshold
+		if h.bbr && reorderingThreshold == 8 && now.Before(h.lateLoss.until) {
+			reorderingThreshold = 16
+		}
 	}
 	priorInFlight := h.bytesInFlight
 	for p := range pnSpace.history.Packets() {
@@ -721,6 +728,9 @@ func (h *sentPacketHandler) detectLostPackets(now time.Time, encLevel protocol.E
 		} else if pnSpace.largestAcked >= p.PacketNumber+reorderingThreshold {
 			packetLost = true
 			if isRegularPacket {
+				if h.bbr && encLevel == protocol.Encryption1RTT && h.appDataReorderingThreshold == 8 && len(p.StreamFrames) > 0 && !now.Before(h.lateLoss.until) {
+					h.lateLoss.record(p.PacketNumber)
+				}
 				if h.logger.Debug() {
 					h.logger.Debugf("\tlost packet %d (reordering threshold)", p.PacketNumber)
 				}
@@ -1002,6 +1012,7 @@ func (h *sentPacketHandler) ResetForRetry(now time.Time) {
 }
 
 func (h *sentPacketHandler) MigratedPath(now time.Time, initialMaxDatagramSize protocol.ByteCount) {
+	h.lateLoss = lateLossEvidence{}
 	h.rttStats.ResetForPathMigration()
 	for p := range h.appDataPackets.history.Packets() {
 		h.appDataPackets.history.DeclareLost(p.PacketNumber)
@@ -1032,4 +1043,28 @@ func (h *sentPacketHandler) ccID(p *packet) protocol.PacketNumber {
 		return p.ccNumber
 	}
 	return p.PacketNumber
+}
+
+// A late ACK for a number-threshold loss is evidence of reordering.
+// Bound both history and hold time. Never extend the time threshold.
+type lateLossEvidence struct {
+	recent [8]protocol.PacketNumber
+	next   uint8
+	until  time.Time
+}
+
+func (l *lateLossEvidence) record(pn protocol.PacketNumber) {
+	l.recent[l.next%8] = pn + 1
+	l.next++
+}
+func (l *lateLossEvidence) observe(a *wire.AckFrame, now time.Time, rtt time.Duration) {
+	if rtt < 80*time.Millisecond || now.Before(l.until) {
+		return
+	}
+	for _, v := range l.recent {
+		if v > 0 && a.AcksPacket(v-1) {
+			*l = lateLossEvidence{until: now.Add(min(2*time.Second, 4*rtt))}
+			return
+		}
+	}
 }

@@ -217,6 +217,11 @@ func (q *meshTCPQueue) feedback(p []byte, rtt time.Duration, bulk *overlayLink) 
 		if bulk == nil && rtt >= 120*time.Millisecond {
 			span := min(2*time.Second, 3*rtt)
 			ceiling := max(int64(512<<10), min(w.rate, 1<<30)*int64(span)/int64(time.Second))
+			// Bound ACK bursts before a lossy reliable stream builds a deep
+			// queue. Keep bandwidth headroom and never retract an advertised edge.
+			if q.wanPressure.Load() {
+				ceiling = max(int64(384<<10), min(w.rate, 1<<30)*int64(min(2*time.Second, 2*rtt+rtt/2))/int64(time.Second))
+			}
 			if target == 0 || ceiling < target {
 				target = ceiling
 			}

@@ -313,7 +313,14 @@ func (s *ReceiveStream) handleStreamFrameImpl(frame *wire.StreamFrame, now time.
 	if err := s.frameQueue.Push(frame.Data, frame.Offset, frame.PutBack); err != nil {
 		return err
 	}
-	s.signalRead()
+	// Out-of-order data can't unblock Read. Check the sorter after Push:
+	// it can trim an overlapping frame and recycle the original buffer.
+	if s.readWaiting {
+		pos := s.frameQueue.readPos
+		if _, ready := s.frameQueue.queue[pos]; ready || pos == s.finalOffset {
+			s.signalRead()
+		}
+	}
 	return nil
 }
 
