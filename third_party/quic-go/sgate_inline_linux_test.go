@@ -20,11 +20,11 @@ func TestSGATEInlineUDP(t *testing.T) {
 	require.Nil(t, newConfiguredSendQueue(c, false).(*sendQueue).inline)
 	fn := newConfiguredSendQueue(c, true).(*sendQueue).inline
 	require.NotNil(t, fn)
-	sent, err := fn([]byte("initial"), protocol.ECT1)
+	sent, err := fn([]byte("initial"), protocol.ECT1, 0)
 	require.NoError(t, err)
 	require.False(t, sent)
 	c.wroteFirstPacket = true
-	sent, err = fn([]byte("inline"), protocol.ECT1)
+	sent, err = fn([]byte("inline"), protocol.ECT1, 0)
 	require.NoError(t, err)
 	require.True(t, sent)
 	select {

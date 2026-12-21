@@ -6,9 +6,9 @@ import (
 	"unsafe"
 )
 
-// Called inside RawConn.Control only for single nonblocking IPv4 sends.
+// Called inside RawConn.Control for bounded nonblocking IPv4 sends.
 func meshSendmsg(fd uintptr, data, oob []byte, dst *unix.SockaddrInet4) error {
-	if len(data) == 0 || len(data) > 2048 || dst != nil && (dst.Port < 0 || dst.Port > 65535) {
+	if len(data) == 0 || len(data) > 16*1024 || dst != nil && (dst.Port < 0 || dst.Port > 65535) {
 		var to unix.Sockaddr
 		if dst != nil {
 			to = dst

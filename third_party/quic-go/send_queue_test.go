@@ -187,7 +187,10 @@ func TestSendQueueInlineOrder(t *testing.T) {
 	q := newSendQueue(c).(*sendQueue)
 	entered, unblock := make(chan struct{}), make(chan struct{})
 	calls := 0
-	q.inline = func(p []byte, ecn protocol.ECN) (bool, error) {
+	q.inline = func(p []byte, ecn protocol.ECN, segment uint16) (bool, error) {
+		if segment > 0 && len(p) > int(segment) {
+			return false, nil
+		}
 		calls++
 		return calls == 1, nil
 	}
@@ -216,7 +219,7 @@ func TestSendQueueInlineOrder(t *testing.T) {
 func TestSendQueueInlineError(t *testing.T) {
 	c := NewMockSendConn(gomock.NewController(t))
 	q := newSendQueue(c).(*sendQueue)
-	q.inline = func([]byte, protocol.ECN) (bool, error) { return false, assert.AnError }
+	q.inline = func([]byte, protocol.ECN, uint16) (bool, error) { return false, assert.AnError }
 	q.Send(getPacketWithContents([]byte("fail")), 0, protocol.ECT1)
 	require.ErrorIs(t, q.Run(), assert.AnError)
 }

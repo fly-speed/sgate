@@ -209,8 +209,19 @@ func (q *meshTCPQueue) feedback(p []byte, rtt time.Duration, bulk *overlayLink) 
 				}
 			}
 		}
-		if w.budget > 0 {
-			target := w.budget
+		target := w.budget
+		// A large advertised right edge cannot be pulled back once the
+		// queue fills. On long direct links, start with enough credit for
+		// a 1 MiB/s download and grow with measured cumulative ACKs.
+		// This ceiling never replaces a tighter backlog budget.
+		if bulk == nil && rtt >= 120*time.Millisecond {
+			span := min(2*time.Second, 3*rtt)
+			ceiling := max(int64(512<<10), min(w.rate, 1<<30)*int64(span)/int64(time.Second))
+			if target == 0 || ceiling < target {
+				target = ceiling
+			}
+		}
+		if target > 0 {
 			if w.seen {
 				target = max(target, int64(int32(w.edge-ack)))
 			}

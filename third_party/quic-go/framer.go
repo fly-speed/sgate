@@ -31,7 +31,9 @@ type streamControlFrameGetter interface {
 }
 
 type framer struct {
-	mutex sync.Mutex
+	mutex                    sync.Mutex
+	preferFresh, servedFresh bool
+	fresh                    ringbuffer.RingBuffer[protocol.StreamID]
 
 	activeStreams            map[protocol.StreamID]streamFrameGetter
 	streamQueue              ringbuffer.RingBuffer[protocol.StreamID]
@@ -54,7 +56,7 @@ func newFramer(connFlowController flowcontrol.ConnectionFlowController) *framer 
 
 func (f *framer) HasData() bool {
 	f.mutex.Lock()
-	hasData := !f.streamQueue.Empty()
+	hasData := !f.streamQueue.Empty() || !f.fresh.Empty()
 	f.mutex.Unlock()
 	if hasData {
 		return true
@@ -101,8 +103,12 @@ func (f *framer) Append(
 	var streamFrameLen protocol.ByteCount
 	f.mutex.Lock()
 	// pop STREAM frames, until less than 128 bytes are left in the packet
-	numActiveStreams := f.streamQueue.Len()
+	numActiveStreams := f.streamQueue.Len() + f.fresh.Len()
 	for i := 0; i < numActiveStreams; i++ {
+		// Avoid tying a small interactive frame to a full bulk packet.
+		if f.preferFresh && f.servedFresh && streamFrameLen > 0 && streamFrameLen <= 256 && f.fresh.Empty() {
+			break
+		}
 		if protocol.MinStreamFrameSize > maxLen {
 			break
 		}
@@ -221,7 +227,11 @@ func (f *framer) QueuedTooManyControlFrames() bool {
 func (f *framer) AddActiveStream(id protocol.StreamID, str streamFrameGetter) {
 	f.mutex.Lock()
 	if _, ok := f.activeStreams[id]; !ok {
-		f.streamQueue.PushBack(id)
+		if f.preferFresh {
+			f.fresh.PushBack(id)
+		} else {
+			f.streamQueue.PushBack(id)
+		}
 		f.activeStreams[id] = str
 	}
 	f.mutex.Unlock()
@@ -246,7 +256,16 @@ func (f *framer) RemoveActiveStream(id protocol.StreamID) {
 }
 
 func (f *framer) getNextStreamFrame(maxLen protocol.ByteCount, v protocol.Version) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame) {
-	id := f.streamQueue.PopFront()
+	// Alternate newly active streams with backlogged ones. A stream
+	// retaining work after this frame joins normal round robin.
+	var id protocol.StreamID
+	if !f.fresh.Empty() && (!f.servedFresh || f.streamQueue.Empty()) {
+		id = f.fresh.PopFront()
+		f.servedFresh = true
+	} else {
+		id = f.streamQueue.PopFront()
+		f.servedFresh = false
+	}
 	// This should never return an error. Better check it anyway.
 	// The stream will only be in the streamQueue, if it enqueued itself there.
 	str, ok := f.activeStreams[id]
@@ -277,6 +296,8 @@ func (f *framer) Handle0RTTRejection() {
 	defer f.controlFrameMutex.Unlock()
 
 	f.streamQueue.Clear()
+	f.fresh.Clear()
+	f.servedFresh = false
 	for id := range f.activeStreams {
 		delete(f.activeStreams, id)
 	}

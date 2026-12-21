@@ -26,12 +26,19 @@ type deliveryMark struct {
 	limited              bool
 }
 type BBRSender struct {
+	trace                      *bbrTrace
 	rtt                        *utils.RTTStats
 	pace                       *pacer
 	mtu, cwnd, saved           protocol.ByteCount
 	mode                       bbrMode
 	marks                      map[protocol.PacketNumber]deliveryMark
 	delivered, roundEnd        int64
+	acked, lost                protocol.ByteCount
+	loss                       float64
+	constrained                bool
+	lastBulk, lastProbe        time.Time
+	lastDelivery               time.Time
+	deliveryRate               float64
 	lastAck, firstSent         time.Time
 	minRTT                     time.Duration
 	stamp, phaseAt, probeUntil time.Time
@@ -46,25 +53,62 @@ func NewBBRSender(rtt *utils.RTTStats, mtu protocol.ByteCount) *BBRSender {
 	b := &BBRSender{mtu: mtu, cwnd: initialCongestionWindow * mtu, rtt: rtt, marks: make(map[protocol.PacketNumber]deliveryMark)}
 	b.pacing = float64(b.cwnd) * highGain / 0.1
 	b.pace = &pacer{burstPackets: 10, maxDatagramSize: mtu, adjustedBandwidth: func() uint64 { return uint64(max(1., b.pacing)) }}
+	if !traceUntil.IsZero() && time.Now().Before(traceUntil) {
+		b.trace = &bbrTrace{id: traceSequence.Add(1)}
+	}
 	return b
 }
-func (b *BBRSender) TimeUntilSend(protocol.ByteCount) time.Time { return b.pace.TimeUntilSend() }
-func (b *BBRSender) HasPacingBudget(t time.Time) bool           { return b.pace.Budget(t) >= b.mtu }
-func (b *BBRSender) CanSend(n protocol.ByteCount) bool          { return n < b.cwnd }
-func (b *BBRSender) InSlowStart() bool                          { return b.mode == startup }
-func (b *BBRSender) InRecovery() bool                           { return b.recovery }
-func (b *BBRSender) GetCongestionWindow() protocol.ByteCount    { return b.cwnd }
-func (b *BBRSender) MaybeExitSlowStart()                        {}
+
+// Accumulate up to 8ms of credit after exhaustion. Let a GSO batch
+// consume the remaining whole datagrams without waiting again.
+func (b *BBRSender) budgetTarget() protocol.ByteCount {
+	if b.pace.budgetAtLastSent >= b.mtu || b.mode != probeBW {
+		return b.mtu
+	}
+	delay := .004
+	if b.minRTT >= 80*time.Millisecond && !b.constrained && b.rtt.SmoothedRTT() <= b.minRTT*5/4 {
+		delay = .008
+	}
+	return min(8, max(1, protocol.ByteCount(b.pacing*delay)/b.mtu)) * b.mtu
+}
+func (b *BBRSender) TimeUntilSend(protocol.ByteCount) time.Time {
+	return b.pace.timeForBudget(b.budgetTarget())
+}
+func (b *BBRSender) HasPacingBudget(t time.Time) bool        { return b.pace.Budget(t) >= b.budgetTarget() }
+func (b *BBRSender) CanSend(n protocol.ByteCount) bool       { return n < b.cwnd }
+func (b *BBRSender) InSlowStart() bool                       { return b.mode == startup }
+func (b *BBRSender) InRecovery() bool                        { return b.recovery }
+func (b *BBRSender) GetCongestionWindow() protocol.ByteCount { return b.cwnd }
+func (b *BBRSender) MaybeExitSlowStart()                     {}
 func (b *BBRSender) SetMaxDatagramSize(n protocol.ByteCount) {
 	b.mtu = n
 	b.pace.SetMaxDatagramSize(n)
 	b.cwnd = max(b.cwnd, 4*n)
 }
 func (b *BBRSender) OnPacketSent(now time.Time, in protocol.ByteCount, pn protocol.PacketNumber, n protocol.ByteCount, ack bool) {
-	b.pace.SentPacket(now, n)
 	if !ack {
 		return
 	}
+	// Large control records can also look like a delivery round. Detect
+	// the transition back to a real flight, not just the first packet after
+	// a gap. Do not reopen a congested window or bypass pacing.
+	if in >= 4*b.mtu && n >= b.mtu*3/4 {
+		if b.trace != nil && b.trace.next.Sub(now) > 500*time.Millisecond {
+			b.trace.next = now
+		}
+		if now.Sub(b.lastBulk) > max(1500*time.Millisecond, 6*b.minRTT) {
+			if b.trace != nil {
+				b.sample(now, in, "attempt")
+			}
+			b.resumeBulk(now)
+			if b.trace != nil {
+				b.sample(now, in, "result")
+				b.trace.next = now.Add(200 * time.Millisecond)
+			}
+		}
+		b.lastBulk = now
+	}
+	b.pace.SentPacket(now, n)
 	b.last = pn
 	if in <= n || b.lastAck.IsZero() {
 		b.idle = !b.lastAck.IsZero() && now.Sub(b.lastAck) > max(b.minRTT, time.Second)
@@ -77,6 +121,32 @@ func (b *BBRSender) OnPacketSent(now time.Time, in protocol.ByteCount, pn protoc
 	}
 	b.marks[pn] = deliveryMark{b.delivered, b.lastAck, now, b.firstSent, in < b.cwnd/2 && now.Sub(b.lastAck) > b.minRTT}
 }
+
+// Resume from a recent, sustained delivery sample, never from the
+// startup pacing gain. The existing pacer still limits the first burst.
+func (b *BBRSender) resumeBulk(now time.Time) {
+	if b.minRTT < 80*time.Millisecond || b.mode != probeBW || b.constrained || now.Sub(b.lastProbe) <= 10*time.Second || b.rtt.SmoothedRTT() > b.minRTT*5/4 {
+		return
+	}
+	initial := float64(initialCongestionWindow*b.mtu) / b.minRTT.Seconds()
+	warm := !b.lastDelivery.IsZero() && now.Sub(b.lastDelivery) < 2*time.Minute && now.Sub(b.lastBulk) >= 10*time.Second
+	if warm && !b.recovery {
+		// Don't apply stale loss from a completed transfer to a new flight.
+		b.loss *= .5
+	}
+	if b.loss >= .16 || b.bw >= initial {
+		return
+	}
+	b.mode = startup
+	b.flat, b.full = 0, 0
+	b.lastProbe = now
+	if warm && !b.recovery {
+		b.cwnd = max(b.cwnd, min(initialCongestionWindow*b.mtu, protocol.ByteCount(b.deliveryRate*b.minRTT.Seconds()/2)))
+		b.pacing = max(b.pacing, min(2*initial, b.deliveryRate*.6))
+	}
+	b.pacing = max(b.pacing, float64(min(b.cwnd, initialCongestionWindow*b.mtu))/b.minRTT.Seconds())
+}
+
 func (b *BBRSender) enterBW(now time.Time) {
 	b.mode = probeBW
 	b.phase = rand.IntN(7)
@@ -92,12 +162,34 @@ func (b *BBRSender) OnPacketAcked(pn protocol.PacketNumber, n, in protocol.ByteC
 	}
 	delete(b.marks, pn)
 	b.delivered += int64(n)
+	if b.trace != nil {
+		b.sample(now, in, "ack")
+	}
 	b.lastAck = now
 	if m.sentAt.After(b.firstSent) {
 		b.firstSent = m.sentAt
 	}
+	// Heartbeats and sparse tunnel ACKs are application-limited. They
+	// cannot measure path capacity. Aging one slot per heartbeat otherwise
+	// erases the full bandwidth filter and exits startup before bulk begins.
+	// Still process recovery boundaries and let an active ProbeRTT finish.
+	if b.recovery && pn > b.cut {
+		b.recovery, b.constrained = false, false
+	}
+	if n < b.mtu*3/4 && in <= 4*b.mtu && b.mode != probeRTT {
+		b.idle = true
+		return
+	}
 	round := m.delivered >= b.roundEnd
 	if round {
+		if total := b.acked + b.lost; total >= 8*b.mtu {
+			b.loss = .75*b.loss + .25*float64(b.lost)/float64(total)
+		}
+		if b.acked >= 32*b.mtu && b.minRTT >= 80*time.Millisecond && !b.constrained && b.rtt.SmoothedRTT() <= b.minRTT*5/4 && b.mode == probeBW {
+			b.lastDelivery = now
+			b.deliveryRate = min(b.bw, float64(b.acked)/b.minRTT.Seconds())
+		}
+		b.acked, b.lost = 0, 0
 		b.roundEnd = b.delivered
 		b.round = (b.round + 1) % len(b.rates)
 		b.rates[b.round] = 0
@@ -106,6 +198,7 @@ func (b *BBRSender) OnPacketAcked(pn protocol.PacketNumber, n, in protocol.ByteC
 			b.bw = max(b.bw, v)
 		}
 	}
+	b.acked += n
 	interval := max(now.Sub(m.ackAt), m.sentAt.Sub(m.first))
 	if interval > 0 && interval >= b.minRTT/2 {
 		rate := float64(b.delivered-m.delivered) / interval.Seconds()
@@ -126,9 +219,7 @@ func (b *BBRSender) OnPacketAcked(pn protocol.PacketNumber, n, in protocol.ByteC
 	if b.minRTT <= 0 || b.bw <= 0 {
 		return
 	}
-	if b.recovery && pn > b.cut {
-		b.recovery = false
-	}
+
 	if b.mode == startup && round && !m.limited {
 		if b.bw >= 1.25*b.full {
 			b.full = b.bw
@@ -186,44 +277,63 @@ func (b *BBRSender) OnPacketAcked(pn protocol.PacketNumber, n, in protocol.ByteC
 		}
 		gain = [8]float64{1.25, .75, 1, 1, 1, 1, 1, 1}[b.phase]
 	}
+	// Delivery rate excludes losses. Only replenish modest loss when
+	// the RTT shows no persistent queue. Never compensate an ECN cut.
+	if b.mode == probeBW && !b.constrained && b.rtt.SmoothedRTT() <= b.minRTT*5/4 && b.loss < .16 {
+		gain /= 1 - min(.10, b.loss)
+	}
+	if b.mode == probeBW && b.minRTT >= 80*time.Millisecond && b.rtt.SmoothedRTT() > b.minRTT*5/4 {
+		gain = min(gain, .98)
+	}
 	rate := gain * b.bw
 	if b.mode == startup {
 		rate = max(b.pacing, rate)
 	}
 	b.pacing = min(rate, 1e10)
 	target := protocol.ByteCount(cgain*bdp) + 3*b.mtu
-	if b.recovery {
-		b.cwnd = max(b.cwnd, in)
-	} else if b.mode != startup || b.cwnd < target {
+	if b.constrained {
+		b.cwnd = min(b.cwnd, target)
+	} else if b.mode == startup {
+		b.cwnd += n
+	} else {
 		b.cwnd = min(b.cwnd+n, target)
 	}
 	b.cwnd = min(b.mtu*protocol.MaxCongestionWindowPackets, max(4*b.mtu, b.cwnd))
 }
 func (b *BBRSender) OnCongestionEvent(pn protocol.PacketNumber, n, in protocol.ByteCount) {
-	delete(b.marks, pn)
+	if n > 0 {
+		delete(b.marks, pn)
+		b.lost += n
+		if b.trace != nil {
+			b.trace.lost += int64(n)
+		}
+	}
 	if b.mode == probeRTT {
 		return
 	}
 	if !b.recovery {
-		b.cut = b.last
-		b.recovery = true
-		b.cwnd = min(b.cwnd, in)
-		if n == 0 {
-			b.cwnd = b.cwnd * 7 / 8
-			b.pacing *= .875
-		}
+		b.cut, b.recovery = b.last, true
 	}
-	b.cwnd = max(4*b.mtu, b.cwnd-n)
+	// Loss already removes bytes from flight. Keep the model window
+	// separate from packet conservation on congestion signals.
+	if !b.constrained && (n == 0 || b.loss >= .16 || (b.minRTT > 0 && b.rtt.SmoothedRTT() > b.minRTT*3/2)) {
+		b.constrained = true
+		b.cwnd = max(4*b.mtu, min(b.cwnd, in)*7/8)
+		b.pacing *= .875
+	}
 }
 func (b *BBRSender) OnRetransmissionTimeout(retransmitted bool) {
 	if retransmitted {
 		b.mode = startup
 		b.flat = 0
 		b.full = 0
+		b.acked, b.lost, b.loss = 0, 0, 0
 		b.bw = 0
 		b.rates = [10]float64{}
+		b.lastDelivery = time.Time{}
+		b.deliveryRate = 0
 		b.cwnd = 4 * b.mtu
-		b.recovery = false
+		b.recovery, b.constrained = false, false
 		b.pacing = float64(b.cwnd) / max(.1, b.minRTT.Seconds())
 	}
 }

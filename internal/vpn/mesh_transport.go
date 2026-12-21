@@ -67,10 +67,12 @@ func listenMeshTransports(c *MeshConfig, stats *Stats, network netip.Prefix) (*m
 		t.NextProtos = []string{meshProbeProtocol, meshProtocol}
 		t.ClientAuth = tls.RequireAndVerifyClientCert
 		var err error
-		l.quic, err = listenOverlay(c.Listen, t, meshQUICConfig())
+		qc := meshQUICConfig()
+		l.quic, err = listenOverlay(c.Listen, t, qc)
 		if err != nil {
 			return nil, err
 		}
+		log.Printf("mesh QUIC node=%q bbr=%t cubic=%t", c.ID, qc.UseBBRCongestionControl, qc.UseCubicCongestionControl)
 		l.wg.Add(1)
 		go func() {
 			defer l.wg.Done()

@@ -88,6 +88,7 @@ type appDataReceivedPacketTracker struct {
 
 	ackElicitingPacketsReceivedSinceLastAck int
 	datagramOnly, firstDatagram             bool
+	bulk, bulkRun                           bool
 	piggybacked                             bool
 	reverseRun                              uint8
 	reverseAt                               time.Time
@@ -109,6 +110,8 @@ func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, 
 	if err := h.receivedPacketTracker.ReceivedPacket(pn, ecn, rcvTime, ackEliciting); err != nil {
 		return err
 	}
+	bulk := h.bulk
+	h.bulk = false
 	datagram := h.datagramOnly
 	h.datagramOnly = false
 	inOrder := pn == h.largestObserved+1
@@ -122,6 +125,7 @@ func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, 
 	h.ackElicitingPacketsReceivedSinceLastAck++
 	if h.ackElicitingPacketsReceivedSinceLastAck == 1 {
 		h.firstDatagram = datagram && inOrder
+		h.bulkRun = bulk && inOrder
 	} else if datagram && h.firstDatagram && inOrder &&
 		!h.ackQueued && ecn != protocol.ECNCE && h.ackElicitingPacketsReceivedSinceLastAck == 2 &&
 		h.ackAlarm.After(rcvTime) && h.ackAlarm.Sub(rcvTime) <= h.maxAckDelay-h.minPairSpacing(rcvTime) {
@@ -139,6 +143,14 @@ func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, 
 		}
 		return nil
 	}
+	// Coalesce up to four full, contiguous mesh STREAM packets. Keep
+	// the first deadline and immediately report gaps, reordering and CE.
+	if h.bulkRun && bulk && inOrder && !h.ackQueued && ecn != protocol.ECNCE && h.ackElicitingPacketsReceivedSinceLastAck > 1 && h.ackElicitingPacketsReceivedSinceLastAck < 4 && h.ackAlarm.After(rcvTime) {
+		if until := rcvTime.Add(4 * time.Millisecond); until.Before(h.ackAlarm) {
+			h.ackAlarm = until
+		}
+		return nil
+	}
 	isMissing := h.isMissing(pn)
 	if !h.ackQueued && h.shouldQueueACK(pn, ecn, isMissing) {
 		h.ackQueued = true
@@ -146,7 +158,13 @@ func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, 
 	}
 	if !h.ackQueued {
 		// No ACK queued, but we'll need to acknowledge the packet after max_ack_delay.
-		h.ackAlarm = rcvTime.Add(h.maxAckDelay)
+		delay := h.maxAckDelay
+		// A single trailing mesh segment may be the last credit in
+		// flight. Keep the four-packet rule but bound the tail ACK.
+		if bulk && inOrder {
+			delay = min(delay, 8*time.Millisecond)
+		}
+		h.ackAlarm = rcvTime.Add(delay)
 		if h.logger.Debug() {
 			h.logger.Debugf("\tSetting ACK timer to max ack delay: %s", h.maxAckDelay)
 		}

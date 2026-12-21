@@ -269,3 +269,30 @@ func TestMeshWindowBulkPressure(t *testing.T) {
 		t.Fatal("wrong pressure counter")
 	}
 }
+
+func TestMeshWindowWANHeadroom(t *testing.T) {
+	q := newMeshTCPQueue()
+	b := queuedTCP(35000)
+	k := meshTCPKey(b.data[:b.n])
+	now := time.Now()
+	w := &meshWindow{active: true, shift: 7, expires: now.Add(time.Minute), sample: now}
+	q.windows = map[meshFlowKey]*meshWindow{k: w}
+	check := func(ack uint32, offer, want uint16) {
+		t.Helper()
+		p := meshTestACK(ack)
+		binary.BigEndian.PutUint16(p[34:], offer)
+		binary.BigEndian.PutUint16(p[36:], 0)
+		binary.BigEndian.PutUint16(p[36:], testTCPChecksum(p))
+		q.limitWindowRTT(p, 200*time.Millisecond)
+		if got := binary.BigEndian.Uint16(p[34:]); got != want || testTCPChecksum(p) != 0 {
+			t.Fatalf("window %d want %d", got, want)
+		}
+	}
+	check(10, 32000, 4096)
+	w.rate = 2 << 20
+	check(20, 32000, 9831)
+	w.rate = 0
+	check(148, 32000, 9830)
+	check(159, 50, 50)
+	check(160, 0, 0)
+}

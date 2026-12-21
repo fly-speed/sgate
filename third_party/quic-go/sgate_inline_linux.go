@@ -56,7 +56,13 @@ func newInlineWriter(conn sendConn) inlineWrite {
 	write := func(fd uintptr) {
 		writeErr = meshSendmsg(fd, data, oob, target)
 	}
-	return func(p []byte, ecn protocol.ECN) (bool, error) {
+	return func(p []byte, ecn protocol.ECN, segment uint16) (bool, error) {
+		// Only the dedicated connected mesh socket has one destination.
+		// The queue still owns GSO fallback and segmentation on errors.
+		batch := segment > 0 && len(p) > int(segment)
+		if batch && (peer == nil || !c.capabilities().GSO || sc.gotGSOError || len(p) > 16*1024) {
+			return false, nil
+		}
 		// Keep the initial permission retry on the original path.
 		if !sc.wroteFirstPacket {
 			return false, nil
@@ -75,6 +81,9 @@ func newInlineWriter(conn sendConn) inlineWrite {
 			copy(dst.Addr[:], addr.IP.To4())
 		}
 		data, oob = p, ai.oob
+		if batch {
+			oob = appendUDPSegmentSizeMsg(oob, segment)
+		}
 		if c.meshECT0 && ecn == protocol.ECNUnsupported {
 			ecn = protocol.ECNNon
 		}
@@ -99,6 +108,9 @@ func newInlineWriter(conn sendConn) inlineWrite {
 		data, oob = nil, nil
 		if err != nil {
 			return false, err
+		}
+		if batch && writeErr != nil {
+			return false, nil
 		}
 		switch writeErr {
 		case nil:

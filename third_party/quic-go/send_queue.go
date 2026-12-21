@@ -23,7 +23,7 @@ type queueEntry struct {
 	ecn      protocol.ECN
 }
 
-type inlineWrite func([]byte, protocol.ECN) (bool, error)
+type inlineWrite func([]byte, protocol.ECN, uint16) (bool, error)
 
 type sendQueue struct {
 	// Only the connection loop calls Send. pending counts queued AND
@@ -63,8 +63,8 @@ func newConfiguredSendQueue(conn sendConn, enabled bool) sender {
 func (h *sendQueue) Send(p *packetBuffer, gsoSize uint16, ecn protocol.ECN) {
 	e := queueEntry{buf: p, gsoSize: gsoSize, ecn: ecn}
 	if h.inline != nil {
-		if (gsoSize == 0 || len(p.Data) <= int(gsoSize)) && h.pending.Load() == 0 {
-			sent, err := h.inline(p.Data, ecn)
+		if h.pending.Load() == 0 {
+			sent, err := h.inline(p.Data, ecn, gsoSize)
 			if sent {
 				p.Release()
 				return

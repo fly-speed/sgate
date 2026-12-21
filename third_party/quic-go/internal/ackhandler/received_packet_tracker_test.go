@@ -184,3 +184,50 @@ func TestAppDataReceivedPacketTrackerIgnoreBelow(t *testing.T) {
 		"recevedPacketTracker BUG: ReceivedPacket called for old / duplicate packet 4",
 	)
 }
+
+func TestMeshBulkACKBoundaries(t *testing.T) {
+	for _, kind := range []string{"four", "gap", "ce", "short", "timer"} {
+		t.Run(kind, func(t *testing.T) {
+			tr := newAppDataReceivedPacketTracker(utils.DefaultLogger)
+			now := time.Now()
+			require.NoError(t, tr.ReceivedPacket(1, protocol.ECNNon, now, true))
+			require.NotNil(t, tr.GetAckFrame(now, true))
+			for i := 2; i <= 3; i++ {
+				tr.bulk = true
+				require.NoError(t, tr.ReceivedPacket(protocol.PacketNumber(i), protocol.ECNNon, now, true))
+				require.Nil(t, tr.GetAckFrame(now, true))
+			}
+			if kind == "timer" {
+				require.NotNil(t, tr.GetAckFrame(now.Add(4*time.Millisecond), true))
+				return
+			}
+			pn := protocol.PacketNumber(4)
+			if kind == "gap" {
+				pn++
+			}
+			ecn := protocol.ECNNon
+			if kind == "ce" {
+				ecn = protocol.ECNCE
+			}
+			tr.bulk = kind != "short"
+			require.NoError(t, tr.ReceivedPacket(pn, ecn, now, true))
+			if kind == "four" {
+				require.Nil(t, tr.GetAckFrame(now, true))
+				tr.bulk = true
+				require.NoError(t, tr.ReceivedPacket(5, ecn, now, true))
+			}
+			require.NotNil(t, tr.GetAckFrame(now, true))
+		})
+	}
+}
+
+func TestMeshBulkTailACK(t *testing.T) {
+	tr := newAppDataReceivedPacketTracker(utils.DefaultLogger)
+	now := time.Now()
+	require.NoError(t, tr.ReceivedPacket(1, protocol.ECNNon, now, true))
+	require.NotNil(t, tr.GetAckFrame(now, true))
+	tr.bulk = true
+	require.NoError(t, tr.ReceivedPacket(2, protocol.ECNNon, now, true))
+	require.Nil(t, tr.GetAckFrame(now.Add(7*time.Millisecond), true))
+	require.NotNil(t, tr.GetAckFrame(now.Add(8*time.Millisecond), true))
+}

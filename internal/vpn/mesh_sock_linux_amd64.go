@@ -50,7 +50,7 @@ func meshFastSocket(c net.PacketConn) net.PacketConn {
 		return c
 	}
 	peer, _ := u.RemoteAddr().(*net.UDPAddr)
-	r := &meshSocketReader{UDPConn: u, peer: peer, raw: raw, fallback: ip4.NewPacketConn(u)}
+	r := &meshSocketReader{UDPConn: u, peer: peer, sparse: peer != nil, raw: raw, fallback: ip4.NewPacketConn(u)}
 	// Callback owns these descriptors for the lifetime of the socket.
 	// The kernel only changes lengths and flags. Caller buffers are
 	// installed for one read and released before returning.

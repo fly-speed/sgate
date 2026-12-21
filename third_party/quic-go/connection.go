@@ -500,6 +500,7 @@ func (c *Conn) preSetup() {
 		c.perspective,
 	)
 	c.framer = newFramer(c.connFlowController)
+	c.framer.preferFresh = c.config.UseBBRCongestionControl
 	c.receivedPackets.Init(8)
 	c.notifyReceivedPacket = make(chan struct{}, 1)
 
@@ -1467,6 +1468,7 @@ func (c *Conn) handleFrames(
 	var handleErr error
 	var skipHandling bool
 	datagramOnly := true
+	bulkStream := false
 
 	for len(data) > 0 {
 		frameType, l, err := c.frameParser.ParseType(data, encLevel)
@@ -1492,6 +1494,7 @@ func (c *Conn) handleFrames(
 		// Fast path: STREAM, DATAGRAM and ACK
 		if frameType.IsStreamFrameType() {
 			streamFrame, l, err := c.frameParser.ParseStreamFrame(frameType, data, c.version)
+			bulkStream = bulkStream || (err == nil && len(streamFrame.Data) >= 1000)
 			if err != nil {
 				return false, false, nil, err
 			}
@@ -1576,6 +1579,9 @@ func (c *Conn) handleFrames(
 
 	if encLevel == protocol.Encryption1RTT && c.handshakeConfirmed && c.config != nil && c.config.CoalesceDatagrams && isAckEliciting {
 		ackhandler.SetDatagramOnly(c.receivedPacketHandler, datagramOnly)
+		if bulkStream && c.config.UseBBRCongestionControl && c.rttStats != nil && c.rttStats.MinRTT() >= 80*time.Millisecond {
+			ackhandler.MarkMeshBulk(c.receivedPacketHandler)
+		}
 	}
 
 	// Handle completion of the handshake after processing all the frames.

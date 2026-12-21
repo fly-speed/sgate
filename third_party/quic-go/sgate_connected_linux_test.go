@@ -24,7 +24,7 @@ func TestSGATEConnectedECN(t *testing.T) {
 	fn := newInlineWriter(c)
 	require.NotNil(t, fn)
 	for _, n := range []int{41, 2150} {
-		sent, err := fn(make([]byte, n), protocol.ECT0)
+		sent, err := fn(make([]byte, n), protocol.ECT0, 0)
 		require.NoError(t, err)
 		require.True(t, sent)
 		select {
@@ -55,7 +55,7 @@ func testConnectedDefaultMark(t *testing.T, transition bool) {
 	require.NotNil(t, fn)
 	if transition {
 		for i := 0; i < 16; i++ {
-			sent, err := fn([]byte("unmarked"), protocol.ECNNon)
+			sent, err := fn([]byte("unmarked"), protocol.ECNNon, 0)
 			require.NoError(t, err)
 			require.True(t, sent)
 			select {
@@ -78,7 +78,7 @@ func testConnectedDefaultMark(t *testing.T, transition bool) {
 		for _, ecn := range []protocol.ECN{protocol.ECT0, protocol.ECNNon, protocol.ECT1, protocol.ECNUnsupported, protocol.ECT0} {
 			p := []byte("mark")
 			if inline {
-				sent, e := fn(p, ecn)
+				sent, e := fn(p, ecn, 0)
 				require.NoError(t, e)
 				require.True(t, sent)
 			} else {
@@ -113,4 +113,36 @@ func (s *connectedTestSocket) EnableMeshECT0() bool {
 	}
 	var setErr error
 	return fd.Control(func(fd uintptr) { setErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_TOS, 2) }) == nil && setErr == nil
+}
+
+func TestSGATEInlineGSO(t *testing.T) {
+	dst, rx := runSysConnServer(t, "udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	udp, err := net.DialUDP("udp4", nil, dst)
+	require.NoError(t, err)
+	defer udp.Close()
+	raw, err := newConn(&connectedTestSocket{udp}, true)
+	require.NoError(t, err)
+	if !raw.capabilities().GSO {
+		t.Skip("UDP_SEGMENT unavailable")
+	}
+	c := newSendConn(raw, dst, packetInfo{}, utils.DefaultLogger)
+	c.wroteFirstPacket = true
+	fn := newInlineWriter(c)
+	require.NotNil(t, fn)
+	data := make([]byte, 2550)
+	data[1200], data[2400] = 1, 2
+	sent, err := fn(data, protocol.ECT1, 1200)
+	require.NoError(t, err)
+	require.True(t, sent)
+	for i, n := range []int{1200, 1200, 150} {
+		select {
+		case pkt := <-rx:
+			require.Equal(t, protocol.ECT1, pkt.ecn)
+			require.Len(t, pkt.data, n)
+			require.Equal(t, byte(i), pkt.data[0])
+			pkt.buffer.Release()
+		case <-time.After(time.Second):
+			t.Fatal("missing GSO segment")
+		}
+	}
 }

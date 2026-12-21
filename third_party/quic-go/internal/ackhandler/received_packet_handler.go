@@ -142,3 +142,10 @@ func SetDatagramOnly(handler ReceivedPacketHandler, only bool) {
 		h.appDataPackets.datagramOnly = only
 	}
 }
+
+// MarkMeshBulk marks only the next mesh 1-RTT packet on the connection loop.
+func MarkMeshBulk(handler ReceivedPacketHandler) {
+	if h, ok := handler.(*receivedPacketHandler); ok {
+		h.appDataPackets.bulk = true
+	}
+}

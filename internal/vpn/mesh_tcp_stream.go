@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"log"
 	"net/netip"
 	"os"
 	"sync/atomic"
@@ -18,9 +19,17 @@ import (
 // application queue or QUIC DATAGRAM queue collapses the inner TCP window.
 // Use a separately negotiated stream; control, probes, UDP and ICMP remain
 // independent. Older peers continue to use the original datagram protocol.
+// Override with -X for process managers that don't pass a service environment.
+// An explicit SGATE_MESH_QUIC_CC always wins, including an empty value.
+var meshQUICDefaultCC = "cubic"
+
 func meshQUICConfig() *quic.Config {
 	c := quicConfig()
-	c.UseBBRCongestionControl = os.Getenv("SGATE_MESH_QUIC_CC") == "bbr"
+	cc, ok := os.LookupEnv("SGATE_MESH_QUIC_CC")
+	if !ok {
+		cc = meshQUICDefaultCC
+	}
+	c.UseBBRCongestionControl = cc == "bbr"
 	c.UseCubicCongestionControl = !c.UseBBRCongestionControl
 	c.CoalesceDatagrams = true
 	c.InlineSinglePackets = true
@@ -249,10 +258,24 @@ func meshNextWriteBatch(limit, n int, elapsed time.Duration, bulk bool) int {
 	return meshWriteBatch(limit, n, elapsed)
 }
 
+// Optional per-lane diagnostics. The sender owns all counters.
+var meshQueueTraceDuration string
+var meshQueueTraceUntil = func() time.Time {
+	d, err := time.ParseDuration(meshQueueTraceDuration)
+	if err != nil || d <= 0 {
+		return time.Time{}
+	}
+	return time.Now().Add(min(d, time.Hour))
+}()
+
 func (p *meshTCPStream) send(l *overlayLink, mtu int) error {
 	// Bound the bytes already committed to a blocking QUIC write.
 	var owned [24]*overlayPacket
 	limit := len(owned)
+	trace := !meshQueueTraceUntil.IsZero() && time.Now().Before(meshQueueTraceUntil)
+	var next time.Time
+	var writes, records, small int
+	var wait, peak, shortPeak, writePeak time.Duration
 	var workspace [24 * (1500 + 2)]byte
 	for {
 		if err := l.ctx.Err(); err != nil {
@@ -286,7 +309,35 @@ func (p *meshTCPStream) send(l *overlayLink, mtu int) error {
 		start := time.Now()
 		p.stream.SetWriteDeadline(start.Add(10 * time.Second))
 		err := writeAll(p.stream, b)
-		limit = meshNextWriteBatch(limit, n, time.Since(start), p.largeBatch && !owned[0].transit && owned[0].n >= 1000)
+		elapsed := time.Since(start)
+		if trace {
+			if next.IsZero() {
+				next = start.Add(3 * time.Second)
+			}
+			writes++
+			records += n
+			writePeak = max(writePeak, elapsed)
+			for _, packet := range owned[:n] {
+				age := start.Sub(packet.queuedAt)
+				wait += age
+				peak = max(peak, age)
+				if packet.n <= 512 {
+					small++
+					shortPeak = max(shortPeak, age)
+				}
+			}
+			if !start.Before(next) {
+				if records >= 32 {
+					_, _, clamps := p.queue.state()
+					log.Printf("mesh_lane ts=%d records=%d writes=%d small=%d wait_us=%d peak_us=%d small_peak_us=%d write_peak_us=%d clamps=%d drops=%d", start.UnixMilli(), records, writes, small, wait.Microseconds(), peak.Microseconds(), shortPeak.Microseconds(), writePeak.Microseconds(), clamps, p.drops.Load())
+				}
+				next = start.Add(3 * time.Second)
+				writes, records, small = 0, 0, 0
+				wait, peak, shortPeak, writePeak = 0, 0, 0, 0
+				trace = start.Before(meshQueueTraceUntil)
+			}
+		}
+		limit = meshNextWriteBatch(limit, n, elapsed, p.largeBatch && !owned[0].transit && owned[0].n >= 1000)
 		for _, packet := range owned[:n] {
 			overlayPackets.Put(packet)
 		}

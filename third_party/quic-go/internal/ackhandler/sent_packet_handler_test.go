@@ -1019,6 +1019,9 @@ func TestSentPacketHandlerECN(t *testing.T) {
 	)
 	sph.ecnTracker = ecnHandler
 	sph.congestion = cong
+	// The ACK below assumes consecutive numbers. A random skip can put
+	// the second packet three numbers behind and trigger an extra loss.
+	sph.appDataPackets.pns = newSequentialPacketNumberGenerator(0)
 
 	// ECN marks on non-1-RTT packets are ignored
 	sph.SentPacket(time.Now(), sph.PopPacketNumber(protocol.EncryptionInitial), protocol.InvalidPacketNumber, nil, nil, protocol.EncryptionInitial, protocol.ECT1, 1200, false, false)

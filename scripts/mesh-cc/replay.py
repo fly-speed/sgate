@@ -31,10 +31,10 @@ def endpoint(side, fd, mode, duration):
     os.setgid(int(os.environ["SUDO_GID"]))
     os.setuid(int(os.environ["SUDO_UID"]))
     os.environ.update(SG_CC_ADDR="192.0.2.1:28447", SG_CC_ROLE=["rx", "tx"][side],
-                      SG_CC_TIME=str(duration), SG_CC_MODE=mode)
+                      SG_CC_TIME=str(duration), SG_CC_MODE="bbr" if mode == "old" else mode)
     if side:
         time.sleep(.25)
-    os.execv("./bench", ["bench", "-test.run=^TestMeshCCLab$", "-test.timeout=45s"])
+    os.execv("./baseline" if mode == "old" else "./bench", ["bench", "-test.run=^TestMeshCCLab$", "-test.timeout=45s"])
 
 
 def trace(seed):
@@ -109,6 +109,11 @@ if __name__ == "__main__":
     if sys.argv[1] == "child":
         endpoint(int(sys.argv[2]), int(sys.argv[3]), sys.argv[4], int(sys.argv[5]))
     else:
-        for i, group in enumerate(("cubic bbr tcp", "tcp cubic bbr", "bbr tcp cubic")):
+        groups = ("cubic bbr tcp", "tcp cubic bbr", "bbr tcp cubic")
+        if sys.argv[3:] == ["phase2"]:
+            groups = ("old bbr tcp", "tcp old bbr", "bbr tcp old")
+        elif sys.argv[3:] == ["smoke"]:
+            groups = ("bbr",)
+        for i, group in enumerate(groups):
             for m in group.split():
                 run(m, 7700+i, int(sys.argv[1]))

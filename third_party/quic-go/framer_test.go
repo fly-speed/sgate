@@ -474,3 +474,32 @@ func TestFramer0RTTRejection(t *testing.T) {
 	require.Contains(t, controlFrames, ackhandler.Frame{Frame: ping})
 	require.Contains(t, controlFrames, ackhandler.Frame{Frame: ncid})
 }
+
+func TestFramerBBRFreshFairness(t *testing.T) {
+	f := newFramer(flowcontrol.NewConnectionFlowController(0, 0, nil, nil, nil))
+	f.preferFresh = true
+	ctrl := gomock.NewController(t)
+	bulk := NewMockStreamFrameGetter(ctrl)
+	bulk.EXPECT().popStreamFrame(gomock.Any(), protocol.Version1).DoAndReturn(func(protocol.ByteCount, protocol.Version) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame, bool) {
+		return ackhandler.StreamFrame{Frame: &wire.StreamFrame{StreamID: 0, Data: make([]byte, 1140), DataLenPresent: true}}, nil, true
+	}).Times(3)
+	f.AddActiveStream(0, bulk)
+	send := func(id protocol.StreamID) {
+		_, fs, _ := f.Append(nil, nil, 1200, time.Now(), protocol.Version1)
+		require.Len(t, fs, 1)
+		require.Equal(t, id, fs[0].Frame.StreamID)
+	}
+	send(0)
+	send(0)
+	for _, id := range []protocol.StreamID{4, 8} {
+		short := NewMockStreamFrameGetter(ctrl)
+		short.EXPECT().popStreamFrame(gomock.Any(), protocol.Version1).Return(ackhandler.StreamFrame{Frame: &wire.StreamFrame{StreamID: id, Data: make([]byte, 32), DataLenPresent: true}}, nil, false)
+		f.AddActiveStream(id, short)
+		send(id)
+		if id == 4 {
+			send(0)
+		}
+	}
+	f.Handle0RTTRejection()
+	require.False(t, f.HasData())
+}
