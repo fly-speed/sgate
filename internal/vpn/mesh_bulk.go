@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -53,7 +54,7 @@ func (m *meshNetwork) bindBulk(l *overlayLink, c *meshConnection, st controlChan
 	// one local WAN queue worth of segments to cross short ACK gaps
 	// without spilling a GSO burst back into the inner TCP sender.
 	_ = setTCPNotSentLowat(r.raw, meshBulkLow)
-	meshBulkTimeout(r.raw, false)
+	meshBulkTimeout(r.raw, false, l.preferDirect)
 	// A one-way outage can also swallow FIN/RST. Do not hold the
 	// binding lock for the lifetime of the old socket. Only the current
 	// authenticated initiator can replace its own lane.
@@ -126,16 +127,22 @@ type meshControlGrace struct {
 func (g *meshControlGrace) begin(deadline time.Time) {
 	g.progress = g.link.sideProgress.Load()
 	g.until = deadline.Add(4 * time.Second)
+	if g.link.preferDirect {
+		g.until = deadline.Add(8 * time.Second)
+	}
 }
 func (g *meshControlGrace) Read(b []byte) (int, error) {
 	n, err := g.controlChannel.Read(b)
-	if n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) || g.link.sideProgress.Load() == g.progress || !time.Now().Before(g.until) {
+	if !errors.Is(err, os.ErrDeadlineExceeded) || g.link.sideProgress.Load() == g.progress || !time.Now().Before(g.until) {
 		return n, err
 	}
 	until := g.until
 	g.until = time.Time{}
 	if g.SetReadDeadline(until) != nil {
 		return n, err
+	}
+	if n > 0 {
+		return n, nil
 	}
 	return g.controlChannel.Read(b)
 }
@@ -256,6 +263,7 @@ func (m *meshNetwork) watchBulkProgress(l *overlayLink, r *recordConnection, id 
 	defer tick.Stop()
 	var p meshBulkProgress
 	var slow meshBulkSlow
+	var confirmed meshSample
 	for {
 		select {
 		case <-r.ctx.Done():
@@ -276,12 +284,30 @@ func (m *meshNetwork) watchBulkProgress(l *overlayLink, r *recordConnection, id 
 					}
 				}
 			}
-			if l.activeBulk() != r || backup == nil || backup.ctx.Err() != nil || now.Sub(time.Unix(0, l.bulkRecent.Load())) > 7*time.Second {
+			if l.activeBulk() != r || now.Sub(time.Unix(0, l.bulkRecent.Load())) > 7*time.Second {
+				confirmed = meshSample{}
+				if l.preferDirect {
+					r.bulkFast.Store(false)
+				}
 				slow = meshBulkSlow{}
 				p = meshBulkProgress{}
 				continue
 			}
 			s, pending := meshTCPProgress(r, now)
+			// A one-way sender may have no incoming application data. Count
+			// forward ACK progress on this authenticated socket, never queued bytes.
+			if l.preferDirect {
+				r.bulkFast.Store(meshFastDelivery(confirmed, s))
+			}
+			if l.preferDirect && confirmed.bytes > 0 && s.bytes > confirmed.bytes {
+				l.sideProgress.Add(1)
+			}
+			confirmed = s
+			if backup == nil || backup.ctx.Err() != nil {
+				slow = meshBulkSlow{}
+				p = meshBulkProgress{}
+				continue
+			}
 			// Request a move. Only the FIFO writer can create a boundary
 			// between the last old write and the first new one.
 			move := slow.observe(s, pending)
@@ -428,4 +454,40 @@ func (l *overlayLink) drainBulk(m *meshBulkMove, spare bool) bool {
 	l.bulkSwitched.Store(time.Now().UnixNano())
 	log.Printf("mesh bulk handoff peer=%q spare=%t drain_ms=%d depth=%d", m.peer, !spare, time.Since(start).Milliseconds(), len(l.queue))
 	return true
+}
+
+// Optional symmetric affinity for one pair of node IDs, set at build time
+// with -X or overridden by SGATE_MESH_DIRECT_PAIR on both endpoints.
+var meshDirectPair string
+
+func meshPreferDirect(local, peer string) bool {
+	pair, ok := os.LookupEnv("SGATE_MESH_DIRECT_PAIR")
+	if !ok {
+		pair = meshDirectPair
+	}
+	a, b, ok := strings.Cut(pair, ",")
+	return ok && a != "" && b != "" && a != b && ((local == a && peer == b) || (local == b && peer == a))
+}
+
+func (l *overlayLink) laneWriteTimeout(r *recordConnection) time.Duration {
+	if !l.preferDirect || !l.bulkStandby {
+		return r.bulkWriteTimeout()
+	}
+	other := l.spare.Load()
+	if other == r {
+		other = l.bulk.Load()
+	}
+	// Let the last lane span multiple RTOs. With a spare, the independent
+	// ACK watchdog can retire an unresponsive sender before this deadline.
+	if other == nil || other.ctx.Err() != nil {
+		return 8 * time.Second
+	}
+	return 5 * time.Second
+}
+
+// One additional bounded WAN burst only with recent proof of at least
+// 2 MiB/s of ACK progress. A stall closes admission, never evicts packets.
+func meshFastDelivery(prev, s meshSample) bool {
+	d := s.at.Sub(prev.at)
+	return prev.bytes > 0 && d >= 250*time.Millisecond && d <= time.Second && s.bytes > prev.bytes && s.bytes-prev.bytes >= uint64(d)*(2<<20)/uint64(time.Second)
 }

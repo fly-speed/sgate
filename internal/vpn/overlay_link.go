@@ -51,6 +51,7 @@ func (l *overlayListener) Close() error {
 type overlayLink struct {
 	replica              *meshReplica
 	sideProgress         atomic.Uint64
+	preferDirect         bool
 	bulkRecent           atomic.Int64
 	bulkMove             atomic.Pointer[meshBulkMove]
 	bulkBound            atomic.Bool
@@ -632,7 +633,7 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 				} else {
 					n = collectMeshACKBatch(ctx, l.queue, owned[:limit], delay, ackTimer)
 				}
-				if l.bulkReady != nil && l.bulkWaiting.Load() && len(l.queue) < queueSize+l.bulkExtra {
+				if l.bulkReady != nil && l.bulkWaiting.Load() && len(l.queue) < l.bulkLimit() {
 					select {
 					case l.bulkReady <- struct{}{}:
 					default:
@@ -709,7 +710,7 @@ func (l *overlayLink) run(ctx context.Context, mtu int, receive func([]byte), co
 						// Never replay an ambiguous partial write. Inner TCP recovers
 						// missing segments. The route and its control stream stay alive.
 						l.bulkRecent.Store(time.Now().UnixNano())
-						data.raw.SetWriteDeadline(time.Now().Add(data.bulkWriteTimeout()))
+						data.raw.SetWriteDeadline(time.Now().Add(l.laneWriteTimeout(data)))
 						if e := data.sendIPs(accepted); e != nil {
 							l.bulkWriteDrops.Add(uint64(len(accepted)))
 							l.removeBulk(data)
@@ -1187,8 +1188,12 @@ const meshWANBurst = 24 * queueSize
 func (l *overlayLink) bulkLimit() int {
 	limit := queueSize + l.bulkExtra
 	if limit > 6*queueSize {
-		if l.activeBulk() == nil {
+		r := l.activeBulk()
+		if r == nil {
 			return 6 * queueSize
+		}
+		if limit > meshWANBurst && !r.bulkFast.Load() {
+			return meshWANBurst
 		}
 	}
 	return limit

@@ -276,6 +276,7 @@ type recordConnection struct {
 	bulkReceived    atomic.Bool
 	bulkRetired     atomic.Int64
 	bulkProven      atomic.Bool
+	bulkFast        atomic.Bool
 	raw             net.Conn
 	ctx             context.Context
 	cancel          context.CancelFunc

@@ -581,11 +581,15 @@ func (m *meshNetwork) attachCandidate(ctx context.Context, c *meshConnection, n 
 		}
 	}
 	l.wire = c.wire
+	l.preferDirect = meshPreferDirect(m.s.cfg.Mesh.ID, n.ID)
 	if c.wire == "tcp" {
 		// Reserve bounded space for a WAN GSO burst. Keep
 		// the kernel low-water mark separate from bytes already in flight.
 		if h.Adaptive && remote.Adaptive && h.Preference && remote.Preference && meshTCPSample(l.conn, time.Now()).rtt >= 100*time.Millisecond {
 			l.bulkExtra = meshWANBurst - queueSize
+			if l.preferDirect && h.BulkStandby && remote.BulkStandby {
+				l.bulkExtra += meshWANBurst
+			}
 		}
 		l.queue = make(chan *overlayPacket, queueSize+l.bulkExtra+meshSmallReserve)
 		l.bulkReady = make(chan struct{}, 1)

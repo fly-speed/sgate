@@ -180,6 +180,9 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 		if !q.tcp.at.IsZero() && s.sent >= q.tcp.sent && s.lost >= q.tcp.lost {
 			sparse = q.sparse.sample(now, s.sent-q.tcp.sent, s.lost-q.tcp.lost)
 		}
+		if l.preferDirect && !q.tcp.at.IsZero() && s.bytes > q.tcp.bytes {
+			l.sideProgress.Add(1)
+		}
 		q.tcp = s
 		// After splitting the stream, control retransmits no longer measure
 		// the download. Use a full interval on the same data socket only.
@@ -197,7 +200,7 @@ func (l *overlayLink) measureQuality(now time.Time, owner bool) {
 			// A new socket starts with the normal blackhole budget.
 			lossy := sample.rtt >= 100*time.Millisecond && (loss >= 500 || data.bulkLossy.Load() && loss >= 200)
 			if data.bulkLossy.Swap(lossy) != lossy {
-				meshBulkTimeout(data.raw, lossy)
+				meshBulkTimeout(data.raw, lossy, l.preferDirect)
 			}
 			deep := meshBulkHeadroom(q.bulkDeep, loss, sample.rtt, v.TXKiB)
 			q.bulkDeep = deep

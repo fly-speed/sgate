@@ -101,6 +101,14 @@ func (m *meshNetwork) watchInteractive(l *overlayLink, n MeshMember, secondary, 
 		case <-time.After(retry):
 		}
 		retry = min(30*time.Second, retry*2)
+		// Recover missing lanes independently of the parent session. Limit
+		// backoff only while both authenticated bulk channels are missing.
+		if bulk && l.preferDirect && l.bulk.Load() == nil && l.spare.Load() == nil {
+			retry = min(retry, 2*time.Second)
+			if secondary {
+				retry += 250 * time.Millisecond
+			}
+		}
 	}
 }
 

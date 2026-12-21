@@ -221,6 +221,11 @@ func (m *meshNetwork) rebuildRoutesLocked() {
 				}
 			}
 			r, exists := table.routes[dst]
+			// The direct entry was installed only from a live authenticated
+			// session. Never pin a previous next hop or bypass relay checks.
+			if exists && r.hops == 1 && r.link.preferDirect {
+				return
+			}
 			if exists && (r.cost < cost || r.cost == cost && !meshPathLess(m.s.cfg.Mesh.ID, path, r.path)) {
 				return
 			}
