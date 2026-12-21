@@ -40,6 +40,12 @@ func meshQUICConfig() *quic.Config {
 	c.MaxStreamReceiveWindow = 8 << 20
 	c.InitialConnectionReceiveWindow = 512 << 10
 	c.MaxConnectionReceiveWindow = 16 << 20
+	// Keep enough initial credit for the first MAX_STREAM_DATA round trip
+	// on a long-haul mesh path. Auto-tuning and the hard caps stay unchanged.
+	if c.UseBBRCongestionControl {
+		c.InitialStreamReceiveWindow = 1 << 20
+		c.InitialConnectionReceiveWindow = 2 << 20
+	}
 	return c
 }
 

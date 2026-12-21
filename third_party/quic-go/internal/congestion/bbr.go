@@ -26,27 +26,27 @@ type deliveryMark struct {
 	limited              bool
 }
 type BBRSender struct {
-	trace                      *bbrTrace
-	rtt                        *utils.RTTStats
-	pace                       *pacer
-	mtu, cwnd, saved           protocol.ByteCount
-	mode                       bbrMode
-	marks                      map[protocol.PacketNumber]deliveryMark
-	delivered, roundEnd        int64
-	acked, lost                protocol.ByteCount
-	loss                       float64
-	constrained                bool
-	lastBulk, lastProbe        time.Time
-	lastDelivery               time.Time
-	deliveryRate               float64
-	lastAck, firstSent         time.Time
-	minRTT                     time.Duration
-	stamp, phaseAt, probeUntil time.Time
-	rates                      [10]float64
-	round, phase, flat         int
-	bw, full, pacing           float64
-	last, cut                  protocol.PacketNumber
-	recovery, probeRound, idle bool
+	trace                         *bbrTrace
+	rtt                           *utils.RTTStats
+	pace                          *pacer
+	mtu, cwnd, saved, probeWindow protocol.ByteCount
+	mode                          bbrMode
+	marks                         map[protocol.PacketNumber]deliveryMark
+	delivered, roundEnd           int64
+	acked, lost                   protocol.ByteCount
+	loss                          float64
+	constrained                   bool
+	lastBulk, lastProbe           time.Time
+	lastDelivery                  time.Time
+	deliveryRate                  float64
+	lastAck, firstSent            time.Time
+	minRTT                        time.Duration
+	stamp, phaseAt, probeUntil    time.Time
+	rates                         [10]float64
+	round, phase, flat            int
+	bw, full, pacing              float64
+	last, cut                     protocol.PacketNumber
+	recovery, probeRound, idle    bool
 }
 
 func NewBBRSender(rtt *utils.RTTStats, mtu protocol.ByteCount) *BBRSender {
@@ -59,14 +59,28 @@ func NewBBRSender(rtt *utils.RTTStats, mtu protocol.ByteCount) *BBRSender {
 	return b
 }
 
+// Probe below the delivery BDP rather than draining a busy WAN path
+// to four packets. Freeze the target for the entire drain and hold.
+// A stale rate, inflation or congestion falls back to the small probe.
+func (b *BBRSender) probeBudget(now time.Time) protocol.ByteCount {
+	floor := 4 * b.mtu
+	if b.mode != probeBW || b.minRTT < 80*time.Millisecond || b.constrained || b.loss >= .16 || b.rtt.SmoothedRTT() > b.minRTT*5/4 || b.lastDelivery.IsZero() || now.Sub(b.lastDelivery) > 4*b.minRTT {
+		return floor
+	}
+	half := protocol.ByteCount(min(b.deliveryRate, b.bw) * b.minRTT.Seconds() / 2)
+	return max(floor, min(half, b.cwnd/3, 64*b.mtu))
+}
+
 // Accumulate up to 8ms of credit after exhaustion. Let a GSO batch
 // consume the remaining whole datagrams without waiting again.
 func (b *BBRSender) budgetTarget() protocol.ByteCount {
-	if b.pace.budgetAtLastSent >= b.mtu || b.mode != probeBW {
+	if b.pace.budgetAtLastSent >= b.mtu || (b.mode != probeBW && !(b.mode == probeRTT && b.probeWindow >= 16*b.mtu)) {
 		return b.mtu
 	}
 	delay := .004
-	if b.minRTT >= 80*time.Millisecond && !b.constrained && b.rtt.SmoothedRTT() <= b.minRTT*5/4 {
+	// Random loss may keep recovery active for whole rounds. Preserve
+	// batching until queue inflation or congestion actually warrants a cut.
+	if b.mode == probeBW && b.minRTT >= 80*time.Millisecond && !b.constrained && b.rtt.SmoothedRTT() <= b.minRTT*5/4 {
 		delay = .008
 	}
 	return min(8, max(1, protocol.ByteCount(b.pacing*delay)/b.mtu)) * b.mtu
@@ -212,7 +226,7 @@ func (b *BBRSender) OnPacketAcked(pn protocol.PacketNumber, n, in protocol.ByteC
 		r = now.Sub(m.sentAt)
 	}
 	expired := !b.stamp.IsZero() && now.Sub(b.stamp) >= 10*time.Second
-	if r > 0 && (b.minRTT == 0 || r < b.minRTT || expired) {
+	if r > 0 && (b.minRTT == 0 || r < b.minRTT || (expired && b.idle)) {
 		b.minRTT = r
 		b.stamp = now
 	}
@@ -236,20 +250,31 @@ func (b *BBRSender) OnPacketAcked(pn protocol.PacketNumber, n, in protocol.ByteC
 		b.enterBW(now)
 	}
 	if expired && !b.idle && b.mode != probeRTT {
+		b.probeWindow = b.probeBudget(now)
+		if r > 0 {
+			b.minRTT = r
+		}
+		b.stamp = now
 		b.saved = b.cwnd
 		b.mode = probeRTT
 		b.probeUntil = time.Time{}
+		if b.trace != nil {
+			b.sample(now, in, "rtt_enter")
+		}
 	}
 	b.idle = false
 	if b.mode == probeRTT {
-		b.cwnd = 4 * b.mtu
-		if b.probeUntil.IsZero() && in <= 5*b.mtu {
+		b.cwnd = b.probeWindow
+		if b.probeUntil.IsZero() && in <= b.probeWindow+b.mtu {
 			b.probeUntil = now.Add(200 * time.Millisecond)
 			b.probeRound = false
 			b.roundEnd = b.delivered
 		} else if !b.probeUntil.IsZero() {
 			b.probeRound = b.probeRound || round
 			if b.probeRound && !now.Before(b.probeUntil) {
+				if b.trace != nil {
+					b.sample(now, in, "rtt_exit")
+				}
 				b.cwnd = b.saved
 				b.stamp = now
 				if b.flat < 3 {
@@ -309,6 +334,10 @@ func (b *BBRSender) OnCongestionEvent(pn protocol.PacketNumber, n, in protocol.B
 		}
 	}
 	if b.mode == probeRTT {
+		if n == 0 || b.loss >= .16 || b.rtt.SmoothedRTT() > b.minRTT*3/2 {
+			b.probeWindow = 4 * b.mtu
+			b.cwnd = b.probeWindow
+		}
 		return
 	}
 	if !b.recovery {

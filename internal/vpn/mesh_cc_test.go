@@ -24,3 +24,17 @@ func TestMeshCCBuildDefault(t *testing.T) {
 		t.Fatal("unexpected congestion controller")
 	}
 }
+
+func TestMeshInitialCredit(t *testing.T) {
+	for _, cc := range []string{"bbr", "cubic"} {
+		t.Setenv("SGATE_MESH_QUIC_CC", cc)
+		c := meshQUICConfig()
+		want := uint64(256 << 10)
+		if cc == "bbr" {
+			want = 1 << 20
+		}
+		if c.InitialStreamReceiveWindow != want || c.InitialConnectionReceiveWindow != 2*want || c.MaxStreamReceiveWindow != 8<<20 || c.MaxConnectionReceiveWindow != 16<<20 {
+			t.Fatalf("%s: unexpected receive limits", cc)
+		}
+	}
+}

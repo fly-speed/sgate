@@ -87,6 +87,9 @@ func newStream(
 		},
 	}
 	s.sendStr = newSendStream(ctx, streamID, senderForSendStream, flowController, supportsResetStreamAt)
+	if c, ok := sender.(*Conn); ok && c.config != nil {
+		s.sendStr.repairEarlier = c.config.UseBBRCongestionControl
+	}
 	senderForReceiveStream := &uniStreamSender{
 		streamSender: sender,
 		onStreamCompletedImpl: func() {

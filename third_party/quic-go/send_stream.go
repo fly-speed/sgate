@@ -3,6 +3,7 @@ package quic
 import (
 	"context"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -13,9 +14,25 @@ import (
 	"github.com/quic-go/quic-go/internal/wire"
 )
 
+// Enabled for a bounded diagnostic run via -ldflags -X.
+var streamTraceDuration string
+var streamTraceEnd = func() time.Time {
+	if d, err := time.ParseDuration(streamTraceDuration); err == nil && d > 0 {
+		return time.Now().Add(d)
+	}
+	return time.Time{}
+}()
+
+type writeSample struct {
+	start                 time.Time
+	zero, updates, resent int
+}
+
 // A SendStream is a unidirectional Send Stream.
 type SendStream struct {
-	mutex sync.Mutex
+	mutex         sync.Mutex
+	sample        writeSample
+	repairEarlier bool
 
 	numOutstandingFrames int64 // outstanding STREAM and RESET_STREAM frames
 	retransmissionQueue  []*wire.StreamFrame
@@ -107,7 +124,20 @@ func (s *SendStream) Write(p []byte) (int, error) {
 
 func (s *SendStream) write(p []byte) (bool /* is newly completed */, int, error) {
 	s.mutex.Lock()
-	defer s.mutex.Unlock()
+	if !streamTraceEnd.IsZero() && time.Now().Before(streamTraceEnd) {
+		s.sample = writeSample{start: time.Now()}
+		defer func() {
+			w := s.sample
+			s.sample.start = time.Time{}
+			d := time.Since(w.start)
+			s.mutex.Unlock()
+			if d >= 100*time.Millisecond {
+				log.Printf("stream_stall ts=%d id=%d dur_us=%d zero=%d updates=%d resent=%d", w.start.UnixMilli(), s.streamID, d.Microseconds(), w.zero, w.updates, w.resent)
+			}
+		}()
+	} else {
+		defer s.mutex.Unlock()
+	}
 
 	if s.resetErr != nil {
 		s.cancellationFlagged = true
@@ -260,6 +290,9 @@ func (s *SendStream) popNewOrRetransmittedStreamFrame(maxBytes protocol.ByteCoun
 			}
 			// We always claim that we have more data to send.
 			// This might be incorrect, in which case there'll be a spurious call to popStreamFrame in the future.
+			if !s.sample.start.IsZero() {
+				s.sample.resent += len(f.Data)
+			}
 			return f, nil, true
 		}
 	}
@@ -279,6 +312,9 @@ func (s *SendStream) popNewOrRetransmittedStreamFrame(maxBytes protocol.ByteCoun
 
 	maxDataLen := s.flowController.SendWindowSize()
 	if maxDataLen == 0 {
+		if !s.sample.start.IsZero() {
+			s.sample.zero++
+		}
 		return nil, nil, true
 	}
 
@@ -542,6 +578,9 @@ func (s *SendStream) updateSendWindow(limit protocol.ByteCount) {
 		return
 	}
 	s.mutex.Lock()
+	if !s.sample.start.IsZero() {
+		s.sample.updates++
+	}
 	hasStreamData := s.dataForWriting != nil || s.nextFrame != nil
 	s.mutex.Unlock()
 	if hasStreamData {
@@ -710,7 +749,7 @@ func (s *sendStreamAckHandler) OnLost(f wire.Frame) {
 	}
 
 	sf.DataLenPresent = true
-	s.retransmissionQueue = append(s.retransmissionQueue, sf)
+	(*SendStream)(s).enqueueRepair(sf)
 	s.mutex.Unlock()
 
 	s.sender.onHasStreamData(s.streamID, (*SendStream)(s))
@@ -756,4 +795,27 @@ func (s *sendStreamResetStreamHandler) OnLost(f wire.Frame) {
 	s.numOutstandingFrames--
 	s.mutex.Unlock()
 	s.sender.onHasStreamControlFrame(s.streamID, (*SendStream)(s))
+}
+
+// A second loss can queue the missing prefix behind newer losses.
+// Bound the insertion cost under the stream lock even for a burst.
+func (s *SendStream) enqueueRepair(f *wire.StreamFrame) {
+	n := len(s.retransmissionQueue)
+	q := append(s.retransmissionQueue, f)
+	s.retransmissionQueue = q
+	if !s.repairEarlier || n == 0 || f.Offset >= q[n-1].Offset {
+		return
+	}
+	if n > 32 {
+		if f.Offset < q[0].Offset {
+			q[0], q[n] = f, q[0]
+		}
+		return
+	}
+	i := n
+	for i > 0 && q[i-1].Offset > f.Offset {
+		q[i] = q[i-1]
+		i--
+	}
+	q[i] = f
 }

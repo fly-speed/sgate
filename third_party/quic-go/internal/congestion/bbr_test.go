@@ -215,3 +215,45 @@ func TestBBRTraceStops(t *testing.T) {
 		t.Fatal("expired tracer still active")
 	}
 }
+
+func TestBBRBusyWANProbe(t *testing.T) {
+	now := time.Now()
+	b := NewBBRSender(&utils.RTTStats{}, 1200)
+	b.rtt.UpdateRTT(180*time.Millisecond, 0)
+	b.mode = probeBW
+	b.cwnd = 300000
+	b.bw = 1600000
+	b.minRTT = 180 * time.Millisecond
+	b.lastDelivery = now
+	b.deliveryRate = 600000
+	if got := b.probeBudget(now); got != 54000 {
+		t.Fatal(got)
+	}
+	b.deliveryRate = b.bw
+	if b.probeBudget(now) != 64*b.mtu || b.probeBudget(now.Add(time.Second)) != 4*b.mtu {
+		t.Fatal("cap or stale rate")
+	}
+	b.constrained = true
+	if b.probeBudget(now) != 4*b.mtu {
+		t.Fatal("congestion")
+	}
+	b.mode = probeRTT
+	b.probeWindow = 64 * b.mtu
+	b.OnCongestionEvent(1, 0, 100000)
+	if b.probeWindow != 4*b.mtu || b.cwnd != 4*b.mtu {
+		t.Fatal("ECN during probe")
+	}
+}
+
+func TestBBRRecoveryBatchCredit(t *testing.T) {
+	b := NewBBRSender(&utils.RTTStats{}, 1200)
+	b.pace.budgetAtLastSent = 0
+	b.mode, b.minRTT, b.recovery, b.pacing = probeBW, 180*time.Millisecond, true, 1200000
+	if b.budgetTarget() != 8*b.mtu {
+		t.Fatal("random loss fragmented the burst")
+	}
+	b.constrained = true
+	if b.budgetTarget() != 4*b.mtu {
+		t.Fatal("congestion should shorten the batch")
+	}
+}

@@ -1607,3 +1607,22 @@ func TestSendStreamReusesDeadlineTimer(t *testing.T) {
 		}
 	}
 }
+
+func TestSendStreamEarlierRepair(t *testing.T) {
+	for _, n := range []int{3, 33} {
+		for _, early := range []bool{true, false} {
+			s := SendStream{repairEarlier: early}
+			for i := 1; i <= n; i++ {
+				s.enqueueRepair(&wire.StreamFrame{Offset: protocol.ByteCount(i)})
+			}
+			s.enqueueRepair(&wire.StreamFrame{})
+			seen := map[protocol.ByteCount]bool{}
+			for _, f := range s.retransmissionQueue {
+				seen[f.Offset] = true
+			}
+			if len(seen) != n+1 || (s.retransmissionQueue[0].Offset == 0) != early {
+				t.Fatal(n, early)
+			}
+		}
+	}
+}
