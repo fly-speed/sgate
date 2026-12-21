@@ -188,3 +188,16 @@ On dedicated connected IPv4 mesh dialers with the ECT(0) socket default,
 16 consecutive unmarked inline packets trigger a one-time attempt to
 restore IP_TOS to zero. Later probes use explicit ECN control messages.
 The shared listener and QUIC ECN validation state are unchanged.
+
+## Experimental mesh BBR
+
+UseBBRCongestionControl selects a local BBRv1-style sender, taking precedence
+over UseCubicCongestionControl. The zero value leaves selection unchanged.
+The sender estimates delivered bandwidth over ten packet-timed rounds and
+minimum RTT over ten seconds, with Startup, Drain, ProbeBW and ProbeRTT.
+It uses the existing QUIC pacer and ACK/loss callbacks. Local delivery IDs
+span all QUIC packet number spaces. Path migration starts a fresh model.
+This is an experimental implementation, not Linux BBR parity. Application
+limitation, loss recovery and probing are approximations. See scripts/mesh-cc
+for test procedure and scope. Model reference:
+https://datatracker.ietf.org/doc/html/draft-cardwell-iccrg-bbr-congestion-control-00

@@ -90,6 +90,8 @@ type sentPacketHandler struct {
 	bytesInFlight protocol.ByteCount
 
 	congestion congestion.SendAlgorithmWithDebugInfos
+	bbr        bool
+	ccSequence protocol.PacketNumber
 	rttStats   *utils.RTTStats
 
 	// The number of times a PTO has been sent without receiving an ack.
@@ -129,7 +131,7 @@ func newSentPacketHandler(
 	logger utils.Logger,
 	useCubic ...bool,
 ) *sentPacketHandler {
-	congestion := congestion.NewCubicSender(
+	sender := congestion.NewCubicSender(
 		congestion.DefaultClock{},
 		rttStats,
 		initialMaxDatagramSize,
@@ -145,10 +147,14 @@ func newSentPacketHandler(
 		handshakePackets:               newPacketNumberSpace(0, false),
 		appDataPackets:                 newPacketNumberSpace(0, true),
 		rttStats:                       rttStats,
-		congestion:                     congestion,
+		congestion:                     sender,
 		perspective:                    pers,
 		tracer:                         tracer,
 		logger:                         logger,
+	}
+	if len(useCubic) > 1 && useCubic[1] {
+		h.bbr = true
+		h.congestion = congestion.NewBBRSender(rttStats, initialMaxDatagramSize)
 	}
 	if enableECN {
 		h.enableECN = true
@@ -286,7 +292,13 @@ func (h *sentPacketHandler) SentPacket(
 			h.numProbesToSend--
 		}
 	}
-	h.congestion.OnPacketSent(t, h.bytesInFlight, pn, size, isAckEliciting)
+	// BBR delivery samples require unique IDs across QUIC packet number spaces.
+	ccNumber := pn
+	if h.bbr {
+		h.ccSequence++
+		ccNumber = h.ccSequence
+	}
+	h.congestion.OnPacketSent(t, h.bytesInFlight, ccNumber, size, isAckEliciting)
 
 	if encLevel == protocol.Encryption1RTT && h.ecnTracker != nil {
 		h.ecnTracker.SentPacket(pn, ecn)
@@ -301,6 +313,7 @@ func (h *sentPacketHandler) SentPacket(
 	}
 
 	p := getPacket()
+	p.ccNumber = ccNumber
 	p.SendTime = t
 	p.PacketNumber = pn
 	p.EncryptionLevel = encLevel
@@ -376,7 +389,11 @@ func (h *sentPacketHandler) ReceivedAck(ack *wire.AckFrame, encLevel protocol.En
 	if encLevel == protocol.Encryption1RTT && h.ecnTracker != nil && largestAcked > pnSpace.largestAcked {
 		congested := h.ecnTracker.HandleNewlyAcked(ackedPackets, int64(ack.ECT0), int64(ack.ECT1), int64(ack.ECNCE))
 		if congested {
-			h.congestion.OnCongestionEvent(largestAcked, 0, priorInFlight)
+			id := largestAcked
+			if h.bbr {
+				id = protocol.InvalidPacketNumber
+			}
+			h.congestion.OnCongestionEvent(id, 0, priorInFlight)
 		}
 	}
 
@@ -389,7 +406,7 @@ func (h *sentPacketHandler) ReceivedAck(ack *wire.AckFrame, encLevel protocol.En
 	var acked1RTTPacket bool
 	for _, p := range ackedPackets {
 		if p.includedInBytesInFlight && !p.declaredLost {
-			h.congestion.OnPacketAcked(p.PacketNumber, p.Length, priorInFlight, rcvTime)
+			h.congestion.OnPacketAcked(h.ccID(p), p.Length, priorInFlight, rcvTime)
 		}
 		if p.EncryptionLevel == protocol.Encryption1RTT {
 			acked1RTTPacket = true
@@ -726,7 +743,7 @@ func (h *sentPacketHandler) detectLostPackets(now time.Time, encLevel protocol.E
 				h.removeFromBytesInFlight(p)
 				h.queueFramesForRetransmission(p)
 				if !p.IsPathMTUProbePacket {
-					h.congestion.OnCongestionEvent(p.PacketNumber, p.Length, priorInFlight)
+					h.congestion.OnCongestionEvent(h.ccID(p), p.Length, priorInFlight)
 				}
 				if encLevel == protocol.Encryption1RTT && h.ecnTracker != nil {
 					h.ecnTracker.LostPacket(p.PacketNumber)
@@ -996,12 +1013,23 @@ func (h *sentPacketHandler) MigratedPath(now time.Time, initialMaxDatagramSize p
 	for p := range h.appDataPackets.history.PathProbes() {
 		h.appDataPackets.history.RemovePathProbe(p.PacketNumber)
 	}
-	h.congestion = congestion.NewCubicSender(
-		congestion.DefaultClock{},
-		h.rttStats,
-		initialMaxDatagramSize,
-		true, // use Reno
-		h.tracer,
-	)
+	if h.bbr {
+		h.congestion = congestion.NewBBRSender(h.rttStats, initialMaxDatagramSize)
+	} else {
+		h.congestion = congestion.NewCubicSender(
+			congestion.DefaultClock{},
+			h.rttStats,
+			initialMaxDatagramSize,
+			true, // use Reno
+			h.tracer,
+		)
+	}
 	h.setLossDetectionTimer(now)
+}
+
+func (h *sentPacketHandler) ccID(p *packet) protocol.PacketNumber {
+	if h.bbr {
+		return p.ccNumber
+	}
+	return p.PacketNumber
 }

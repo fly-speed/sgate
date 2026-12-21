@@ -22,13 +22,22 @@ func meshTCPPacket(src, dst string, seq int) []byte {
 }
 
 func TestMeshTCPStreamBidirectionalAndDatagramIsolation(t *testing.T) {
+	for _, mode := range []string{"cubic", "bbr"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("SGATE_MESH_QUIC_CC", mode)
+			testMeshStreamCC(t, mode)
+		})
+	}
+}
+
+func testMeshStreamCC(t *testing.T, mode string) {
 	servers, _, devices := meshFixture(t, 2, false)
 	for i, s := range servers {
 		peer := servers[1-i].cfg.Mesh.ID
 		s.mesh.mu.Lock()
 		l := s.mesh.links[peer]
 		s.mesh.mu.Unlock()
-		if l == nil || l.meshTCP == nil || l.meshQUIC == nil || l.meshQUIC.snapshot().CongestionControl != "cubic" {
+		if l == nil || l.meshTCP == nil || l.meshQUIC == nil || l.meshQUIC.snapshot().CongestionControl != mode {
 			t.Fatal("reliable TCP stream not negotiated")
 		}
 	}
@@ -94,6 +103,7 @@ func TestMeshTCPQueueIsBoundedAndDoesNotBlockRelay(t *testing.T) {
 }
 
 func TestMeshTCPStreamLegacyHelloAndWindowIsolation(t *testing.T) {
+	t.Setenv("SGATE_MESH_QUIC_CC", "")
 	var h meshHello
 	if err := json.Unmarshal([]byte(`{"id":"legacy","network":"10.77.0.0/16","mtu":1280}`), &h); err != nil || h.TCPStream {
 		t.Fatal("legacy peer unexpectedly enabled new framing")

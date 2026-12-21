@@ -9,6 +9,7 @@ import (
 // RecoveryProfile is a local transport policy, not a wire parameter.
 type RecoveryProfile struct {
 	UseCubic                  bool
+	UseBBR                    bool
 	PacketReorderingThreshold uint64
 }
 
@@ -30,7 +31,7 @@ func NewAckHandler(
 	if len(profiles) > 0 {
 		profile = profiles[0]
 	}
-	sph := newSentPacketHandler(initialPacketNumber, initialMaxDatagramSize, rttStats, clientAddressValidated, enableECN, pers, tracer, logger, profile.UseCubic)
+	sph := newSentPacketHandler(initialPacketNumber, initialMaxDatagramSize, rttStats, clientAddressValidated, enableECN, pers, tracer, logger, profile.UseCubic, profile.UseBBR)
 	if profile.PacketReorderingThreshold >= 3 && profile.PacketReorderingThreshold <= 64 {
 		sph.appDataReorderingThreshold = protocol.PacketNumber(profile.PacketReorderingThreshold)
 	}

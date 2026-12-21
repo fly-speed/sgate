@@ -112,6 +112,8 @@ type Config struct {
 	// Reno. The zero value preserves upstream behavior. This is a local-only
 	// congestion policy; it does not change QUIC transport parameters.
 	UseCubicCongestionControl bool
+	// UseBBRCongestionControl opts into experimental BBRv1-style control, taking precedence over CUBIC.
+	UseBBRCongestionControl bool
 
 	// CoalesceDatagrams packs already queued DATAGRAM frames into available
 	// packet space without waiting. The zero value keeps one frame per packet.

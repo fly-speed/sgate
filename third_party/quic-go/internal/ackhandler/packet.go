@@ -9,6 +9,7 @@ import (
 
 // A Packet is a packet
 type packet struct {
+	ccNumber        protocol.PacketNumber
 	SendTime        time.Time
 	PacketNumber    protocol.PacketNumber
 	StreamFrames    []StreamFrame

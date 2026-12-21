@@ -291,7 +291,7 @@ var newConnection = func(
 		s.perspective,
 		s.tracer,
 		s.logger,
-		ackhandler.RecoveryProfile{UseCubic: s.config.UseCubicCongestionControl, PacketReorderingThreshold: s.config.PacketReorderingThreshold},
+		ackhandler.RecoveryProfile{UseBBR: s.config.UseBBRCongestionControl, UseCubic: s.config.UseCubicCongestionControl, PacketReorderingThreshold: s.config.PacketReorderingThreshold},
 	)
 	s.currentMTUEstimate.Store(uint32(estimateMaxPayloadSize(protocol.ByteCount(s.config.InitialPacketSize))))
 	statelessResetToken := statelessResetter.GetStatelessResetToken(srcConnID)
@@ -406,7 +406,7 @@ var newClientConnection = func(
 		s.perspective,
 		s.tracer,
 		s.logger,
-		ackhandler.RecoveryProfile{UseCubic: s.config.UseCubicCongestionControl, PacketReorderingThreshold: s.config.PacketReorderingThreshold},
+		ackhandler.RecoveryProfile{UseBBR: s.config.UseBBRCongestionControl, UseCubic: s.config.UseCubicCongestionControl, PacketReorderingThreshold: s.config.PacketReorderingThreshold},
 	)
 	s.currentMTUEstimate.Store(uint32(estimateMaxPayloadSize(protocol.ByteCount(s.config.InitialPacketSize))))
 	oneRTTStream := newCryptoStream()

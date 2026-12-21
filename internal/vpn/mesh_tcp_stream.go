@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"os"
 	"sync/atomic"
 	"time"
 
@@ -19,11 +20,12 @@ import (
 // independent. Older peers continue to use the original datagram protocol.
 func meshQUICConfig() *quic.Config {
 	c := quicConfig()
-	c.UseCubicCongestionControl = true
+	c.UseBBRCongestionControl = os.Getenv("SGATE_MESH_QUIC_CC") == "bbr"
+	c.UseCubicCongestionControl = !c.UseBBRCongestionControl
 	c.CoalesceDatagrams = true
 	c.InlineSinglePackets = true
 	c.PacketReorderingThreshold = 20
-	c.Tracer = meshQUICTracerProfile(c.UseCubicCongestionControl, c.PacketReorderingThreshold)
+	c.Tracer = meshQUICTracerProfile(c.UseCubicCongestionControl, c.UseBBRCongestionControl, c.PacketReorderingThreshold)
 	c.MaxIncomingStreams = 3 + meshLaneCount // control, TCP lanes, repair and sparse streams
 	c.InitialStreamReceiveWindow = 256 << 10
 	c.MaxStreamReceiveWindow = 8 << 20

@@ -63,6 +63,7 @@ type meshQUICMetrics struct {
 	streamRX                                                            atomic.Pointer[atomic.Uint64]
 	datagramPackets, datagramFrames                                     atomic.Uint64
 	reorderThreshold, reorderLoss, timeLoss                             atomic.Uint64
+	bbr                                                                 atomic.Bool
 	cubic                                                               atomic.Bool
 	gso                                                                 atomic.Bool
 	cwnd, inflight, peakCWND, peakInFlight, rtt, minRTT, latestRTT, mtu atomic.Uint64
@@ -160,7 +161,9 @@ func (m *meshQUICMetrics) snapshot() *MeshQUICSnapshot {
 		return nil
 	}
 	algorithm := "reno"
-	if m.cubic.Load() {
+	if m.bbr.Load() {
+		algorithm = "bbr"
+	} else if m.cubic.Load() {
 		algorithm = "cubic"
 	}
 	return &MeshQUICSnapshot{GapShortConfirm: m.gapShortConfirm.Load(),
@@ -275,10 +278,11 @@ func takeMeshQUICMetrics(c *quic.Conn) *meshQUICMetrics {
 	return m
 }
 
-func meshQUICTracerProfile(cubic bool, reordering uint64) func(context.Context, logging.Perspective, quic.ConnectionID) *logging.ConnectionTracer {
+func meshQUICTracerProfile(cubic, bbr bool, reordering uint64) func(context.Context, logging.Perspective, quic.ConnectionID) *logging.ConnectionTracer {
 	return func(ctx context.Context, p logging.Perspective, id quic.ConnectionID) *logging.ConnectionTracer {
 		tracer := meshQUICTracer(ctx, p, id)
 		if value, ok := meshPendingQUICMetrics.Load(ctx.Value(quic.ConnectionTracingKey)); ok {
+			value.(*meshQUICMetrics).bbr.Store(bbr)
 			value.(*meshQUICMetrics).cubic.Store(cubic)
 			if reordering > 0 {
 				value.(*meshQUICMetrics).reorderThreshold.Store(reordering)
