@@ -184,6 +184,8 @@ make build
 make test
 ```
 
+首次通过 Make 构建或测试时，Bash 和 OpenSSL 会在本地生成测试证书及私钥。直接运行 Go 测试前请先执行 `make test-identities`。不同工作区的测试证书不互信，正式部署请替换安装包中的测试凭据。
+
 `make build` 在 `bin/` 生成 `sgate-client`、`sgate-server` 和独立工具 `sgate-vpn`。内置 VPN 已包含在客户端和服务端中。竞态测试需要 C 编译器。可用 `sudo make install` 安装已构建程序。
 
 - [部署与参数参考](docs/reference.md) · [配置示例](samples/README.md) · [软件架构](docs/architecture.md)

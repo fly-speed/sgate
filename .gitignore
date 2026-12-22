@@ -36,3 +36,7 @@
 /samples/mesh-default/*.pem
 /third_party/quic-go/**/internal/testdata/*.key
 /third_party/quic-go/**/internal/testdata/*.pem
+/tls-cert.pem
+/tls-key.pem
+/samples/test-tls/tls-cert.pem
+/samples/test-tls/tls-key.pem

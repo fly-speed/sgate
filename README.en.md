@@ -184,6 +184,8 @@ make build
 make test
 ```
 
+The first Make build or test uses Bash and OpenSSL to generate local test certificates and keys. Run `make test-identities` before direct Go tests. Separate checkouts have independent test identities. Replace packaged test credentials before production use.
+
 `make build` writes `sgate-client`, `sgate-server`, and the standalone `sgate-vpn` tool to `bin/`. The client and server already include VPN functionality. Race tests require a C compiler. Use `sudo make install` to install the built binaries.
 
 - [Deployment and configuration reference](docs/reference.en.md) · [Configuration examples](samples/README.md) · [Architecture in Chinese](docs/architecture.md)

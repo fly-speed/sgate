@@ -71,7 +71,7 @@ server: _build-server
 vpn: _build-vpn
 endif
 
-_build-client: check
+_build-client: check test-identities
 	mkdir -p "$(OUTPUT_DIR)"
 	$(GO_CMD) build -mod=$(MOD) $(BUILD_FLAGS) -ldflags "$(SGATE_SERVICE_LDFLAGS)" -o "$(OUTPUT_DIR)/sgate-client" ./cmd/sgate-client
 
@@ -79,7 +79,7 @@ _build-server: check test-identities
 	mkdir -p "$(OUTPUT_DIR)"
 	$(GO_CMD) build -mod=$(MOD) $(BUILD_FLAGS) -ldflags "$(SGATE_SERVICE_LDFLAGS)" -o "$(OUTPUT_DIR)/sgate-server" ./cmd/sgate-server
 
-_build-vpn: check
+_build-vpn: check test-identities
 	mkdir -p "$(OUTPUT_DIR)"
 	$(GO_CMD) build -mod=$(MOD) $(BUILD_FLAGS) -ldflags "$(LDFLAGS)" -o "$(OUTPUT_DIR)/sgate-vpn" ./cmd/sgate-vpn
 
