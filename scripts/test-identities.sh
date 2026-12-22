@@ -68,6 +68,13 @@ EOF
     done
 }
 root=$PWD
+# Always issue disposable identities in the empty release staging tree.
+if [[ ${1:-} == --release ]]; then
+    cd "$2"
+    generate samples/test-tls tls
+    generate samples/mesh-default mesh-ca server-a server-b server-c
+    exit 0
+fi
 generate samples/test-tls tls
 generate . tls
 generate samples/mesh-default mesh-ca server-a server-b server-c

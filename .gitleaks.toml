@@ -1,0 +1,19 @@
+[extend]
+useDefault = true
+
+# Exact Go identifiers and protocol labels, never whole directories.
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''^third_party/quic-go/internal/handshake/(initial_)?aead\.go$''']
+regexes = ['''^hkdfLabelKeyV[12]$''']
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''^internal/vpn/mesh_access\.go$''']
+regexes = ['''^mesh-(initiator|acceptor)-v1$''']
+
+[[rules]]
+id = "sgate-password-hash"
+description = "Stored administrator password hash"
+regex = '''(?i)"password_hash"\s*:\s*"[a-f0-9]{64}"'''

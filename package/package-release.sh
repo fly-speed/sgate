@@ -41,6 +41,10 @@ if [ -n "$authority" ]; then
     openssl x509 -in "$authority/mesh-ca.pem" -noout -text | grep -q 'CA:TRUE' || {
         printf '%s\n' 'Signing certificate is not a CA.' >&2; exit 1;
     }
+    if [ "${SGATE_ALLOW_PRIVATE_CA:-}" != yes ]; then
+        echo "Refusing to bundle a signing key without SGATE_ALLOW_PRIVATE_CA=yes" >&2
+        exit 1
+    fi
     umask 077
 fi
 
@@ -90,14 +94,11 @@ for file in LICENSE sgate-client.cf sgate-server.cf sgate-proxies.json \
     samples/README.md samples/ssh-client.cf samples/ssh-server.cf samples/vpn-client.cf samples/vpn-server.cf \
     samples/web-client.cf samples/sgate-proxies.json samples/sgate-accounts.json samples/sgate-reverse-accounts.json \
     samples/sshc-start.sh samples/sshc-stop.sh samples/sshd-start.sh samples/sshd-stop.sh \
-    samples/test-tls/README.md samples/test-tls/tls-cert.pem samples/test-tls/tls-key.pem \
-    samples/mesh-default/README.md samples/mesh-default/mesh-ca.pem \
-    samples/mesh-default/server-a.pem samples/mesh-default/server-a.key \
-    samples/mesh-default/server-b.pem samples/mesh-default/server-b.key \
-    samples/mesh-default/server-c.pem samples/mesh-default/server-c.key; do
+    samples/test-tls/README.md samples/mesh-default/README.md; do
     cp "$root/$file" "$package/$file"
 done
 
+bash "$root/scripts/test-identities.sh" --release "$package"
 if [ -n "$authority" ]; then
     mkdir -m 0700 "$package/samples/mesh-authority"
     install -m 0644 "$authority/mesh-ca.pem" "$package/samples/mesh-authority/ca.pem"

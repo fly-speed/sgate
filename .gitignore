@@ -40,3 +40,13 @@
 /tls-key.pem
 /samples/test-tls/tls-cert.pem
 /samples/test-tls/tls-key.pem
+
+# Runtime credentials and private distribution archives
+*.key
+*-key.pem
+*.p12
+*.pfx
+*.token
+.env
+.env.*
+*-private-mesh-ca.tar.gz*

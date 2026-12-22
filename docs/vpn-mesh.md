@@ -627,7 +627,7 @@ CA 必须具备有效的 `CA:TRUE` 基本约束与 `keyCertSign` 用途，私钥
 Unix 打包脚本支持显式制作含 CA 签名私钥的专用安装包：
 
 ```sh
-SGATE_MESH_CA_DIR=/absolute/path/to/private-authority \
+SGATE_ALLOW_PRIVATE_CA=yes SGATE_MESH_CA_DIR=/absolute/path/to/private-authority \
   sh package/package-release.sh ubuntu amd64 /absolute/path/to/private-output
 ```
 
