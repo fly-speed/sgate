@@ -1,0 +1,20 @@
+[Unit]
+Description=sgate.cc sitemap and indexing diagnostics
+After=network-online.target
+ConditionPathExists=!/var/lib/sgate-seo/complete
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=sgate-seo
+StateDirectoryMode=0700
+LoadCredential=reader.key:/etc/sgate-seo/reader.key
+LoadCredential=baidu-free.key:/etc/sgate-seo/baidu-free.key
+ExecStart=/usr/bin/python3 -I /opt/sgate-seo/check.py
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+UMask=0077
+TimeoutStartSec=240

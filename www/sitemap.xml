@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://sgate.cc/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://sgate.cc/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://sgate.cc/index.en.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://sgate.cc/"/>
+  </url>
+  <url>
+    <loc>https://sgate.cc/index.en.html</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://sgate.cc/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://sgate.cc/index.en.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://sgate.cc/"/>
+  </url>
+  <url>
+    <loc>https://sgate.cc/docs.html</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://sgate.cc/docs.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://sgate.cc/docs.en.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://sgate.cc/docs.html"/>
+  </url>
+  <url>
+    <loc>https://sgate.cc/docs.en.html</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://sgate.cc/docs.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://sgate.cc/docs.en.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://sgate.cc/docs.html"/>
+  </url>
+  <url>
+    <loc>https://sgate.cc/about.html</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://sgate.cc/about.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://sgate.cc/about.en.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://sgate.cc/about.html"/>
+  </url>
+  <url>
+    <loc>https://sgate.cc/about.en.html</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://sgate.cc/about.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://sgate.cc/about.en.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://sgate.cc/about.html"/>
+  </url>
+</urlset>

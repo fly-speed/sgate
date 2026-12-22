@@ -6,9 +6,9 @@
   const origin = $('#origin');
   const target = $('#target');
   const outage = $('#outage');
-  const roles = [null, '中继 1', '中继 2'];
+  const roles = english ? [null, 'Relay 1', 'Relay 2'] : [null, '中继 1', '中继 2'];
   const positions = [[12, 27], [35, 16], [35, 38]];
-  const services = ['商城', '订单', '数据库', '报表'];
+  const services = english ? ['Store', 'Orders', 'Database', 'Reports'] : ['商城', '订单', '数据库', '报表'];
   for (let group = 0; group < 4; group++) {
     const base = group * 3;
     positions.forEach(([x, y], role) => {
@@ -92,15 +92,19 @@
       if (active) line.parentNode.append(line);
     });
     const down = disabled !== -1;
-    congestion.textContent = congested >= 0 ? '解除拥塞' : '模拟拥塞';
+    congestion.textContent = congested >= 0 ? label('解除拥塞', 'Clear congestion') : label('模拟拥塞', 'Add congestion');
     congestion.setAttribute('aria-pressed', congested >= 0);
     outage.setAttribute('aria-pressed', down);
-    outage.textContent = down ? '恢复链路' : '模拟链路中断';
-    $('#hops').textContent = path.length === 2 ? '节点直连' : (path.length-1) + ' 跳 · ' + (path.length-2) + ' 个中继';
+    outage.textContent = down ? label('恢复链路', 'Restore link') : label('模拟链路中断', 'Break link');
+    $('#hops').textContent = path.length === 2 ? label('节点直连', 'Direct link') : label(
+      (path.length-1) + ' 跳 · ' + (path.length-2) + ' 个中继',
+      `${path.length-1} hops · ${path.length-2} ${path.length === 3 ? 'relay' : 'relays'}`);
     $('#itinerary').textContent = path.map(code).join(' → ');
-    $('#explain').textContent = (down ? links[disabled].map(code).join(' ↔ ') + ' 已中断，图中显示当前可用路径。' : '') +
-      (congested >= 0 ? links[congested].map(code).join(' ↔ ') + ' 拥塞，优先选择总开销较低的路径。' : '') +
-      nodes[start].ip + ' 访问 ' + nodes[end].ip + '。点击图中节点选择' + (pickSource ? '起点。' : '终点。');
+    $('#explain').textContent = (down ? links[disabled].map(code).join(' ↔ ') + label(' 已中断，图中显示当前可用路径。', ' is offline. Showing the available route. ') : '') +
+      (congested >= 0 ? links[congested].map(code).join(' ↔ ') + label(' 拥塞，优先选择总开销较低的路径。', ' is congested. Showing the lowest-cost route. ') : '') +
+      nodes[start].ip + ' → ' + nodes[end].ip + label(
+        '。点击图中节点选择' + (pickSource ? '起点。' : '终点。'),
+        '. Select a node to set the ' + (pickSource ? 'source.' : 'destination.'));
   }
   origin.onchange = () => { start = +origin.value; pickSource = false; update(); };
   target.onchange = () => { end = +target.value; pickSource = true; update(); };

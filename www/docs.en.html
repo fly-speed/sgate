@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>sgate guide · TCP forwarding, VPN and server mesh</title>
+<meta name="description" content="Install sgate, forward ports, configure a VPN, import client profiles and connect sites through authorized relays. Troubleshoot P2P and TURN paths.">
+<link rel="canonical" href="https://sgate.cc/docs.en.html">
+<link rel="alternate" hreflang="zh-CN" href="https://sgate.cc/docs.html">
+<link rel="alternate" hreflang="en" href="https://sgate.cc/docs.en.html">
+<link rel="alternate" hreflang="x-default" href="https://sgate.cc/docs.html">
+<meta property="og:site_name" content="sgate">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sgate.cc/docs.en.html">
+<meta property="og:title" content="sgate guide · TCP forwarding, VPN and server mesh">
+<meta property="og:description" content="Install sgate, forward ports, configure a VPN, import client profiles and connect sites through authorized relays. Troubleshoot P2P and TURN paths.">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="zh_CN">
+<meta property="og:image" content="https://sgate.cc/sgate-client-overview.en.png">
+<meta property="og:image:alt" content="sgate client console showing local proxy traffic">
+<meta property="og:image:width" content="2160">
+<meta property="og:image:height" content="1575">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="sgate guide · TCP forwarding, VPN and server mesh">
+<meta name="twitter:description" content="Install sgate, forward ports, configure a VPN, import client profiles and connect sites through authorized relays. Troubleshoot P2P and TURN paths.">
+<meta name="twitter:image" content="https://sgate.cc/sgate-client-overview.en.png">
+<meta name="twitter:image:alt" content="sgate client console showing local proxy traffic">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "@id": "https://sgate.cc/docs.en.html#page",
+      "name": "sgate guide · TCP forwarding, VPN and server mesh",
+      "description": "Install sgate, forward ports, configure a VPN, import client profiles and connect sites through authorized relays. Troubleshoot P2P and TURN paths.",
+      "url": "https://sgate.cc/docs.en.html",
+      "inLanguage": "en",
+      "isPartOf": {
+        "@id": "https://sgate.cc/#website"
+      },
+      "headline": "sgate guide · TCP forwarding, VPN and server mesh"
+    }
+  ]
+}
+</script>
+<link rel="icon" href="logo.svg">
+<link rel="stylesheet" href="style.css?v=2.0.1">
+<link rel="stylesheet" href="docs.css">
+<script defer src="language.js?v=2.0.1"></script>
+<script defer src="copy.js?v=2.0.1"></script>
+</head>
+<body>
+<header><div class="wrap bar"><a href="index.en.html" class="brand"><img src="logo.svg" alt="">sgate</a><a href="about.en.html" style="margin-left:auto">About</a><a href="index.en.html">← Home</a><a class="language" href="docs.html" lang="zh-CN" hreflang="zh-CN">简体中文</a>
+</div></header>
+<main class="wrap manual">
+<aside><strong>User guide · v2.0.1</strong>
+<a href="#overview">Choose a mode</a>
+<a href="#install">Install and start</a>
+<a href="#proxy">TCP forwarding</a>
+<a href="#reverse">Reverse forwarding</a>
+<a href="#vpn">Single-server VPN</a>
+<a href="#profiles">Switch VPN servers</a>
+<a href="#p2p">P2P paths</a>
+<a href="#turn">Built-in TURN</a>
+<a href="#mesh">Server mesh</a>
+<a href="#diagnostics">Diagnostics</a>
+<a href="#sessions">Accounts and clients</a>
+<a href="#faq">FAQ</a>
+</aside>
+<div class="guide">
+<section id="overview">
+<h1>sgate user guide</h1>
+<p>For a remote SSH host, database or website, use <a href="#proxy">TCP forwarding</a>. For devices that need to reach one another by virtual IP, use an <a href="#vpn">IPv4 VPN</a>. Both modes can run together.</p>
+<a href="sgate-paths.en.svg"><img src="sgate-paths.en.svg" alt="TCP ports forward connections while the VPN routes IPv4 packets"></a>
+<p class="note">To connect sites, set up a <a href="#mesh">server mesh</a>. Each node manages a separate subnet and forwards traffic directly or via authorized relays. <a href="index.en.html#topology">Try the simulation →</a></p>
+</section>
+<section id="install">
+<h2>Install and start</h2>
+<p>Servers run on macOS and Linux. Clients also run on Windows. To try local forwarding, use the <a href="index.en.html#start">quick start from source</a>. This guide uses release packages and the web console.</p>
+<h3>macOS and Ubuntu</h3>
+<p>Download the archive and checksum from <a href="https://github.com/fly-speed/sgate/releases">GitHub Releases</a>. Choose arm64 for Apple Silicon or amd64 for Intel Macs. The example uses Apple Silicon. On Ubuntu use the matching Ubuntu archive and <code>sha256sum -c</code>.</p>
+<pre><code>shasum -a 256 -c sgate-2.0.1-macos-arm64.tar.gz.sha256</code></pre>
+<p>After checking the archive, install under your home directory. The installer preserves existing settings and keys. Start the programs manually.</p>
+<pre><code>tar -xzf sgate-2.0.1-macos-arm64.tar.gz
+cd sgate-2.0.1-macos-arm64
+PREFIX="$HOME/.local/sgate" ./install.sh all</code></pre>
+<h3>Windows client</h3>
+<p>Open sgate Client from the Start menu after installation. For the portable edition, run <code>bin/sgate-control.exe</code>. VPN mode needs administrator privileges. Keep the matching <code>wintun.dll</code> next to <code>sgate-client.exe</code>. TCP forwarding alone does not use Wintun.</p>
+<h3>Start both processes and sign in</h3>
+<p class="note">Check <code>conf/sgate-server.cf</code>. On macOS set <code>app_cpu_affinity = -1</code> and <code>app_timer_slack_us = 0</code> to disable Linux-only settings. On Linux, disable CPU affinity if logical CPU 2 is unavailable. For local testing set the server’s <code>master_service</code> to <code>127.0.0.1|8081</code> and the client’s <code>admin_listen</code> to <code>127.0.0.1:9081</code>.</p>
+<p>On a single Mac or Ubuntu host, edit <code>conf/sgate-server.cf</code> and <code>conf/sgate-client.cf</code> in the install directory. Replace both sample passwords with the same strong password. Both processes share <code>conf/sgate.key</code>. Run the commands in separate terminals.</p>
+<pre><code>"$HOME/.local/sgate/sbin/sgate-server" -alone -f "$HOME/.local/sgate/conf/sgate-server.cf"</code></pre>
+<pre><code>"$HOME/.local/sgate/sbin/sgate-client" -alone -f "$HOME/.local/sgate/conf/sgate-client.cf"</code></pre>
+<p>Find the setup tokens in the files named in each startup log. Create separate administrators for the server at <code>http://127.0.0.1:8081/admin/</code> and the client at <code>http://127.0.0.1:9081/</code>. Web administrators, proxy accounts and VPN accounts are independent.</p>
+</section>
+<section id="proxy">
+<h2>TCP forwarding</h2>
+<p>The client listens on port 9000. The server accepts the tunnel on 8081 and reaches a test service on 8080. Keep both processes running and start Python 3 in a third terminal.</p>
+<pre><code>demo=$(mktemp -d)
+printf 'sgate OK\n' &gt; "$demo/index.html"
+python3 -m http.server 8080 --bind 127.0.0.1 --directory "$demo"</code></pre>
+<p>A fresh install has no mappings. In the client proxy settings, add this mapping, save and apply it.</p>
+<dl><dt>Listen</dt><dd>127.0.0.1:9000</dd><dt>Server</dt><dd>ws://127.0.0.1:8081/tunnel</dd><dt>Backend</dt><dd>127.0.0.1:8080</dd></dl>
+<p>Confirm the server allows the backend. Run the command below in a new terminal. The expected response is <code>sgate OK</code>.</p>
+<pre><code>curl --noproxy '*' http://127.0.0.1:9000/</code></pre>
+<p class="note">These loopback addresses are for local tests. Across hosts, use a reachable server, matching keys and proxy credentials. The backend must be permitted by <code>allowed-targets</code>. Over the internet, use WSS or QUIC with a certificate and verify the server name.</p>
+</section>
+<section id="reverse">
+<h2>Reverse TCP forwarding</h2>
+<p>To reach SSH on a client behind NAT, let the client establish a tunnel. Connect to port 10022 on the server to reach port 22 on the client.</p>
+<ol>
+<li>On the server, enable <code>accounts-file</code> and add the <code>reverse_mappings</code> field below to the authorized account. Save and apply the file.</li>
+<li>On the client use the same account, password and shared key. Enable reverse access for that mapping with <code>allow_reverse = true</code>. Save and apply.</li>
+<li>Once the client is online and SSH is running, connect from the server to <code>127.0.0.1:10022</code>. SSH still requires credentials for the destination host.</li>
+</ol>
+<h3>Field inside the account record</h3>
+<pre><code>"reverse_mappings": [
+  {"listen": "127.0.0.1:10022", "target": "127.0.0.1:22"}
+]</code></pre>
+<p>Reverse access is off by default. Grant it per mapping and only to a trusted server. The two loopback addresses refer to different hosts.</p>
+</section>
+<section id="vpn">
+<h2>Single-server IPv4 VPN</h2>
+<p>Connect a laptop and a workstation to one server. Once peer access is enabled, the devices can reach one another by their assigned VPN addresses.</p>
+<a href="sgate-vpn-network.en.svg"><img src="sgate-vpn-network.en.svg" alt="Three clients on one virtual IPv4 subnet"></a>
+<h3>1　Prepare the network</h3>
+<p>Both hosts need a virtual interface and network administration privileges. Avoid overlaps with LAN, container and other VPN routes. This example uses <code>10.77.0.0/24</code> over QUIC.</p>
+<h3>2　Configure the server</h3>
+<p>In the VPN setup wizard choose proxy with VPN or VPN only. Set a QUIC listener, a shared key, a TLS certificate covering the actual IP or domain, and its private key. For trials the wizard can generate a temporary certificate for an address and validity period. Allow the UDP port. The following settings enable peer access.</p>
+<pre><code>vpn-mode = both
+vpn-network = 10.77.0.0/24
+vpn-quic-listen = 0.0.0.0:8444
+vpn-allow-client-to-client = true</code></pre>
+<p>Peer access is off by default. Leave it off if clients only need the server. Save, apply and start the VPN.</p>
+<h3>VPN access ports</h3>
+<dl><dt>QUIC</dt><dd>UDP 8444</dd><dt>TLS/TCP · WSS</dt><dd>TCP 8444</dd><dt>DTLS</dt><dd>UDP 8445</dd></dl>
+<p>These are example ports. Allow only enabled listeners. QUIC and DTLS need different UDP ports. Discovery, TURN and server mesh links use separate listeners.</p>
+<h3>3　Import a client profile</h3>
+<ol>
+<li>Under VPN accounts, create a separate account per device and select Export client profile. Use a reachable endpoint covered by the certificate, such as <code>quic://vpn.example.com:8444/vpn</code>. Check network and P2P settings and keep certificate verification on.</li>
+<li>Download the <code>.sgate</code> file and keep the import code separately. Profiles contain account credentials and a shared key. Deliver the file and code over separate secure channels.</li>
+<li>On the client, open VPN servers → Import client profile. Select the file and enter the code. Test the new profile, switch to it and start the VPN. Step 2 of the wizard also supports importing and previewing profiles.</li>
+</ol>
+<h3>Manual setup</h3>
+<p>Replace the example host with the actual address covered by the certificate. Match the subnet, MTU and shared key. For a private CA, configure <code>vpn-tls-ca</code>. This example routes only the virtual subnet through the VPN.</p>
+<pre><code>vpn-server = quic://vpn.example.com:8444/vpn
+vpn-network = 10.77.0.0/24
+vpn-routes = 10.77.0.0/24</code></pre>
+<h3>4　Verify access</h3>
+<p>Test authentication and echo first. Review routes and DNS, save and apply, then start the VPN from the overview if needed. From the laptop, access SSH or HTTP at the workstation’s assigned VPN IP. Stop the VPN after testing to restore network settings.</p>
+</section>
+<section id="profiles">
+<h2>Switch VPN servers</h2>
+<p>In VPN settings → VPN servers, save separate home and office profiles. Only one server is active at a time.</p>
+<ol>
+<li>Enter a name, address, VPN subnet and shared key. Add a username and password when required.</li>
+<li>Test the connection to check authentication and echo. Testing does not save changes. Adding a profile does not switch servers.</li>
+<li>After switching, check the active server and assigned IP in the overview. Review custom routes if the networks differ.</li>
+</ol>
+<p>In wizard step 2, select an existing server or add one. Certificate settings are per server. Verify fingerprints with the administrator over a trusted channel before accepting them.</p>
+<p class="note">When editing, leave the shared key and password blank to keep their values. Saving changes to the active profile reconnects a running VPN.</p>
+</section>
+<section id="p2p">
+<h2>P2P and path selection</h2>
+<p>First check VPN access between the laptop and workstation. Enable P2P if you want direct transfers.</p>
+<ol>
+<li>Allow peer access on the server. Both clients need access to discovery, usually UDP 8446. Behind NAT, use <code>vpn-peer-advertise</code> to advertise the external discovery endpoint and check port mapping.</li>
+<li>Enable P2P in step 3 on both clients. Keep certificate verification on and set the ICE policy to <code>all</code>. A system-trusted server certificate needs no additional CA upload.</li>
+<li>Test and apply in step 4. Start the VPN, access the peer’s VPN IP and open <a href="#diagnostics">Diagnostics</a> to check the actual path.</li>
+</ol>
+<h3>What do the two relay settings mean?</h3>
+<dl>
+<dt>VPN server relay</dt><dd>vpn-peer-mode = relay</dd>
+<dt>Automatic</dt><dd>vpn-peer-mode = auto<br>vpn-ice-policy = all</dd>
+<dt>TURN candidates only</dt><dd>vpn-peer-mode = auto<br>vpn-ice-policy = relay</dd>
+</dl>
+<p>Skipping step 3 and applying disables P2P and uses server relay. In automatic mode, ICE tries direct paths and available TURN candidates. The client compares delay and probe timeouts against the VPN relay and waits for sustained improvement before switching.</p>
+<p>TURN-only ICE excludes direct candidates. If policy allows, the VPN server can still relay when TURN is unavailable. <a href="index.en.html#client-topology">Explore the paths →</a></p>
+</section>
+<section id="turn">
+<h2>Built-in TURN</h2>
+<p>Enable TURN if direct paths often fail and a suitable relay is available. It forwards encrypted traffic and consumes relay bandwidth. TURN is off by default. Direct P2P can still work.</p>
+<h3>Listeners and relay ports</h3>
+<p>Enable built-in TURN in the server VPN settings. Enter a reachable relay IP. Choose listeners by transport. Press Tab in an empty field to accept its example address. Save and apply.</p>
+<dl>
+<dt>Discovery</dt><dd>UDP 8446 (separate from TURN)</dd>
+<dt>TURN</dt><dd>UDP 8449 or TCP 8449</dd>
+<dt>TURN over TLS</dt><dd>TCP 8450</dd>
+<dt>Relay allocations</dt><dd>UDP 49152–65535 (default range)</dd>
+</dl>
+<p>Allow the active listeners and allocation range through the firewall. Narrow the range with <code>vpn-turn-min-port</code> and <code>vpn-turn-max-port</code>. Behind NAT, map listeners and relay ports without changing port numbers.</p>
+<h3>Credentials</h3>
+<p>For automatic provisioning, leave the server’s <code>vpn-turn-accounts-file</code> empty. Enable P2P on the client and leave its <code>vpn-ice-servers-file</code> empty. Eligible clients can receive local TURN addresses and temporary credentials after control registration. For TLS the certificate must cover the advertised IP.</p>
+<p>For fixed TURN accounts, supply an ICE server file with URLs and separate credentials. VPN and fixed TURN accounts are managed independently.</p>
+</section>
+<section id="mesh">
+<h2>Server mesh</h2>
+<p>Three sites share <code>10.77.0.0/16</code>. A and C both initiate connections to B and can communicate through it. Each site owns a distinct subnet.</p>
+<dl><dt>A · Engineering</dt><dd>10.77.1.0/24 · 10.77.1.1</dd><dt>B · Relay</dt><dd>10.77.2.0/24 · 10.77.2.1</dd><dt>C · Office</dt><dd>10.77.3.0/24 · 10.77.3.1</dd></dl>
+<h3>Connect A → B ← C</h3>
+<ol>
+<li>In Certificate management, use one mesh CA to issue a separate certificate per node. Match each node ID to its DNS SAN. Import each node’s own certificate, key and trusted CA. Keep the signing key on the issuer. Mesh certificates are separate from VPN client access certificates.</li>
+<li>Configure node IDs, subnets and VPN IPs in VPN settings. On B, allow only the required listeners. Typical ports are UDP 8447 for QUIC, TCP 8447 for TLS/TCP or WSS and UDP 8448 for DTLS.</li>
+<li>On B, register the IDs and actual public source IPv4 addresses of A and C for inbound access. Issue separate keys. On A and C, enter B’s ID, endpoint and the respective key for outbound connections. Each connection carries traffic both ways.</li>
+<li>Enable relaying on B. Authorize B as a relay on A and C. Enable the mesh, save and apply on each node. Check the overview topology and test both directions between A and C using VPN IPs.</li>
+</ol>
+<h3>Multi-hop relay and failover</h3>
+<p>Connect D to C and authorize C as a relay to extend the route to D → C → B → A. One broken link can isolate downstream sites. Add and authorize an A–C link in advance to keep those two sites connected if B fails.</p>
+<p>Adaptive routing tracks delay and queue pressure. QUIC also estimates loss and spare capacity. Repeated samples confirm quality changes to reduce route churn. Failed links can be withdrawn immediately, though packets may be lost during convergence. <a href="index.en.html#topology">Simulate congestion and failures →</a></p>
+</section>
+<section id="diagnostics">
+<h2>Traffic and diagnostics</h2>
+<p>The client overview shows total, proxy, VPN and P2P traffic separately in both directions. Inspect a specific peer to distinguish TURN from direct P2P.</p>
+<ol>
+<li>Connect the VPN. Under VPN settings → Diagnostics enter the peer’s assigned VPN IPv4 address, such as <code>10.77.0.3</code>.</li>
+<li>Start diagnostics to view the path, protocol, round-trip time and loss. Initial traffic may traverse the server during negotiation. Check again once it settles.</li>
+<li>If diagnostics succeed but an application fails, check its listening address, port and host firewall. Verify with a real transfer or request.</li>
+</ol>
+</section>
+<section id="sessions">
+<h2>Accounts and online clients</h2>
+<p>VPN settings → Online clients shows only sessions connected directly to this server, 64 per page. Search across pages by account, VPN IP, source address or protocol and check the connection time. Connection tests do not appear here.</p>
+<p>Disconnected clients may reconnect. To prevent this, locate the account under VPN accounts, edit it, disable it and save. Manage shared-key-only clients separately.</p>
+<p class="note">Blocking relay prevents VPN server forwarding in both directions between that account and other clients and stops issuing temporary built-in TURN credentials. Direct P2P remains available if peer access is enabled. Fixed TURN accounts are separate.</p>
+</section>
+<section id="faq">
+<h2>FAQ</h2>
+<details open><summary>Why is the proxy idle after startup?</summary><p>New installs have no mappings. Add and apply a mapping, then connect to its local port. The old standalone server setting has been removed.</p></details>
+<details><summary>Why is the web console unavailable?</summary><p>The two standalone test scripts do not enable it. Load the configuration files as shown in <a href="#install">Install and start</a> and check the actual listener addresses in the logs.</p></details>
+<details><summary>Why can’t peers communicate after a successful test?</summary><p>The test checks connectivity, authentication and echo. Start both VPNs and check assigned addresses, subnet routes, peer access settings, service listeners and firewalls.</p></details>
+<details><summary>Why does certificate verification fail?</summary><p>Check the address against the certificate SAN. Pinning still requires an address match. After rotation, verify the fingerprint over a trusted channel or import a new profile.</p></details>
+<details><summary>Why does ping work but the application fails?</summary><p>Check that the service listens on the VPN address or all interfaces. Verify the port and firewall. Linux nodes can allow access to local services by source node and port.</p></details>
+<div class="links"><a href="#overview">Back to contents ↑</a><a href="index.en.html">Home →</a></div>
+</section>
+</div>
+</main>
+</body></html>

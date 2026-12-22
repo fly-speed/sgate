@@ -4,21 +4,61 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>关于 sgate · 作者、团队与联系方式</title>
-<meta name="description" content="认识 sgate 作者与项目团队，了解开源 TCP 代理、IPv4 VPN 及多云组网服务的规划，联系团队反馈问题或交流合作。">
+<meta name="description" content="认识 sgate 作者与项目团队，了解 TCP 代理、IPv4 VPN 与跨地域组网，联系团队反馈问题或交流合作。">
+<link rel="canonical" href="https://sgate.cc/about.html">
+<link rel="alternate" hreflang="zh-CN" href="https://sgate.cc/about.html">
+<link rel="alternate" hreflang="en" href="https://sgate.cc/about.en.html">
+<link rel="alternate" hreflang="x-default" href="https://sgate.cc/about.html">
+<meta property="og:site_name" content="sgate">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sgate.cc/about.html">
+<meta property="og:title" content="关于 sgate · 作者、团队与联系方式">
+<meta property="og:description" content="认识 sgate 作者与项目团队，了解 TCP 代理、IPv4 VPN 与跨地域组网，联系团队反馈问题或交流合作。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:image" content="https://sgate.cc/sgate-client-overview.png">
+<meta property="og:image:alt" content="sgate 客户端实时概览与本地代理流量">
+<meta property="og:image:width" content="2160">
+<meta property="og:image:height" content="1575">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="关于 sgate · 作者、团队与联系方式">
+<meta name="twitter:description" content="认识 sgate 作者与项目团队，了解 TCP 代理、IPv4 VPN 与跨地域组网，联系团队反馈问题或交流合作。">
+<meta name="twitter:image" content="https://sgate.cc/sgate-client-overview.png">
+<meta name="twitter:image:alt" content="sgate 客户端实时概览与本地代理流量">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "AboutPage",
+      "@id": "https://sgate.cc/about.html#page",
+      "name": "关于 sgate · 作者、团队与联系方式",
+      "description": "认识 sgate 作者与项目团队，了解 TCP 代理、IPv4 VPN 与跨地域组网，联系团队反馈问题或交流合作。",
+      "url": "https://sgate.cc/about.html",
+      "inLanguage": "zh-CN",
+      "isPartOf": {
+        "@id": "https://sgate.cc/#website"
+      }
+    }
+  ]
+}
+</script>
 <link rel="icon" href="logo.svg">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2.0.1">
 <link rel="stylesheet" href="about.css">
+<script defer src="language.js?v=2.0.1"></script>
 </head>
 <body>
 <header><div class="wrap bar">
-<a class="brand" href="index.html"><img src="logo.svg" alt="">sgate</a>
-<a href="index.html">首页</a><a href="docs.html">文档</a><a href="#contact">联系我们</a>
+<a class="brand" href="/"><img src="logo.svg" alt="">sgate</a>
+<a href="/">首页</a><a href="docs.html">文档</a><a href="#contact">联系我们</a>
+<a class="language" href="about.en.html" lang="en" hreflang="en">English</a>
 </div></header>
 <main>
 <div class="about-head">
 <div class="wrap">
 <h1>关于 <em>sgate</em></h1>
-<p>从访问一台远端主机，到让多台设备在同一个虚拟内网中协作，sgate 为开发者和团队提供开源的 TCP 代理与 IPv4 VPN。</p>
+<p>sgate 为开发者和团队提供 TCP 端口代理、IPv4 VPN 和服务节点组网，连接办公设备、开发环境和跨云服务。</p>
 </div>
 </div>
 <div class="wrap profiles">
@@ -35,8 +75,8 @@
 <h2>项目团队</h2>
 <div>
 <p>我们关注跨平台网络通信，希望让团队能按实际需要选择接入方式。只访问一个数据库时，可以映射一个 TCP 端口。需要多台设备互访时，可以让它们接入同一台 VPN 服务端。客户端还能通过 <a href="docs.html#p2p">P2P 直连或 TURN 中继</a>传输数据，并在网络诊断页查看实际路径。</p>
-<p>TCP 代理和 IPv4 VPN 已经开源。针对中小企业和团队分散在多家公有云上的业务，我们计划将多节点组网作为增值服务提供。该功能尚未开源。</p>
-<div class="links"><a href="https://github.com/fly-speed/sgate">GitHub 仓库 ↗</a><a href="index.html#topology">组网演示 →</a></div>
+<p>当业务分布在多个地域时，各站点可以部署独立的服务节点，按需建立直连、授权中继。团队可以在拓扑中查看每一跳的协议和连接状态，排查跨云访问问题。</p>
+<div class="links"><a href="https://github.com/fly-speed/sgate">GitHub 仓库 ↗</a><a href="/#topology">组网演示 →</a></div>
 </div>
 </section>
 <section id="contact">
@@ -49,5 +89,5 @@
 </section>
 </div>
 </main>
-<footer><div class="wrap bar"><a class="brand" href="index.html"><img src="logo.svg" alt="">sgate</a><a href="docs.html">开源版文档</a><a href="https://github.com/fly-speed/sgate">GitHub ↗</a></div></footer>
+<footer><div class="wrap bar"><a class="brand" href="/"><img src="logo.svg" alt="">sgate</a><a href="docs.html">使用指南</a><a href="https://github.com/fly-speed/sgate">GitHub ↗</a></div></footer>
 </body></html>
