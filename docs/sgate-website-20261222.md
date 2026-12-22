@@ -66,3 +66,65 @@ sudo journalctl -u sgate-seo.service -n 80 --no-pager
 1. Google 持续等待时，先对照正式报告时间与 Nginx 日志，区分 Googlebot 和 Google-InspectionTool。若返回 403，核对站点前缀、所有权验证文件和服务账号授权。
 2. 百度返回 `request_failed` 时，检查凭据、赠送余额及服务状态。若查询成功但没有精确命中，保留未知状态，等待下次复查。
 3. 在 **2027 年 12 月 22 日** 前轮换服务账号公钥证书。轮换后重新读取正式报告，确认新凭据生效。调整官网页面时同步维护站点地图、脚本中的目标路径和测试用例。
+
+## 5. 官网 SSL 证书自动续期
+
+C 节点使用 Let's Encrypt 为 `sgate.cc` 和 `www.sgate.cc` 签发同一张证书。即使 www 只做跳转，也必须先通过 TLS 校验。官网续期独立于上面的搜索收录复查，收录达标后仍会持续运行。
+
+### 续期机制与配置
+
+- C 上的 `certbot.timer` 每天随机安排两次检查，开机自动启用，停机错过后补跑。部署时的 Certbot 1.21.0 默认在到期前 30 天进入续期窗口。无需再设置每三个月执行一次的 cron 任务。
+- `certbot.service` 运行 `certbot -q renew`。现有 `/etc/letsencrypt/renewal/sgate.cc.conf` 使用 `webroot`，两个域名的验证目录根路径均为 `/opt/soft/nginx/html/sgate`。两者的 HTTP 80 端口都要允许访问 `/.well-known/acme-challenge/`，该路径优先于全站跳转。
+- 官网 Nginx 从 `/etc/letsencrypt/live/sgate.cc/` 读取 `fullchain.pem` 和 `privkey.pem`。续期成功后，现有 `renew_hook` 执行 `/opt/soft/nginx/sbin/nginx -t && /opt/soft/nginx/sbin/nginx -s reload`。不要把私钥复制到网站目录或 Git 仓库。
+- Certbot 命令成功后，即使本次无需换证，systemd 也通过 [sgate-verify.conf](../scripts/sgate-ssl/sgate-verify.conf) 调用 [sgate-cert-renew](../scripts/sgate-ssl/sgate-cert-renew) 的 `--check`。脚本分别以两个域名连接 `127.0.0.1:443`，校验证书链、域名及与磁盘 `cert.pem` 的 SHA-256 指纹是否一致。首次失败后等 2 秒复查，仍失败才检查 Nginx 配置并平滑重载一次，3 秒后再次验证。验证仍失败或证书将在 7 天内过期时，任务报错并写入日志。
+
+### 部署或更新
+
+以下步骤适用于已有上述证书、续期配置和 Nginx 站点的 C 节点。先用 `sudo certbot certificates` 确认存在名为 `sgate.cc` 的证书及两个域名。若缺失，先恢复证书和续期配置或完成首次签发。安装脚本本身不会首次签发证书。
+
+在 C 节点的项目根目录执行以下命令。脚本和配置安装在网站公开目录之外。
+
+```sh
+bash -n scripts/sgate-ssl/sgate-cert-renew
+sudo /opt/soft/nginx/sbin/nginx -t
+sudo install -D -m 0755 scripts/sgate-ssl/sgate-cert-renew /usr/local/sbin/sgate-cert-renew
+sudo install -D -m 0644 scripts/sgate-ssl/sgate-verify.conf /etc/systemd/system/certbot.service.d/sgate-verify.conf
+sudo systemctl daemon-reload
+sudo systemctl enable --now certbot.timer
+```
+
+### 验证与实测记录
+
+```sh
+systemctl is-enabled certbot.timer
+systemctl list-timers --all certbot.timer
+sudo /usr/local/sbin/sgate-cert-renew --dry-run
+sudo systemctl start certbot.service
+systemctl show certbot.service -p Result -p ExecStartPost
+sudo journalctl -u certbot.service -n 30 --no-pager
+sudo openssl x509 -in /etc/letsencrypt/live/sgate.cc/cert.pem -noout -dates -ext subjectAltName
+```
+
+`--dry-run` 使用测试环境验证续期，不替换正式证书。启动 `certbot.service` 会按正常续期条件检查并执行后置校验。应看到计时器为 `enabled`、有下次执行时间、服务返回 `Result=success` 且 `ExecStartPost` 退出码为 0。一次性服务执行完显示 `inactive` 属正常现象。
+
+再从外部网络检查两个 HTTPS 入口，保留首次响应以核对跳转。
+
+```sh
+curl -sSI https://sgate.cc/
+curl -sSI 'https://www.sgate.cc/docs.html?check=1'
+```
+
+预期主站返回 200，www 返回 301 且 `Location` 为 `https://sgate.cc/docs.html?check=1`。
+
+**2026 年 12 月 22 日部署验证**通过了两个域名的模拟续期，正式检查和后置校验均成功。两个 HTTPS 首页跟随跳转后均返回 200。当时证书到期时间为北京时间 2027 年 3 月 22 日 08:38:04。此次未到续期窗口，未更换正式证书。后续以实时查询为准。
+
+### 故障排查
+
+| 现象 | 排查与处理 |
+| --- | --- |
+| 没有下次运行时间 | 用 `systemctl status certbot.timer` 和 `systemctl cat certbot.service` 核对定时器与后置配置。修改配置后重新加载 systemd 并启用计时器。 |
+| 模拟续期报超时、403 或 404 | 查 `sudo tail -n 80 /var/log/letsencrypt/letsencrypt.log`，确认报错域名的 A 和已配置的 AAAA 记录指向正确入口，公网可访问 TCP 80。用 `sudo /opt/soft/nginx/sbin/nginx -T` 核对两个域名的验证路径与 webroot，排除跳转、鉴权或拦截。修复后重跑模拟续期。 |
+| 磁盘已换证，线上仍提供旧证书 | 查服务日志和两个 HTTPS 站点的证书路径。C 上官网使用 `/opt/soft/nginx/sbin/nginx`，避免误操作系统自带的 Nginx。修复配置后执行 `sudo /usr/local/sbin/sgate-cert-renew --check`，该命令必要时会重载。若本机通过而公网失败，核查 DNS、代理和其他 TLS 终止点。 |
+| 剩余有效期不足 7 天或服务失败 | 立即查看 `journalctl` 和 Certbot 日志，区分签发失败与后置校验失败。排除签发问题后运行 `sudo /usr/local/sbin/sgate-cert-renew renew`，仅检查官网证书并按需续期。复核到期时间和公网入口，避免反复强制签发。 |
+
+当前任务通过 systemd 退出状态和日志记录异常，未配置主动通知。
