@@ -75,7 +75,7 @@ _build-client: check
 	mkdir -p "$(OUTPUT_DIR)"
 	$(GO_CMD) build -mod=$(MOD) $(BUILD_FLAGS) -ldflags "$(SGATE_SERVICE_LDFLAGS)" -o "$(OUTPUT_DIR)/sgate-client" ./cmd/sgate-client
 
-_build-server: check
+_build-server: check test-identities
 	mkdir -p "$(OUTPUT_DIR)"
 	$(GO_CMD) build -mod=$(MOD) $(BUILD_FLAGS) -ldflags "$(SGATE_SERVICE_LDFLAGS)" -o "$(OUTPUT_DIR)/sgate-server" ./cmd/sgate-server
 
@@ -98,7 +98,11 @@ framework-test: check
 vendor-sync: deps
 	cd "$(ROOT)" && GO="$(GO)" $(PYTHON) scripts/sync-go-vendor.py
 
-quic-test: check
+.PHONY: test-identities
+test-identities:
+	bash "$(ROOT)/scripts/test-identities.sh"
+
+quic-test: check test-identities
 	$(GO) -C "$(ROOT)/third_party/quic-go" test -mod=mod -race $(TEST_FLAGS) ./internal/ackhandler ./internal/congestion
 	$(GO) -C "$(ROOT)/third_party/quic-go" test -mod=mod -race $(TEST_FLAGS) -run 'TestSGATE|TestPack.*|TestPopulateConfig|TestValidateConfig' .
 

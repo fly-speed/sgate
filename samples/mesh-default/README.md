@@ -1,7 +1,5 @@
-# 默认测试组网证书
+# 本地测试组网证书
 
-这套公开测试凭据只用于临时验证组网。包含共用 CA 公钥证书及 server-a、server-b、server-c 三个节点的证书/私钥，均同时支持 TLS 服务端和客户端认证；不包含 CA 私钥。
+运行 `make test-identities` 在本地生成测试 CA 证书和 server-a、server-b、server-c 的证书及私钥。构建服务端和执行 make test 也会自动生成。不同工作区的测试 CA 不互信。测试私钥会随测试安装包分发，正式部署请替换为独立签发的节点证书和私钥。
 
-安装时复制到 conf/mesh-default，已有目录会完整保留。默认选用 server-a 的证书和私钥；其它节点分别选择自己的证书和私钥，vpn-mesh-node-id 必须与证书的唯一 DNS SAN 一致。组网默认关闭，成员表及各机器的公网端点必须自行配置。
-
-这些私钥随源码公开，任何人都可取得，不能用于正式环境的身份认证。正式部署请使用自己的 CA 签发每节点独立证书，通过管理页上传或配置路径替换缺省文件。
+Run `make test-identities` before direct Go tests. Server builds and make test generate these fixtures automatically. Separate checkouts have independent test CAs. Packaged test keys must never be used in production.
