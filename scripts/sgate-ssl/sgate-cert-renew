@@ -1,0 +1,41 @@
+#!/bin/bash
+# Run as root on the sgate.cc host. certbot.timer already performs renewal.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+cert=/etc/letsencrypt/live/sgate.cc/cert.pem
+nginx=/opt/soft/nginx/sbin/nginx
+case "${1:-renew}" in
+    renew) certbot renew --non-interactive --cert-name sgate.cc ;;
+    --check) ;; # ExecStartPost after the distribution's certbot.service
+    --dry-run) exec certbot renew --non-interactive --cert-name sgate.cc --dry-run --no-random-sleep-on-renew ;;
+    *) echo "Usage: $0 [renew|--check|--dry-run]" >&2; exit 2 ;;
+esac
+
+expected=$(openssl x509 -in "$cert" -noout -sha256 -fingerprint)
+check_live() {
+    local host actual
+    for host in sgate.cc www.sgate.cc; do
+        actual=$(timeout 8 openssl s_client -connect 127.0.0.1:443 \
+            -servername "$host" -verify_hostname "$host" -verify_return_error \
+            </dev/null 2>/dev/null | openssl x509 -noout -sha256 -fingerprint) || return 1
+        [[ "$actual" == "$expected" ]] || return 1
+    done
+}
+
+# Certbot's existing deploy hook reloads Nginx. Retry only on a persistent mismatch.
+if ! check_live; then
+    sleep 2
+    if ! check_live; then
+        echo "sgate.cc TLS verification failed; checking Nginx before reload" >&2
+        "$nginx" -t
+        "$nginx" -s reload
+        sleep 3
+        check_live || { echo "sgate.cc TLS verification failed after reload" >&2; exit 1; }
+    fi
+fi
+echo "sgate.cc and www.sgate.cc match the installed certificate"
+openssl x509 -in "$cert" -noout -enddate
+if ! openssl x509 -in "$cert" -noout -checkend 604800; then
+    echo "sgate.cc certificate expires within seven days" >&2
+    exit 1
+fi
