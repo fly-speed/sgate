@@ -2,9 +2,9 @@
 
 **TCP 端口代理 · IPv4 VPN · 跨地域服务节点组网**
 
-[English](README.en.md) · [官网](https://sgate.cc/) · [发行版](https://github.com/fly-speed/sgate/releases) · [Apache-2.0](LICENSE)
+[English](README.en.md) · [官网](https://sgate.cc/) · [发行版](https://github.com/fly-speed/sgate/releases) · [GitHub](https://github.com/fly-speed/sgate) · [Issues](https://github.com/fly-speed/sgate/issues) · [Apache-2.0](LICENSE)
 
-sgate 是一套用 Go 编写的网络工具。你可以用它访问办公室里的一台开发机，让远程同事通过 VPN IP 互访，或把分布在不同云上的服务节点连成一个可路由的 IPv4 内网。客户端和服务端均提供 Web 管理界面。
+sgate 是一套用 Go 编写的开源网络工具。你可以用它访问办公室里的一台开发机，让远程同事通过 VPN IP 互访，或把分布在不同云上的服务节点连成一个可路由的 IPv4 内网。客户端和服务端均提供 Web 管理界面。
 
 | 需求 | 建议从这里开始 | 应用如何访问 |
 | --- | --- | --- |
@@ -21,7 +21,16 @@ sgate 是一套用 Go 编写的网络工具。你可以用它访问办公室里�
 | Linux / Ubuntu、macOS | 支持 | 支持 | tar.gz 安装包或源码构建 |
 | Windows | 支持 | — | 安装程序或便携包，含桌面控制窗口 |
 
-从[发行页](https://github.com/fly-speed/sgate/releases)下载匹配平台和架构的安装包及校验文件。以下以 **2.0.1、Ubuntu amd64** 为例。Apple Silicon 选择 `macos-arm64`，Intel Mac 选择 `macos-amd64`。
+如果已有安装包和校验文件，请在它们所在的目录执行下方安装命令。也可以从 GitHub 克隆源码，自行生成这两个文件。需要 Git、Go 1.24 或更高版本、Make、Bash 和 OpenSSL。
+
+```sh
+git clone https://github.com/fly-speed/sgate.git
+cd sgate
+./package/package-release.sh ubuntu amd64
+cd dist
+```
+
+以下以 **2.0.1、Ubuntu amd64** 为例。在 Apple Silicon 或 Intel Mac 上打包时，将 `ubuntu amd64` 分别改为 `macos arm64` 或 `macos amd64`，并相应修改下方包名。
 
 ```sh
 pkg=sgate-2.0.1-ubuntu-amd64
@@ -191,3 +200,7 @@ make test
 - [部署与参数参考](docs/reference.md) · [配置示例](samples/README.md) · [软件架构](docs/architecture.md)
 - [UDP/DTLS VPN](docs/vpn-udp.md) · [QUIC 监控与性能](docs/quic-performance.md)
 - [Unix 打包脚本](package/package-release.sh) · [Windows 安装包构建](package/build-windows-installer.bat) · [许可证](LICENSE)
+
+## 参与开发
+
+欢迎提交 [Pull Request](https://github.com/fly-speed/sgate/pulls)。请在 [Issues](https://github.com/fly-speed/sgate/issues) 中附上系统、版本、复现步骤和脱敏日志。请勿公开共享密钥、私钥、账号文件或客户端配置包。

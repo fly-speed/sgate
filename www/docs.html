@@ -77,9 +77,14 @@
 </section>
 <section id="install">
 <h2>安装与启动</h2>
-<p>服务端支持 macOS 和 Linux，客户端还支持 Windows。只想先体验本机代理，可直接按首页的<a href="/#start">源码快速开始</a>操作。下面使用安装包和 Web 管理界面。</p>
+<p>服务端支持 macOS 和 Linux，客户端还支持 Windows。下面使用安装包和 Web 管理界面，完成安装后可按<a href="#proxy">TCP 代理示例</a>验证本机转发。</p>
 <h3>macOS 与 Ubuntu</h3>
-<p>从<a href="https://github.com/fly-speed/sgate/releases">GitHub Releases</a>获取对应平台的压缩包和校验文件。Apple Silicon 选 arm64，Intel Mac 选 amd64。以下以 Apple Silicon 为例。Ubuntu 请换用对应的 ubuntu 包和 <code>sha256sum -c</code>。</p>
+<p>在干净的 Git 工作区中运行打包脚本。需要 Git、Go 1.24 或更高版本、Make、Bash 和 OpenSSL。已有安装包时可跳过打包步骤。</p>
+<pre><code>git clone https://github.com/fly-speed/sgate.git
+cd sgate
+./package/package-release.sh macos arm64
+cd dist</code></pre>
+<p>打包参数为平台和架构，例如 <code>ubuntu amd64</code>。Apple Silicon 选 arm64，Intel Mac 选 amd64。以下以 Apple Silicon 为例。Ubuntu 请换用对应的 ubuntu 包和 <code>sha256sum -c</code>。</p>
 <pre><code>shasum -a 256 -c sgate-2.0.1-macos-arm64.tar.gz.sha256</code></pre>
 <p>校验通过后，安装到当前用户目录。安装脚本会保留已有配置和密钥，安装后需要手动启动。</p>
 <pre><code>tar -xzf sgate-2.0.1-macos-arm64.tar.gz
@@ -227,11 +232,11 @@ vpn-routes = 10.77.0.0/24</code></pre>
 <section id="faq">
 <h2>常见问题</h2>
 <details open><summary>客户端已启动，为什么没有代理连接？</summary><p>首次安装时映射列表为空。添加并应用映射后，再访问对应的本地端口。旧版独立的 server 配置项已移除。</p></details>
-<details><summary>为什么打开不了 Web 管理界面？</summary><p>源码目录中的两个 alone 测试脚本不启用管理页。请使用<a href="#install">安装与启动</a>中的命令加载配置文件，并核对日志中的实际监听地址。</p></details>
+<details><summary>为什么打开不了 Web 管理界面？</summary><p>请使用<a href="#install">安装与启动</a>中的命令加载配置文件，并核对日志中的实际监听地址。</p></details>
 <details><summary>VPN 连接测试成功，为什么还不能互访？</summary><p>连接测试只验证连接、认证和回显。确认两端已手动启动 VPN，检查实际分配的地址、匹配子网的路由、服务端互访开关，以及目标服务的监听地址和主机防火墙。</p></details>
 <details><summary>证书校验失败怎么办？</summary><p>核对连接地址是否在证书 SAN 中。固定指纹也需要地址匹配。服务端换证后，通过可信渠道核对新指纹或重新导入配置包。</p></details>
 <details><summary>组网后能 ping 通，为什么无法访问应用？</summary><p>确认应用监听 VPN 地址或所有接口，检查端口和防火墙。Linux 节点可用「允许 VPN 内网访问本机服务」按来源节点和端口放行。</p></details>
-<div class="links"><a href="#overview">返回目录顶部 ↑</a><a href="/">返回首页 →</a></div>
+<div class="links"><a href="https://github.com/fly-speed/sgate">GitHub 源码 ↗</a><a href="#overview">返回目录顶部 ↑</a><a href="/">返回首页 →</a></div>
 </section>
 </div>
 </main>

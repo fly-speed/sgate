@@ -77,9 +77,14 @@
 </section>
 <section id="install">
 <h2>Install and start</h2>
-<p>Servers run on macOS and Linux. Clients also run on Windows. To try local forwarding, use the <a href="index.en.html#start">quick start from source</a>. This guide uses release packages and the web console.</p>
+<p>Servers run on macOS and Linux. Clients also run on Windows. This guide uses installation packages and the web console. After installation, follow the <a href="#proxy">TCP forwarding example</a> to test locally.</p>
 <h3>macOS and Ubuntu</h3>
-<p>Download the archive and checksum from <a href="https://github.com/fly-speed/sgate/releases">GitHub Releases</a>. Choose arm64 for Apple Silicon or amd64 for Intel Macs. The example uses Apple Silicon. On Ubuntu use the matching Ubuntu archive and <code>sha256sum -c</code>.</p>
+<p>Build from a clean Git checkout with Git, Go 1.24 or later, Make, Bash and OpenSSL. Skip this step if you already have a package.</p>
+<pre><code>git clone https://github.com/fly-speed/sgate.git
+cd sgate
+./package/package-release.sh macos arm64
+cd dist</code></pre>
+<p>Use the platform and architecture as arguments, for example <code>ubuntu amd64</code>. Choose arm64 for Apple Silicon or amd64 for Intel Macs. The example uses Apple Silicon. On Ubuntu use the matching Ubuntu archive and <code>sha256sum -c</code>.</p>
 <pre><code>shasum -a 256 -c sgate-2.0.1-macos-arm64.tar.gz.sha256</code></pre>
 <p>After checking the archive, install under your home directory. The installer preserves existing settings and keys. Start the programs manually.</p>
 <pre><code>tar -xzf sgate-2.0.1-macos-arm64.tar.gz
@@ -227,11 +232,11 @@ vpn-routes = 10.77.0.0/24</code></pre>
 <section id="faq">
 <h2>FAQ</h2>
 <details open><summary>Why is the proxy idle after startup?</summary><p>New installs have no mappings. Add and apply a mapping, then connect to its local port. The old standalone server setting has been removed.</p></details>
-<details><summary>Why is the web console unavailable?</summary><p>The two standalone test scripts do not enable it. Load the configuration files as shown in <a href="#install">Install and start</a> and check the actual listener addresses in the logs.</p></details>
+<details><summary>Why is the web console unavailable?</summary><p>Load the configuration files as shown in <a href="#install">Install and start</a> and check the actual listener addresses in the logs.</p></details>
 <details><summary>Why can’t peers communicate after a successful test?</summary><p>The test checks connectivity, authentication and echo. Start both VPNs and check assigned addresses, subnet routes, peer access settings, service listeners and firewalls.</p></details>
 <details><summary>Why does certificate verification fail?</summary><p>Check the address against the certificate SAN. Pinning still requires an address match. After rotation, verify the fingerprint over a trusted channel or import a new profile.</p></details>
 <details><summary>Why does ping work but the application fails?</summary><p>Check that the service listens on the VPN address or all interfaces. Verify the port and firewall. Linux nodes can allow access to local services by source node and port.</p></details>
-<div class="links"><a href="#overview">Back to contents ↑</a><a href="index.en.html">Home →</a></div>
+<div class="links"><a href="https://github.com/fly-speed/sgate">Source on GitHub ↗</a><a href="#overview">Back to contents ↑</a><a href="index.en.html">Home →</a></div>
 </section>
 </div>
 </main>

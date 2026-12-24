@@ -2,9 +2,9 @@
 
 **TCP port forwarding · IPv4 VPN · Multi-site server mesh**
 
-[简体中文](README.md) · [Website](https://sgate.cc/) · [Releases](https://github.com/fly-speed/sgate/releases) · [Apache-2.0](LICENSE)
+[简体中文](README.md) · [Website](https://sgate.cc/) · [Releases](https://github.com/fly-speed/sgate/releases) · [GitHub](https://github.com/fly-speed/sgate) · [Issues](https://github.com/fly-speed/sgate/issues) · [Apache-2.0](LICENSE)
 
-sgate is a networking toolkit written in Go. Use it to reach a development machine in the office, connect remote teammates by VPN IP, or link servers across cloud providers into a routed IPv4 network. Both the client and the server include a web console.
+sgate is an open-source networking toolkit written in Go. Use it to reach a development machine in the office, connect remote teammates by VPN IP, or link servers across cloud providers into a routed IPv4 network. Both the client and the server include a web console.
 
 | What you need | Start with | How applications connect |
 | --- | --- | --- |
@@ -21,7 +21,16 @@ Run `sgate-client` and `sgate-server` in proxy-only mode, with both proxy and VP
 | Linux / Ubuntu, macOS | Yes | Yes | tar.gz archive or source build |
 | Windows | Yes | — | Installer or portable bundle with a desktop control panel |
 
-Download the archive and checksum for your platform and CPU from [Releases](https://github.com/fly-speed/sgate/releases). This example uses **2.0.1 for Ubuntu amd64**. Choose `macos-arm64` for Apple Silicon or `macos-amd64` for an Intel Mac.
+If you already have the archive and checksum, run the installation commands in their directory. To build both files from GitHub, install Git, Go 1.24 or later, Make, Bash and OpenSSL.
+
+```sh
+git clone https://github.com/fly-speed/sgate.git
+cd sgate
+./package/package-release.sh ubuntu amd64
+cd dist
+```
+
+This example uses **2.0.1 for Ubuntu amd64**. For Apple Silicon or Intel Macs, replace `ubuntu amd64` with `macos arm64` or `macos amd64` respectively and adjust the package name below.
 
 ```sh
 pkg=sgate-2.0.1-ubuntu-amd64
@@ -191,3 +200,7 @@ The first Make build or test uses Bash and OpenSSL to generate local test certif
 - [Deployment and configuration reference](docs/reference.en.md) · [Configuration examples](samples/README.md) · [Architecture in Chinese](docs/architecture.md)
 - [UDP/DTLS VPN](docs/vpn-udp.md) · [QUIC monitoring and performance](docs/quic-performance.md) (Chinese)
 - [Unix release script](package/package-release.sh) · [Windows installer build](package/build-windows-installer.bat) · [License](LICENSE)
+
+## Contributing
+
+[Pull requests](https://github.com/fly-speed/sgate/pulls) are welcome. When [reporting a bug](https://github.com/fly-speed/sgate/issues), include your OS, version, steps to reproduce and redacted logs. Keep shared secrets, private keys, account files and client profiles out of public reports.
