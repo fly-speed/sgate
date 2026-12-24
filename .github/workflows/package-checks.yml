@@ -1,0 +1,46 @@
+name: Package checks
+on:
+  push:
+    paths:
+      - 'package/**'
+      - 'tools/check-package/**'
+      - 'scripts/*install*'
+      - 'scripts/test-*package*'
+      - 'scripts/test-identities.sh'
+      - 'samples/**'
+      - '.github/workflows/package-checks.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build ZIP packages and test key initialization
+        shell: powershell
+        run: ./scripts/test-windows-package.ps1
+      - name: Build Setup with Inno Setup
+        shell: powershell
+        run: |
+          foreach ($arch in 'amd64','arm64') {
+            ./package/build-windows-installer.ps1 -Architecture $arch
+            $exe = Get-Item "dist/windows-installer/*-$arch-setup.exe"
+            $sum = (Get-Content -LiteralPath "$($exe.FullName).sha256").Split(' ')[0]
+            if ((Get-FileHash -LiteralPath $exe.FullName).Hash -ne $sum) { throw 'Bad installer checksum' }
+          }
+  unix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test local identities and archive contents
+        run: |
+          go test ./tools/check-package
+          python3 scripts/test-install.py
+          SGATE_TEST_RELEASE=1 python3 scripts/test-package-release.py

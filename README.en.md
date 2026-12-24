@@ -42,7 +42,7 @@ PREFIX="$HOME/.local/sgate" ./install.sh all
 
 On macOS, verify the archive with `shasum -a 256 -c "$pkg.tar.gz.sha256"`. Replace `all` with `client` or `server` to install just one role. For a system installation, run `sudo ./install.sh`. The default location is `/opt/soft/sgate`. The installer preserves existing configuration and keys and leaves starting or restarting processes to you.
 
-**Windows** users can open **sgate Client** from the Start menu or run `bin\sgate-control.exe` in the portable bundle. VPN operation requires administrator privileges. The Windows build script bundles the matching `wintun.dll` alongside the client executable. [Windows guide in Chinese](docs/vpn.md#windows-客户端)
+**Windows** users can open **sgate Client** from the Start menu or extract the portable bundle to a private directory, run `install.cmd` once, then open `bin\sgate-control.exe`. VPN operation requires administrator privileges. The Windows build script bundles the matching `wintun.dll` alongside the client executable. [Windows guide in Chinese](docs/vpn.md#windows-客户端)
 
 > **Before starting the server**, check `app_cpu_affinity` and `app_timer_slack_us` in `conf/sgate-server.cf`. The 2.0.1 template enables Linux-specific settings. On macOS, set them to `-1` and `0`, respectively. On Linux, use `-1` for CPU affinity if logical CPU 2 is unavailable. Check the management listeners as well. The address `0.0.0.0` binds to all IPv4 interfaces.
 
@@ -164,7 +164,7 @@ flowchart LR
 
 Routing takes round-trip time and send queue pressure into account on each hop. For QUIC links it also considers transport loss estimates and available bandwidth estimates. Repeated samples confirm changes in link quality to avoid frequent route changes. A failed link can be withdrawn without waiting for this confirmation.
 
-Mesh certificates authenticate nodes to each other. VPN clients separately verify the VPN server certificate. Replace the bundled test credentials in production and keep the CA signing key on the issuing host. [Mesh configuration and authentication in Chinese](docs/vpn-mesh.md)
+Mesh certificates authenticate nodes to each other. VPN clients separately verify the VPN server certificate. Replace the locally generated test credentials in production and keep the CA signing key on the issuing host. [Mesh configuration and authentication in Chinese](docs/vpn-mesh.md)
 
 ## Ports and troubleshooting
 
@@ -184,6 +184,10 @@ TURN also needs a reachable public IP and an open relay port range. Bind QUIC an
 - **Ping works but the service does not** — Check the application bind address, destination port, and host firewall. Linux server nodes can restrict access to local services by source node and port.
 - **Unstable throughput** — Check for a relay detour in the topology and compare loss, queueing, and transport choice. QUIC and TCP performance depends on the network path.
 
+## Installation keys and upgrades
+
+Release archives exclude private keys, shared secrets and CA signing keys. Unix installers use Bash and OpenSSL to generate local test identities. Windows Setup and portable `install.cmd` generate a local shared key. Separate installations do not automatically trust one another. Import a client profile or provision matching credentials securely. Upgrades preserve existing keys, so rotate any keys previously shipped in older packages. [Packaging checks](docs/secret-checks.md)
+
 ## Build and documentation
 
 Use Go 1.24 or later and Make. From the repository root, run the following commands.
@@ -193,7 +197,7 @@ make build
 make test
 ```
 
-The first Make build or test uses Bash and OpenSSL to generate local test certificates and keys. Run `make test-identities` before direct Go tests. Separate checkouts have independent test identities. Replace packaged test credentials before production use.
+The first Make build or test uses Bash and OpenSSL to generate local test certificates and keys. Run `make test-identities` before direct Go tests. Separate checkouts have independent test identities. Replace local test credentials before production use.
 
 `make build` writes `sgate-client`, `sgate-server`, and the standalone `sgate-vpn` tool to `bin/`. The client and server already include VPN functionality. Race tests require a C compiler. Use `sudo make install` to install the built binaries.
 

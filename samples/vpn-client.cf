@@ -90,7 +90,7 @@ service vpn-client {
     # Shared key file for both endpoints; retain the existing path.
     key-file = "/opt/soft/sgate/conf/sgate.key"
     # Connection authentication password; must match on both endpoints. Retain the existing value.
-    password = "8ik.%^.lo9&*(MJ"
+    password = "replace-with-your-password"
 
     # TLS certificates and trust
     # Additional trusted CA PEM file; empty uses system trust. WSS certificates are still verified.

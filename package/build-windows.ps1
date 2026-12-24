@@ -1,4 +1,4 @@
-# Build a standalone Windows client bundle; existing configuration is preserved.
+# Build a standalone Windows client bundle; never package an existing installation.
 param(
     [ValidateSet('amd64','arm64')][string]$Architecture = 'amd64',
     [string]$Destination = (Join-Path $PSScriptRoot '../dist/windows-client')
@@ -6,6 +6,12 @@ param(
 $ErrorActionPreference = 'Stop'
 $SourceRoot = Split-Path -Parent $PSScriptRoot
 $Destination = [IO.Path]::GetFullPath($Destination)
+if ($env:SGATE_MESH_CA_DIR -or $env:SGATE_ALLOW_PRIVATE_CA) { throw 'Private CA packaging is not supported.' }
+if ((Test-Path -LiteralPath $Destination) -and (Get-ChildItem -LiteralPath $Destination -Force)) {
+    throw 'Use an empty output directory. Existing installations may contain private keys.'
+}
+& git -C $SourceRoot diff HEAD --quiet -- samples/windows-client.cf sgate-proxies.json web/admin
+if ($LASTEXITCODE -ne 0) { throw 'Refusing modified release templates.' }
 New-Item -ItemType Directory -Force -Path $Destination | Out-Null
 foreach ($Directory in @('bin','conf','scripts','web/admin','licenses','docs')) {
     New-Item -ItemType Directory -Force -Path (Join-Path $Destination $Directory) | Out-Null
@@ -17,9 +23,9 @@ Push-Location $SourceRoot
 try {
     $env:GOOS='windows'; $env:GOARCH=$Architecture; $env:CGO_ENABLED='0'
     $BuildTime = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
-    & go build -mod=mod -trimpath "-ldflags=-X sgate/internal/buildinfo.BuildTime=$BuildTime" -o (Join-Path $Destination 'bin/sgate-client.exe') ./cmd/sgate-client
+    & go build -mod=readonly -trimpath "-ldflags=-X sgate/internal/buildinfo.BuildTime=$BuildTime" -o (Join-Path $Destination 'bin/sgate-client.exe') ./cmd/sgate-client
     if ($LASTEXITCODE -ne 0) { throw 'Windows client build failed' }
-    & go build -mod=mod -trimpath '-ldflags=-H=windowsgui' -o (Join-Path $Destination 'bin/sgate-control.exe') ./cmd/sgate-control
+    & go build -mod=readonly -trimpath '-ldflags=-H=windowsgui' -o (Join-Path $Destination 'bin/sgate-control.exe') ./cmd/sgate-control
     if ($LASTEXITCODE -ne 0) { throw 'Windows controller build failed' }
 } finally {
     Pop-Location
@@ -39,7 +45,9 @@ try {
     Remove-Item $Archive -ErrorAction SilentlyContinue
     Remove-Item $Extracted -Recurse -Force -ErrorAction SilentlyContinue
 }
-Copy-Item (Join-Path $SourceRoot 'web/admin/*') (Join-Path $Destination 'web/admin') -Recurse -Force
+foreach ($Asset in @('app.css','app.js','index.html','i18n.js')) {
+    Copy-Item -LiteralPath (Join-Path $SourceRoot "web/admin/$Asset") -Destination (Join-Path $Destination 'web/admin')
+}
 Copy-Item (Join-Path $SourceRoot 'docs/vpn.md') (Join-Path $Destination 'docs') -Force
 Copy-Item (Join-Path $SourceRoot 'docs/vpn-udp.md') (Join-Path $Destination 'docs') -Force
 Copy-Item (Join-Path $SourceRoot 'third_party/licenses/*.LICENSE') (Join-Path $Destination 'licenses') -Force
@@ -47,17 +55,18 @@ $ModuleCache = & go env GOMODCACHE
 if ($LASTEXITCODE -ne 0) { throw 'Unable to locate the Go module cache' }
 Copy-Item (Join-Path $ModuleCache 'golang.zx2c4.com/wintun@v0.0.0-20230126152724-0fa3db229ce2/LICENSE') (Join-Path $Destination 'licenses/wintun-go-LICENSE.txt') -Force
 Copy-Item (Join-Path $SourceRoot 'scripts/start-windows-client.ps1') (Join-Path $Destination 'scripts') -Force
-$Configuration = Join-Path $Destination 'conf/sgate-client.cf'
-if (!(Test-Path $Configuration)) { Copy-Item (Join-Path $SourceRoot 'samples/windows-client.cf') $Configuration }
-# Generate a fresh local placeholder, then replace it with the shared server key.
-$KeyPath = Join-Path $Destination 'conf/sgate.key'
-if (!(Test-Path $KeyPath)) {
-    $Bytes = New-Object byte[] 32
-    $Random = [Security.Cryptography.RandomNumberGenerator]::Create()
-    try { $Random.GetBytes($Bytes) } finally { $Random.Dispose() }
-    [IO.File]::WriteAllText($KeyPath, ([BitConverter]::ToString($Bytes).Replace('-','').ToLowerInvariant()))
-}
-Copy-Item (Join-Path $SourceRoot 'samples/test-tls/tls-cert.pem') (Join-Path $Destination 'conf') -Force
-Write-Host "Built $Destination. Set endpoints and copy the matching shared server key to conf/sgate.key."
-Write-Host 'Double-click bin/sgate-control.exe, accept the administrator prompt, then click Start client.'
-Write-Host 'The controller starts/stops its own client process and opens the existing Web management UI.'
+Copy-Item -LiteralPath (Join-Path $SourceRoot 'samples/windows-client.cf') -Destination (Join-Path $Destination 'conf/sgate-client.cf')
+Copy-Item -LiteralPath (Join-Path $SourceRoot 'sgate-proxies.json') -Destination (Join-Path $Destination 'conf')
+Copy-Item -LiteralPath (Join-Path $SourceRoot 'package/install.cmd') -Destination $Destination
+Copy-Item -LiteralPath (Join-Path $SourceRoot 'LICENSE') -Destination (Join-Path $Destination 'licenses/sgate-LICENSE.txt')
+& go -C $SourceRoot run ./tools/check-package $Destination
+if ($LASTEXITCODE -ne 0) { throw 'Unsafe release bundle.' }
+
+$Version = [regex]::Match((Get-Content -LiteralPath (Join-Path $SourceRoot 'internal/buildinfo/version.go') -Raw), '(?m)^const Version = "([0-9.]+)"').Groups[1].Value
+if (!$Version) { throw 'Cannot determine release version.' }
+$Name = "sgate-client-$Version-windows-$Architecture.zip"
+$Zip = Join-Path (Split-Path -Parent $Destination) $Name
+Compress-Archive -LiteralPath $Destination -DestinationPath $Zip -Force
+$Hash = (Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash.ToLowerInvariant()
+Set-Content -LiteralPath "$Zip.sha256" -Value "$Hash  $Name" -Encoding ASCII
+Write-Host "Built $Zip. Extract to a new directory and run install.cmd before first use."

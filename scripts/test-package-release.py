@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Check packaging preflight and failed builds without root access."""
+import hashlib
 import os
+import tarfile
 import pathlib
 import shutil
 import subprocess
@@ -26,6 +28,7 @@ class PackageReleaseTests(unittest.TestCase):
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"])
         self.env.pop("SUDO_USER", None)
         self.env.pop("SGATE_MESH_CA_DIR", None)
+        self.env.pop("SGATE_ALLOW_PRIVATE_CA", None)
 
     def command(self, name, body):
         path = self.bin / name
@@ -38,16 +41,44 @@ class PackageReleaseTests(unittest.TestCase):
             env=self.env, capture_output=True, text=True,
         )
 
-    def test_private_authority_requires_matching_ca_key(self):
-        authority = pathlib.Path(self.tmp.name) / "authority"
-        authority.mkdir()
-        shutil.copy2(ROOT / "samples/mesh-default/mesh-ca.pem", authority / "mesh-ca.pem")
-        shutil.copy2(ROOT / "samples/mesh-default/server-a.key", authority / "mesh-ca-private.key")
-        self.env["SGATE_MESH_CA_DIR"] = str(authority)
+    def test_private_authority_always_rejected(self):
+        self.env.update(SGATE_MESH_CA_DIR=str(self.root), SGATE_ALLOW_PRIVATE_CA="yes")
         result = self.run_package()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Private CA key does not match", result.stderr)
+        self.assertIn("Private CA packaging", result.stderr)
         self.assertFalse(self.output.exists())
+
+    @unittest.skipUnless(os.getenv("SGATE_TEST_RELEASE") == "1", "requires Go cross builds")
+    def test_release_matrix(self):
+        for platform in ("ubuntu", "macos"):
+            for arch in ("amd64", "arm64"):
+                with self.subTest(platform=platform, arch=arch):
+                    subprocess.run([str(ROOT / "package/package-release.sh"), platform, arch,
+                                    str(self.output)], check=True, env=self.env)
+                    archive, = self.output.glob(f"sgate-*-{platform}-{arch}.tar.gz")
+                    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+                    self.assertEqual(pathlib.Path(str(archive) + ".sha256").read_text().split(),
+                                     [digest, archive.name])
+                    with tarfile.open(archive) as tar:
+                        for member in tar:
+                            self.assertTrue(member.isfile() or member.isdir())
+                            self.assertNotRegex(member.name, r"(?i)\.(key|pem|token|p12|pfx)$")
+                            if member.isfile():
+                                self.assertFalse(b"-----BEGIN PRIVATE " + b"KEY-----" in
+                                                 tar.extractfile(member).read(), member.name)
+                    dest = self.output / f"extracted-{platform}-{arch}"
+                    dest.mkdir()
+                    subprocess.run(["tar", "-xzf", str(archive), "-C", str(dest)], check=True)
+                    subprocess.run(["go", "run", "./tools/check-package", str(dest)], cwd=ROOT, check=True)
+                    package, = dest.iterdir()
+                    prefix = dest / "install path"
+                    install = [str(package / "install.sh"), "all"]
+                    env = dict(self.env, PREFIX=str(prefix), DESTDIR="")
+                    subprocess.run(install, env=env, check=True)
+                    keys = [prefix / "conf" / k for k in ("sgate.key", "tls-key.pem", "mesh-default/server-a.key")]
+                    before = [k.read_bytes() for k in keys]
+                    subprocess.run(install, env=env, check=True)
+                    self.assertTrue(all(before) and before == [k.read_bytes() for k in keys])
 
     def test_old_go_fails_before_creating_output(self):
         self.command("go", "echo 'go version go1.18.1 linux/amd64'")

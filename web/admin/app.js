@@ -3159,7 +3159,7 @@ function vpnWizardFieldActive(key, throughStep = Infinity) {
 function renderVPNWizardOptionalSteps() {
   vpnWizard.optional = {};
   for (const [step, id, title, help] of [
-    [2, "mesh", "服务节点内网组网（可选）", "服务节点可通过虚拟内网 IP 互通，不改变服务器自身默认出网路由。配置本节点身份、独立地址段、VPN IP 及双向认证证书。成员表只配置身份和端点；远端地址通过签名通告自动学习，各节点地址段不可重叠。安装包证书仅供测试，正式部署请替换。"],
+    [2, "mesh", "服务节点内网组网（可选）", "服务节点可通过虚拟内网 IP 互通，不改变服务器自身默认出网路由。配置本节点身份、独立地址段、VPN IP 及双向认证证书。成员表只配置身份和端点；远端地址通过签名通告自动学习，各节点地址段不可重叠。默认测试证书仅供本机使用，正式部署请替换。"],
     [3, "p2p", "P2P NAT 穿透（可选）", "允许客户端互访并配置独立 QUIC 地址发现监听。客户端需选择 vpn-peer-mode = auto。没有本地 ICE 服务配置时，可通过 P2P 控制连接获取临时 TURN 凭据。可选配置 TURN，在无法直连时提供中继；P2P 失败仍自动回退原 VPN 服务端中转。"],
   ]) {
     const panel = $("vpn-wizard-" + id); panel.replaceChildren();

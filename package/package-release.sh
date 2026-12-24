@@ -25,27 +25,9 @@ output=${3:-"$root/dist"}
 version=$(sed -n 's/^const Version = "\([0-9][0-9.]*\)"$/\1/p' "$root/internal/buildinfo/version.go")
 [ -n "$version" ] || { printf '%s\n' 'Cannot determine the sgate release version.' >&2; exit 1; }
 name="sgate-$version-$platform-$arch"
-authority=${SGATE_MESH_CA_DIR:-}
-if [ -n "$authority" ]; then
-    # Explicitly selected private releases never replace public archives.
-    name="$name-private-mesh-ca"
-    command -v openssl >/dev/null 2>&1 || { printf '%s\n' 'OpenSSL is required to validate the private CA.' >&2; exit 1; }
-    [ -f "$authority/mesh-ca.pem" ] && [ ! -L "$authority/mesh-ca.pem" ] &&
-    [ -f "$authority/mesh-ca-private.key" ] && [ ! -L "$authority/mesh-ca-private.key" ] || {
-        printf '%s\n' 'Private CA directory requires mesh-ca.pem and mesh-ca-private.key (regular files).' >&2; exit 1;
-    }
-    ca_pub=$(openssl x509 -in "$authority/mesh-ca.pem" -pubkey -noout) || exit 1
-    key_pub=$(openssl pkey -in "$authority/mesh-ca-private.key" -pubout -passin pass: 2>/dev/null) || exit 1
-    [ "$ca_pub" = "$key_pub" ] || { printf '%s\n' 'Private CA key does not match its certificate.' >&2; exit 1; }
-    openssl x509 -in "$authority/mesh-ca.pem" -checkend 86400 -noout >/dev/null || exit 1
-    openssl x509 -in "$authority/mesh-ca.pem" -noout -text | grep -q 'CA:TRUE' || {
-        printf '%s\n' 'Signing certificate is not a CA.' >&2; exit 1;
-    }
-    if [ "${SGATE_ALLOW_PRIVATE_CA:-}" != yes ]; then
-        echo "Refusing to bundle a signing key without SGATE_ALLOW_PRIVATE_CA=yes" >&2
-        exit 1
-    fi
-    umask 077
+if [ -n "${SGATE_MESH_CA_DIR:-}${SGATE_ALLOW_PRIVATE_CA:-}" ]; then
+    echo "Private CA packaging is no longer supported. Keep signing keys on the issuer." >&2
+    exit 1
 fi
 
 # Fail before creating an output directory when the selected Go is too old.
@@ -87,7 +69,7 @@ GOOS=$goos GOARCH=$arch CGO_ENABLED=0 make -C "$root" client server \
 for file in LICENSE sgate-client.cf sgate-server.cf sgate-proxies.json \
     sgate-client-start.sh sgate-client-stop.sh sgate-server-start.sh sgate-server-stop.sh \
     client-alone.sh server-alone.sh \
-    scripts/install.sh scripts/test-vpn-linux.py sgate-server-reset-admin.sh sgate-client-reset-admin.sh docs/vpn.md docs/vpn-udp.md docs/vpn-mesh.md \
+    scripts/install.sh scripts/test-identities.sh scripts/test-vpn-linux.py sgate-server-reset-admin.sh sgate-client-reset-admin.sh docs/vpn.md docs/vpn-udp.md docs/vpn-mesh.md \
     web/admin/index.html web/admin/app.css web/admin/i18n.js web/admin/app.js \
     third_party/go-service/LICENSE third_party/gin-service/LICENSE \
     third_party/licenses/pion-dtls.LICENSE third_party/licenses/pion-logging.LICENSE third_party/licenses/pion-transport.LICENSE \
@@ -97,13 +79,6 @@ for file in LICENSE sgate-client.cf sgate-server.cf sgate-proxies.json \
     samples/test-tls/README.md samples/mesh-default/README.md; do
     cp "$root/$file" "$package/$file"
 done
-
-bash "$root/scripts/test-identities.sh" --release "$package"
-if [ -n "$authority" ]; then
-    mkdir -m 0700 "$package/samples/mesh-authority"
-    install -m 0644 "$authority/mesh-ca.pem" "$package/samples/mesh-authority/ca.pem"
-    install -m 0600 "$authority/mesh-ca-private.key" "$package/samples/mesh-authority/ca.key"
-fi
 
 cp "$root/package/install.sh" "$package/install.sh"
 chmod 0755 "$package/install.sh"
@@ -117,16 +92,11 @@ Run ./install.sh --help for role, directory and staging options (no sudo needed)
 Set PREFIX to override /opt/soft/sgate. Set DESTDIR for an offline staging install.
 The installer preserves existing configuration and keys, and never starts or restarts services.
 For a fresh installation, review conf/ before starting either service.
-The bundled certificate and private key are for testing.
+Bash and OpenSSL are required for local test identity generation at install time.
+Replace test credentials before production. Set SGATE_PASSWORD for both demo scripts.
 For foreground command-line tests after installation, run bin/server-alone.sh and bin/client-alone.sh in separate terminals.
 README
-if [ -n "$authority" ]; then
-    printf '%s\n' '' 'PRIVATE RELEASE: contains the shared mesh CA signing private key.' \
-        'Keep this archive confidential; every holder can issue trusted mesh identities.' \
-        'Server installation stores it in conf/mesh-authority/ca.key (0600).' \
-        'Generate a unique node certificate using the shared CA in the Web UI before enabling mesh.' >> "$package/README.txt"
-fi
-
+(cd "$root" && "$go_command" run ./tools/check-package "$package")
 COPYFILE_DISABLE=1 tar -czf "$stage/$name.tar.gz" -C "$stage" "$name"
 (
     cd "$stage"

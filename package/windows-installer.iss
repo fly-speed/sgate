@@ -33,9 +33,8 @@ Source: "..\cmd\sgate-control\assets\sgate-taiji.ico"; DestDir: "{app}\bin"; Des
 Source: "{#Bundle}\web\admin\*"; DestDir: "{app}\web\admin"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Bundle}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "{#Bundle}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
-Source: "..\LICENSE"; DestDir: "{app}\licenses"; DestName: "sgate-LICENSE.txt"; Flags: ignoreversion
 Source: "{#Bundle}\conf\sgate-client.cf"; DestDir: "{app}\conf"; Flags: onlyifdoesntexist uninsneveruninstall
-Source: "{#Bundle}\conf\tls-cert.pem"; DestDir: "{app}\conf"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#Bundle}\conf\sgate-proxies.json"; DestDir: "{app}\conf"; Flags: onlyifdoesntexist uninsneveruninstall
 
 [Icons]
 Name: "{commonprograms}\sgate Client"; Filename: "{app}\bin\sgate-control.exe"; WorkingDir: "{app}"; IconFilename: "{app}\bin\{#ShortcutIcon}"; AppUserModelID: "FlySpeed.Sgate.Client"

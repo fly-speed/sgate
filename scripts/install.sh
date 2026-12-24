@@ -1,6 +1,7 @@
 #!/bin/sh
 # 安装程序和部署文件，不启动服务，也不导入开发机上的管理员账号或会话。
 set -eu
+umask 077
 
 source_dir=$1
 binary_dir=$2
@@ -69,22 +70,15 @@ for name in $programs; do
 done
 for name in $configs $scripts LICENSE; do require_file "$source_dir/$name"; done
 for name in $sample_configs $sample_scripts README.md; do require_file "$source_dir/samples/$name"; done
-for name in tls-cert.pem tls-key.pem README.md; do require_file "$source_dir/samples/test-tls/$name"; done
+require_file "$source_dir/scripts/test-identities.sh"
+require_file "$source_dir/samples/test-tls/README.md"
+require_file "$source_dir/samples/mesh-default/README.md"
 require_file "$source_dir/docs/vpn.md"
 require_file "$source_dir/docs/vpn-udp.md"
 for name in pion-dtls pion-logging pion-transport; do require_file "$source_dir/third_party/licenses/$name.LICENSE"; done
 require_file "$source_dir/scripts/test-vpn-linux.py"
 for name in $assets; do require_file "$source_dir/web/admin/$name"; done
-if [ "$role" = server ] || [ "$role" = all ]; then
-    if [ -d "$source_dir/samples/mesh-authority" ]; then
-        for name in ca.pem ca.key; do
-            require_file "$source_dir/samples/mesh-authority/$name"
-            [ ! -L "$source_dir/samples/mesh-authority/$name" ] || { printf '%s\n' '拒绝安装符号链接 CA 文件。' >&2; exit 1; }
-        done
-    fi
-fi
-for name in $licenses; do require_file "$source_dir/third_party/$name/LICENSE"; done
-if [ ! -f "$source_dir/sgate.key" ] && ! [ -e "$destination/conf/sgate.key" ] && ! [ -L "$destination/conf/sgate.key" ]; then
+if ! [ -e "$destination/conf/sgate.key" ] && ! [ -L "$destination/conf/sgate.key" ]; then
     if [ ! -r /dev/urandom ]; then
         printf '%s\n' '无法读取随机源 /dev/urandom，请先准备 sgate.key。' >&2
         exit 1
@@ -111,6 +105,17 @@ replace_file() {
     mv -f "$stage/file" "$2"
 }
 
+# Generate in a private staging directory. Never import identities from the source tree.
+if [ ! -e "$destination/conf/tls-cert.pem" ] && [ ! -L "$destination/conf/tls-cert.pem" ] &&
+   [ ! -e "$destination/conf/tls-key.pem" ] && [ ! -L "$destination/conf/tls-key.pem" ]; then
+    bash "$source_dir/scripts/test-identities.sh" --install-tls "$stage"
+fi
+if [ ! -e "$destination/conf/mesh-default" ] && [ ! -L "$destination/conf/mesh-default" ]; then
+    mkdir -m 0700 "$stage/mesh-default"
+    bash "$source_dir/scripts/test-identities.sh" --install-mesh "$stage/mesh-default"
+    install -m 0644 "$source_dir/samples/mesh-default/README.md" "$stage/mesh-default/README.md"
+fi
+
 for name in $programs; do replace_file "$binary_dir/$name" "$destination/sbin/$name" 0755; done
 for name in $scripts; do replace_file "$source_dir/$name" "$destination/bin/$name" 0755; done
 for name in $sample_scripts; do replace_file "$source_dir/samples/$name" "$destination/samples/$name" 0755; done
@@ -120,26 +125,11 @@ replace_file "$source_dir/samples/test-tls/README.md" "$destination/samples/test
 if [ -e "$destination/conf/tls-cert.pem" ] || [ -L "$destination/conf/tls-cert.pem" ] || [ -e "$destination/conf/tls-key.pem" ] || [ -L "$destination/conf/tls-key.pem" ]; then
     printf '%s\n' '保留现有 conf/ 证书和私钥；未自动启用测试 TLS。'
 else
-    replace_file "$source_dir/samples/test-tls/tls-key.pem" "$destination/conf/tls-key.pem" 0600
-    replace_file "$source_dir/samples/test-tls/tls-cert.pem" "$destination/conf/tls-cert.pem" 0644
+    replace_file "$stage/tls-key.pem" "$destination/conf/tls-key.pem" 0600
+    replace_file "$stage/tls-cert.pem" "$destination/conf/tls-cert.pem" 0644
 fi
-# Install a coherent test mesh kit only on a fresh path; preserve customized files.
-if [ -d "$source_dir/samples/mesh-default" ] && [ ! -e "$destination/conf/mesh-default" ] && [ ! -L "$destination/conf/mesh-default" ]; then
-    ensure_directory conf/mesh-default 0700
-    for name in mesh-ca.pem server-a.pem server-b.pem server-c.pem README.md; do
-        replace_file "$source_dir/samples/mesh-default/$name" "$destination/conf/mesh-default/$name" 0644
-    done
-    for name in server-a.key server-b.key server-c.key; do
-        replace_file "$source_dir/samples/mesh-default/$name" "$destination/conf/mesh-default/$name" 0600
-    done
-fi
-# A private release may carry the operator's shared signing authority. Install
-# it for servers only, and preserve the complete existing directory on upgrade.
-if { [ "$role" = server ] || [ "$role" = all ]; } && [ -d "$source_dir/samples/mesh-authority" ] &&
-   [ ! -e "$destination/conf/mesh-authority" ] && [ ! -L "$destination/conf/mesh-authority" ]; then
-    ensure_directory conf/mesh-authority 0700
-    replace_file "$source_dir/samples/mesh-authority/ca.pem" "$destination/conf/mesh-authority/ca.pem" 0644
-    replace_file "$source_dir/samples/mesh-authority/ca.key" "$destination/conf/mesh-authority/ca.key" 0600
+if [ -d "$stage/mesh-default" ]; then
+    mv "$stage/mesh-default" "$destination/conf/mesh-default"
 fi
 # Integrated client/server builds also include VPN, so ship its guide and Linux verifier in every role.
 replace_file "$source_dir/docs/vpn.md" "$destination/docs/vpn.md" 0644
@@ -191,20 +181,6 @@ render_config() {
 # 专用示例不进入正式 conf/。两种配置都保留已有文件，以免覆盖手工修改的示例。
 install_config() {
     render_config "$source_dir/$1"
-    if [ "$1" = sgate-server.cf ] && [ -d "$source_dir/samples/mesh-authority" ]; then
-        # Fresh private installations trust the shared authority and require a
-        # unique generated identity instead of inheriting a public test key.
-        awk -v prefix="$prefix" '
-            /^[ \t]*vpn-mesh-(ca|cert|key)[ \t]*=/ { next }
-            /^[ \t]*}[ \t]*$/ {
-                print "    vpn-mesh-ca = \"" prefix "/conf/mesh-authority/ca.pem\""
-                print "    vpn-mesh-cert = \"\""
-                print "    vpn-mesh-key = \"\""
-            }
-            { print }
-        ' "$stage/config" > "$stage/private-config"
-        mv "$stage/private-config" "$stage/config"
-    fi
     replace_file "$stage/config" "$destination/$2.dist" 0600
     if [ -e "$destination/$2" ] || [ -L "$destination/$2" ]; then
         printf '保留现有配置：%s\n' "$destination/$2"
@@ -217,17 +193,13 @@ for name in $configs; do install_config "$name" "conf/$name"; done
 for name in $sample_configs; do install_config "samples/$name" "samples/$name"; done
 
 if [ ! -e "$destination/conf/sgate.key" ] && [ ! -L "$destination/conf/sgate.key" ]; then
-    if [ -f "$source_dir/sgate.key" ]; then
-        replace_file "$source_dir/sgate.key" "$destination/conf/sgate.key" 0600
-    else
-        # /dev/urandom 提供 32 字节随机密钥；先检查 od 成功，再转为程序接受的十六进制。
-        od -An -v -N32 -tx1 /dev/urandom > "$stage/random"
-        tr -d ' \n' < "$stage/random" > "$stage/key"
-        [ "$(wc -c < "$stage/key" | tr -d ' ')" = 64 ]
-        printf '\n' >> "$stage/key"
-        replace_file "$stage/key" "$destination/conf/sgate.key" 0600
-        printf '%s\n' '已生成 conf/sgate.key；部署两端时请使用同一份密钥。'
-    fi
+    # /dev/urandom 提供 32 字节随机密钥；先检查 od 成功，再转为程序接受的十六进制。
+    od -An -v -N32 -tx1 /dev/urandom > "$stage/random"
+    tr -d ' \n' < "$stage/random" > "$stage/key"
+    [ "$(wc -c < "$stage/key" | tr -d ' ')" = 64 ]
+    printf '\n' >> "$stage/key"
+    replace_file "$stage/key" "$destination/conf/sgate.key" 0600
+    printf '%s\n' '已生成 conf/sgate.key；部署两端时请使用同一份密钥。'
 fi
 
 printf '安装完成：%s\n配置：%s/conf（现有配置和密钥保留，新模板为 *.cf.dist）。\n' "$destination" "$prefix"

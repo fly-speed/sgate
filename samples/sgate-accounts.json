@@ -3,12 +3,12 @@
   "accounts": [
     {
       "username": "alice",
-      "password": "replace-with-a-unique-password-for-alice",
+      "password": "replace-with-your-password",
       "disabled": true
     },
     {
       "username": "bob",
-      "password": "replace-with-a-unique-password-for-bob",
+      "password": "replace-with-your-password",
       "disabled": true
     }
   ]

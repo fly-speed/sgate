@@ -19,8 +19,7 @@ class InstallTests(unittest.TestCase):
         self.target = self.dest / "opt/soft/sgate"
         names = ["Makefile", "LICENSE", "scripts/install.sh", "samples/README.md", "docs/vpn.md", "docs/vpn-udp.md", "scripts/test-vpn-linux.py"]
         names += ["third_party/licenses/" + name + ".LICENSE" for name in ["pion-dtls", "pion-logging", "pion-transport"]]
-        names += ["samples/test-tls/" + name for name in ["README.md", "tls-cert.pem", "tls-key.pem"]]
-        names += [str(p.relative_to(ROOT)) for p in (ROOT / "samples/mesh-default").iterdir() if p.is_file()]
+        names += ["scripts/test-identities.sh", "samples/test-tls/README.md", "samples/mesh-default/README.md"]
         names += [str(p.relative_to(ROOT)) for p in (ROOT / "web/admin").iterdir() if p.is_file()]
         names += [str(p.relative_to(ROOT)) for p in ROOT.glob("sgate-*.cf")]
         names += [str(p.relative_to(ROOT)) for p in ROOT.glob("sgate-*-*.sh")]
@@ -61,7 +60,7 @@ class InstallTests(unittest.TestCase):
         self.assertTrue((self.target / "conf/sgate.key").is_file())
         for node in ["server-a", "server-b", "server-c"]:
             key = self.target / "conf/mesh-default" / (node + ".key")
-            self.assertEqual(key.read_bytes(), (self.root / "samples/mesh-default" / (node + ".key")).read_bytes())
+            self.assertTrue(key.stat().st_size)
             self.assertEqual(key.stat().st_mode & 0o777, 0o600)
         self.assertTrue((self.target / "conf/mesh-default/mesh-ca.pem").is_file())
         self.assertFalse((self.target / "conf/mesh-default/mesh-ca.key").exists())
@@ -82,28 +81,27 @@ class InstallTests(unittest.TestCase):
             self.assertTrue((self.target / "conf/sgate-proxies.json").is_file())
             self.assertTrue((self.target / "conf/sgate-proxies.json.dist").is_file())
 
-    def test_private_mesh_authority_is_server_only_and_preserved(self):
-        authority = self.root / "samples/mesh-authority"
-        authority.mkdir()
-        (authority / "ca.pem").write_text("public CA")
-        (authority / "ca.key").write_text("private signing key")
-        self.install("install", "client")
-        installed = self.target / "conf/mesh-authority"
-        self.assertFalse(installed.exists())
-        self.install("install", "server")
-        self.assertEqual((installed / "ca.key").read_text(), "private signing key")
-        self.assertEqual((installed / "ca.key").stat().st_mode & 0o777, 0o600)
-        self.assertEqual(installed.stat().st_mode & 0o777, 0o700)
-        config = (self.target / "conf/sgate-server.cf").read_text()
-        self.assertIn('vpn-mesh-ca = "/opt/soft/sgate/conf/mesh-authority/ca.pem"', config)
-        self.assertIn('vpn-mesh-cert = ""', config)
-        self.assertIn('vpn-mesh-key = ""', config)
-        self.assertLess(config.index('vpn-mesh-ca ='), config.rfind('}'))
-        (installed / "ca.key").write_text("custom key")
-        (installed / "ca.pem").unlink()
-        self.install("install", "server")
-        self.assertEqual((installed / "ca.key").read_text(), "custom key")
-        self.assertFalse((installed / "ca.pem").exists())
+    def test_fresh_keys_ignore_local_secrets_and_survive_upgrade(self):
+        for name in ["sgate.key", "samples/mesh-authority/ca.key", "samples/test-tls/tls-key.pem"]:
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("do not redistribute")
+        paths = ["sgate.key", "tls-key.pem", "mesh-default/server-a.key"]
+        def identities():
+            conf = self.target / "conf"
+            self.assertFalse((conf / "mesh-authority").exists())
+            self.assertRegex((conf / "sgate.key").read_text().strip(), r"^[0-9a-f]{64}$")
+            for name in paths:
+                self.assertEqual((conf / name).stat().st_mode & 0o777, 0o600)
+                self.assertNotIn(b"do not redistribute", (conf / name).read_bytes())
+            return [(conf / name).read_bytes() for name in paths]
+        self.install("install")
+        first = identities()
+        self.install("install")
+        self.assertTrue(first == identities())
+        shutil.rmtree(self.dest)
+        self.install("install")
+        self.assertTrue(all(a != b for a, b in zip(first, identities())))
 
     def test_default_installs_both(self):
         self.install("install")
@@ -212,8 +210,8 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(cert.read_text(), "custom certificate awaiting its own key")
         self.assertFalse((directory / "tls-key.pem").exists())
 
-    def test_missing_test_tls_input_does_not_create_destination(self):
-        (self.root / "samples/test-tls/tls-key.pem").unlink()
+    def test_missing_identity_generator_does_not_create_destination(self):
+        (self.root / "scripts/test-identities.sh").unlink()
         self.install("install", "server", success=False)
         self.assertFalse(self.dest.exists())
 

@@ -3,7 +3,7 @@
   "accounts": [
     {
       "username": "alice",
-      "password": "replace-with-a-unique-password-for-alice",
+      "password": "replace-with-your-password",
       "disabled": true,
       "reverse_mappings": [
         {"listen": "127.0.0.1:10022", "target": "127.0.0.1:22"},

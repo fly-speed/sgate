@@ -44,6 +44,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed (exit code $LASTEXITCODE)." }
     New-Item -ItemType Directory -Force -Path $Destination | Out-Null
     Move-Item -LiteralPath (Join-Path $Workspace $InstallerName) -Destination (Join-Path $Destination $InstallerName) -Force
+    $Path = Join-Path $Destination $InstallerName
+    $Hash = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    Set-Content -LiteralPath "$Path.sha256" -Value "$Hash  $InstallerName" -Encoding ASCII
     Write-Host "Installer: $(Join-Path $Destination $InstallerName)"
 } finally {
     Remove-Item -LiteralPath $Workspace -Recurse -Force

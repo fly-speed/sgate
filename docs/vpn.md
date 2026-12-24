@@ -58,7 +58,7 @@ package\build-windows.bat -Architecture arm64 -Destination "D:\sgate builds\arm6
 
 双击 `package\build-windows.bat` 会按默认参数打包 AMD64。批处理会调用同目录下的 `build-windows.ps1`，并传递参数和退出码。
 
-脚本在 `dist/windows-client/` 生成客户端、独立控制 APP、管理页面、Windows 示例配置和 PowerShell 启动器，并下载固定版本 Wintun、校验官方 SHA256、附带驱动许可。已有配置和密钥保留；首次生成的本地随机密钥须替换成与服务器相同的共享密钥。构建需要联网获取 Go 依赖和 Wintun。
+脚本在 `dist/windows-client/` 生成客户端、独立控制 APP、管理页面、Windows 示例配置和 PowerShell 启动器，并下载固定版本 Wintun、校验官方 SHA256、附带驱动许可。构建目标必须为空，已有安装目录不可用作打包目录。上一级目录会生成 ZIP 和对应的 .sha256 文件。解压到仅当前用户可访问的独立目录，首次运行 `install.cmd` 生成本机密钥，重复运行保留原值。连接前导入配置包或配置与服务端匹配的密钥。构建需要联网获取 Go 依赖和 Wintun。
 
 编辑包内 `conf/sgate-client.cf`，设置代理 `server`、认证参数、VPN `vpn-server` 和 CA；也可先启动后通过 `http://127.0.0.1:9081/` 管理。启动器将工作目录设置为包内 `conf`，确保共享密钥相对路径一致：
 
@@ -736,7 +736,7 @@ macOS 自动创建新的 `utunN`，配置网关 `10.77.0.1` 和 VPN 子网路由
 
 全局 forwarding 的修改需要与其他共享网络服务协调，同一主机不要并行运行多个自动管理 forwarding 的 VPN 服务端。SIGKILL、断电等无法保证用户态恢复；如需排查，启动日志会记录本次 PF 锚点，PF 引用可由 `pfctl -s References` 查看；锚点移除后残留的连接状态由内核过期，不清空其他服务的状态。
 
-建议用另一台 Mac/Linux 或具有独立网络的虚拟机作为客户端连接此 Mac 的局域网地址；启用证书校验时，证书 SAN 须包含该地址或域名，自签名证书配置客户端 `vpn-tls-ca`。随包测试证书只覆盖回环地址，局域网测试应生成匹配证书。同一台 Mac 同时运行服务端和全隧道客户端会共享并冲突系统路由，不作为互联网端到端测试方式。
+建议用另一台 Mac/Linux 或具有独立网络的虚拟机作为客户端连接此 Mac 的局域网地址；启用证书校验时，证书 SAN 须包含该地址或域名，自签名证书配置客户端 `vpn-tls-ca`。本地测试证书只覆盖回环地址，局域网测试应生成匹配证书。同一台 Mac 同时运行服务端和全隧道客户端会共享并冲突系统路由，不作为互联网端到端测试方式。
 
 独立 CLI `sgate-vpn -role server` 也支持 macOS，使用相同自动网络逻辑；其配置项使用 `egress-interface` 等未加 `vpn-` 前缀的名称。
 
@@ -760,7 +760,7 @@ dns-service = Wi-Fi
 block-ipv6 = true
 ```
 
-两端使用相同的 32 字节密钥（sgate 的 64 位十六进制文本格式）。证书主机名必须匹配 `server`；自签名证书通过 `tls-ca` 显式信任，不提供跳过校验选项。随包测试证书只覆盖 localhost/127.0.0.1/::1，不能直接用于美国服务器域名。
+两端使用相同的 32 字节密钥（sgate 的 64 位十六进制文本格式）。证书主机名必须匹配 `server`；自签名证书通过 `tls-ca` 显式信任，不提供跳过校验选项。本地测试证书只覆盖 localhost/127.0.0.1/::1，不能直接用于美国服务器域名。
 
 ```sh
 sudo /opt/soft/sgate/sbin/sgate-vpn -config /opt/soft/sgate/conf/sgate-vpn-client.conf

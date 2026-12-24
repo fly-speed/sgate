@@ -42,7 +42,7 @@ PREFIX="$HOME/.local/sgate" ./install.sh all
 
 macOS 使用 `shasum -a 256 -c "$pkg.tar.gz.sha256"` 校验。只装一端可将 `all` 换成 `client` 或 `server`。系统级安装用 `sudo ./install.sh`，默认目录为 `/opt/soft/sgate`。安装脚本保留已有配置和密钥，不会自动启动或重启进程。
 
-**Windows** 用户可从开始菜单打开 **sgate Client**，或在便携包中运行 `bin\sgate-control.exe`。使用 VPN 需要管理员权限。项目的 Windows 打包脚本会把对应架构的 `wintun.dll` 放在客户端程序旁。[Windows 客户端指南](docs/vpn.md#windows-客户端)
+**Windows** 用户可从开始菜单打开 **sgate Client**，或将便携包解压到个人目录，首次先运行 `install.cmd`，再运行 `bin\sgate-control.exe`。使用 VPN 需要管理员权限。项目的 Windows 打包脚本会把对应架构的 `wintun.dll` 放在客户端程序旁。[Windows 客户端指南](docs/vpn.md#windows-客户端)
 
 > **首次启动前**，检查 `conf/sgate-server.cf` 中的 `app_cpu_affinity` 和 `app_timer_slack_us`。2.0.1 模板启用了 Linux 专用设置。macOS 请分别设为 `-1` 和 `0`。Linux 上没有可用的逻辑 CPU 2 时，也应将 CPU 绑定设为 `-1`。检查管理端口的监听范围，模板中的 `0.0.0.0` 会监听所有 IPv4 接口。
 
@@ -164,7 +164,7 @@ flowchart LR
 
 智能路由根据往返延迟和发送队列积压评估每一跳。QUIC 链路还会参考传输层判丢率和估算的可用带宽。持续的质量变化需经多次采样确认，以减少频繁换路。断链时可直接撤销失效路径。
 
-组网证书用于节点互认，与客户端连接 VPN 时校验的服务端证书用途不同。生产部署应替换随包测试证书，将 CA 签名私钥保留在签发端。[组网配置与认证](docs/vpn-mesh.md)
+组网证书用于节点互认，与客户端连接 VPN 时校验的服务端证书用途不同。生产部署应替换本机测试证书，将 CA 签名私钥保留在签发端。[组网配置与认证](docs/vpn-mesh.md)
 
 ## 端口与排查
 
@@ -184,6 +184,10 @@ TURN 还需配置对外可达的 IP 并放行中继端口范围。QUIC 与原生
 - **能 ping，但服务不可用** — 检查应用绑定地址、目标端口和主机防火墙。Linux 服务节点可按来源节点和端口配置「允许 VPN 内网访问本机服务」。
 - **直连速度不稳定** — 先确认拓扑是否绕行，再对照链路丢包、队列和协议。不同网络下 QUIC 与 TCP 的表现可能不同。
 
+## 安装密钥与升级
+
+发布包不携带私钥、共享密钥或统一 CA 签名密钥。Unix 首次安装需要 Bash 与 OpenSSL，在本机生成测试身份。Windows 安装器和便携包的 `install.cmd` 在本机生成共享密钥。不同安装不会自动互信，请通过客户端配置包或安全渠道配置匹配的凭据。升级保留旧密钥，曾随旧包分发的密钥应主动更换。[安全打包与验证](docs/secret-checks.md)
+
 ## 源码构建与文档
 
 需要 Go 1.24 或更新版本及 Make。在仓库根目录运行以下命令。
@@ -193,7 +197,7 @@ make build
 make test
 ```
 
-首次通过 Make 构建或测试时，Bash 和 OpenSSL 会在本地生成测试证书及私钥。直接运行 Go 测试前请先执行 `make test-identities`。不同工作区的测试证书不互信，正式部署请替换安装包中的测试凭据。
+首次通过 Make 构建或测试时，Bash 和 OpenSSL 会在本地生成测试证书及私钥。直接运行 Go 测试前请先执行 `make test-identities`。不同工作区的测试证书不互信，正式部署请替换本机生成的测试凭据。
 
 `make build` 在 `bin/` 生成 `sgate-client`、`sgate-server` 和独立工具 `sgate-vpn`。内置 VPN 已包含在客户端和服务端中。竞态测试需要 C 编译器。可用 `sudo make install` 安装已构建程序。
 

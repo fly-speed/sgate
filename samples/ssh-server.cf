@@ -89,13 +89,13 @@ service ssh-server {
     # Shared key file for both endpoints; retain the existing path.
     key-file = "/opt/soft/sgate/conf/sgate.key"
     # Connection authentication password; must match on both endpoints. Retain the existing value.
-    password = "!QAZXSW@.$%^^&"
+    password = "replace-with-your-password"
 
     # TLS certificates and trust
     # HTTPS certificate PEM file; retain the existing path and set together with tls-key.
-    tls-cert = "/opt/soft/nginx/conf/webcool.cn_ecc/fullchain.cer"
+    tls-cert = ""
     # HTTPS certificate private key PEM file; retain the existing path.
-    tls-key = "/opt/soft/nginx/conf/webcool.cn_ecc/webcool.cn.key"
+    tls-key = ""
 
     # Reconnection and session retention
     # Disconnected session retention; default: 2 minutes. Await reconnect, then release old connections and buffers on expiry.

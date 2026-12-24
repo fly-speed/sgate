@@ -22,5 +22,5 @@ exec "$binary" -alone \
     -target 127.0.0.1:8080 \
     -allowed-targets 127.0.0.1:8080 \
     -key-file "${SGATE_KEY_FILE:-$key_file}" \
-    -password "${SGATE_PASSWORD:-sgate-test-password}" \
+    -password "${SGATE_PASSWORD:?Set SGATE_PASSWORD for the local demo}" \
     "$@"

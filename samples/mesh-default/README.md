@@ -1,5 +1,5 @@
 # 本地测试组网证书
 
-运行 `make test-identities` 在本地生成测试 CA 证书和 server-a、server-b、server-c 的证书及私钥。构建服务端和执行 make test 也会自动生成。不同工作区的测试 CA 不互信。测试私钥会随测试安装包分发，正式部署请替换为独立签发的节点证书和私钥。
+Unix 首次安装在本机生成测试 CA 和 server-a、server-b、server-c 的证书与私钥。签名私钥仅在生成期间使用。已有组网目录将完整保留。独立安装的测试 CA 不互信，正式部署时请使用组织 CA 和各节点独立签发的证书。源码测试使用 `make test-identities`。
 
-Run `make test-identities` before direct Go tests. Server builds and make test generate these fixtures automatically. Separate checkouts have independent test CAs. Packaged test keys must never be used in production.
+Unix installations generate local test identities and discard the temporary CA signing key. Existing identities are preserved. Separate installations have independent CAs. Use your own CA and unique node credentials in production. Run `make test-identities` for source tests.

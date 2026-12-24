@@ -68,13 +68,12 @@ EOF
     done
 }
 root=$PWD
-# Always issue disposable identities in the empty release staging tree.
-if [[ ${1:-} == --release ]]; then
-    cd "$2"
-    generate samples/test-tls tls
-    generate samples/mesh-default mesh-ca server-a server-b server-c
-    exit 0
-fi
+case ${1:-} in
+    --install-tls) generate "$2" tls; exit 0 ;;
+    --install-mesh) generate "$2" mesh-ca server-a server-b server-c; exit 0 ;;
+    '') ;;
+    *) echo "Unknown identity generation mode" >&2; exit 2 ;;
+esac
 generate samples/test-tls tls
 generate . tls
 generate samples/mesh-default mesh-ca server-a server-b server-c

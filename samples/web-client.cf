@@ -90,7 +90,7 @@ service web-client {
     # Shared key file for both endpoints; retain the existing path.
     key-file = "/opt/soft/sgate/conf/sgate.key"
     # Connection authentication password; must match the server. The original Web configuration is empty; fill it before deployment or use -password.
-    password = ""
+    password = "replace-with-your-password"
 
     # TLS certificates and trust
     # Additional trusted CA PEM file; empty uses system trust. WSS certificates are still verified.
