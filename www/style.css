@@ -290,3 +290,16 @@ html[lang=en] .tabs button{padding-inline:12px}
   header .brand img{width:22px}
   header a[href="#contact"]{display:none}
 }
+
+/* Release downloads */
+.builds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:24px 0 12px}
+.build{background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px 16px 8px;text-align:left}
+.build strong{display:block;font-size:20px}
+.build small{display:block;color:var(--muted);margin:2px 0 14px;font-size:13px}
+.build-row{display:flex;align-items:center;justify-content:space-between;gap:6px;border-top:1px solid var(--line);font-size:14px}
+.build-row a{padding:12px 0;color:var(--violet);font-weight:600}
+.build-row a:hover{text-decoration:underline}
+.build-row .checksum{font:13px monospace;color:var(--muted)}
+#verify{margin-top:26px}
+@media(max-width:1060px){.guide .builds{grid-template-columns:1fr}}
+@media(max-width:850px){.builds{grid-template-columns:1fr}}

@@ -2,7 +2,7 @@
 
 **TCP port forwarding · IPv4 VPN · Multi-site server mesh**
 
-[简体中文](README.md) · [Website](https://sgate.cc/) · [Releases](https://github.com/fly-speed/sgate/releases) · [GitHub](https://github.com/fly-speed/sgate) · [Issues](https://github.com/fly-speed/sgate/issues) · [Apache-2.0](LICENSE)
+[简体中文](README.md) · [Website](https://sgate.cc/) · [Releases](https://github.com/fly-speed/sgate/releases/tag/v2.0.1) · [GitHub](https://github.com/fly-speed/sgate) · [Issues](https://github.com/fly-speed/sgate/issues) · [Apache-2.0](LICENSE)
 
 sgate is an open-source networking toolkit written in Go. Use it to reach a development machine in the office, connect remote teammates by VPN IP, or link servers across cloud providers into a routed IPv4 network. Both the client and the server include a web console.
 
@@ -14,35 +14,59 @@ sgate is an open-source networking toolkit written in Go. Use it to reach a deve
 
 Run `sgate-client` and `sgate-server` in proxy-only mode, with both proxy and VPN enabled, or in VPN-only mode. The corresponding `vpn-mode` values are `disabled`, `both`, and `only`. Fresh installations start with VPN disabled. The mesh is an optional feature of the VPN server.
 
-## Installation
+## Download and install v2.0.1
 
-| Platform | Client | Server | Distribution |
+Choose your operating system and processor. Save the archive and the SHA256 file from the same row in one folder. Verify the checksum before extracting.
+
+| Platform | Architecture | Package | Checksum |
 | --- | --- | --- | --- |
-| Linux / Ubuntu, macOS | Yes | Yes | tar.gz archive or source build |
-| Windows | Yes | — | Installer or portable bundle with a desktop control panel |
+| Ubuntu · Client and server | Intel / AMD x64 | [amd64.tar.gz](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-amd64.tar.gz) | [SHA256](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-amd64.tar.gz.sha256) |
+| Ubuntu · Client and server | ARM64 | [arm64.tar.gz](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-arm64.tar.gz) | [SHA256](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-arm64.tar.gz.sha256) |
+| macOS · Client and server | Intel Mac | [amd64.tar.gz](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-amd64.tar.gz) | [SHA256](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-amd64.tar.gz.sha256) |
+| macOS · Client and server | Apple Silicon | [arm64.tar.gz](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-arm64.tar.gz) | [SHA256](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-arm64.tar.gz.sha256) |
+| Windows · Client only | Intel / AMD x64 | [amd64.zip](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-amd64.zip) | [SHA256](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-amd64.zip.sha256) |
+| Windows · Client only | ARM64 | [arm64.zip](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-arm64.zip) | [SHA256](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-arm64.zip.sha256) |
 
-If you already have the archive and checksum, run the installation commands in their directory. To build both files from GitHub, install Git, Go 1.24 or later, Make, Bash and OpenSSL.
+[SHA256SUMS](https://github.com/fly-speed/sgate/releases/download/v2.0.1/SHA256SUMS) · [Release notes](https://github.com/fly-speed/sgate/releases/tag/v2.0.1) · [Installation and first sign-in](https://sgate.cc/docs.en.html#install)
+
+Run these commands in the download folder with Bash and OpenSSL installed. The examples use Ubuntu x64 and Apple Silicon. For other architectures, change the filename on the first line.
+
+**Ubuntu**
 
 ```sh
-git clone https://github.com/fly-speed/sgate.git
-cd sgate
-./package/package-release.sh ubuntu amd64
-cd dist
+file=sgate-2.0.1-ubuntu-amd64.tar.gz
+sha256sum -c "$file.sha256" &&
+  tar -xzf "$file" &&
+  cd "${file%.tar.gz}" &&
+  PREFIX="$HOME/.local/sgate" ./install.sh all
 ```
 
-This example uses **2.0.1 for Ubuntu amd64**. For Apple Silicon or Intel Macs, replace `ubuntu amd64` with `macos arm64` or `macos amd64` respectively and adjust the package name below.
+**macOS**
 
 ```sh
-pkg=sgate-2.0.1-ubuntu-amd64
-sha256sum -c "$pkg.tar.gz.sha256"
-tar -xzf "$pkg.tar.gz"
-cd "$pkg"
-PREFIX="$HOME/.local/sgate" ./install.sh all
+file=sgate-2.0.1-macos-arm64.tar.gz
+shasum -a 256 -c "$file.sha256" &&
+  tar -xzf "$file" &&
+  cd "${file%.tar.gz}" &&
+  PREFIX="$HOME/.local/sgate" ./install.sh all
 ```
 
-On macOS, verify the archive with `shasum -a 256 -c "$pkg.tar.gz.sha256"`. Replace `all` with `client` or `server` to install just one role. For a system installation, run `sudo ./install.sh`. The default location is `/opt/soft/sgate`. The installer preserves existing configuration and keys and leaves starting or restarting processes to you.
+These commands install both roles under `~/.local/sgate`. Replace `all` with `client` or `server` for one role. For a system installation, replace the last line with `sudo ./install.sh all` to use `/opt/soft/sgate`. Installation generates keys locally. Upgrades preserve existing settings and keys. Start the programs manually.
 
-**Windows** users can open **sgate Client** from the Start menu or extract the portable bundle to a private directory, run `install.cmd` once, then open `bin\sgate-control.exe`. VPN operation requires administrator privileges. The Windows build script bundles the matching `wintun.dll` alongside the client executable. [Windows guide in Chinese](docs/vpn.md#windows-客户端)
+**Windows**
+
+Open PowerShell in the download folder. On ARM64 devices, change `amd64` to `arm64` in the filename. If verification fails, stop and download again.
+
+```powershell
+$file = "sgate-client-2.0.1-windows-amd64.zip"
+$expected = ((Get-Content "$file.sha256" -Raw) -split '\s+')[0]
+if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) {
+    throw "SHA256 mismatch"
+}
+"SHA256 OK"
+```
+
+After `SHA256 OK`, extract the ZIP into a new private folder. Open the extracted client folder, run `install.cmd` once to initialize the local key, then launch `bin\sgate-control.exe`. VPN access requires administrator privileges. Keep `wintun.dll` beside the executable. Import a server profile or configure matching credentials in the web console.
 
 > **Before starting the server**, check `app_cpu_affinity` and `app_timer_slack_us` in `conf/sgate-server.cf`. The 2.0.1 template enables Linux-specific settings. On macOS, set them to `-1` and `0`, respectively. On Linux, use `-1` for CPU affinity if logical CPU 2 is unavailable. Check the management listeners as well. The address `0.0.0.0` binds to all IPv4 interfaces.
 
@@ -190,12 +214,16 @@ Release archives exclude private keys, shared secrets and CA signing keys. Unix 
 
 ## Build and documentation
 
-Use Go 1.24 or later and Make. From the repository root, run the following commands.
+Use Go 1.24 or later and Make. To build from source, run the following commands.
 
 ```sh
+git clone https://github.com/fly-speed/sgate.git
+cd sgate
 make build
 make test
 ```
+
+To package the current source for Ubuntu x64, run `./package/package-release.sh ubuntu amd64` and use the matching checksum generated in `dist/`.
 
 The first Make build or test uses Bash and OpenSSL to generate local test certificates and keys. Run `make test-identities` before direct Go tests. Separate checkouts have independent test identities. Replace local test credentials before production use.
 

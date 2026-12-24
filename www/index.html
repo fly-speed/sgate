@@ -65,6 +65,7 @@
         "Windows"
       ],
       "softwareVersion": "2.0.1",
+      "downloadUrl": "https://github.com/fly-speed/sgate/releases/tag/v2.0.1",
       "sameAs": "https://github.com/fly-speed/sgate",
       "license": "https://github.com/fly-speed/sgate/blob/main/LICENSE",
       "screenshot": "https://sgate.cc/sgate-client-overview.png"
@@ -73,7 +74,7 @@
 }
 </script>
 <link rel="icon" href="logo.svg">
-<link rel="stylesheet" href="style.css?v=2.0.1">
+<link rel="stylesheet" href="style.css?v=2.0.1-downloads">
 <script defer src="language.js?v=2.0.1"></script>
 <script defer src="copy.js?v=2.0.1"></script>
 <script defer src="site.js?v=2.0.1"></script>
@@ -88,7 +89,7 @@
 </svg>
 <header><div class="wrap bar">
 <a class="brand" href="#home"><img src="logo.svg" alt="">sgate</a>
-<nav id="nav"><a href="#home" class="active">首页</a><a href="#features">核心特性</a><a href="#paths">工作原理</a><a href="#topology">组网拓扑</a><a href="#mesh">多云案例</a><a href="#admin">管理界面</a><a href="#start">快速开始</a><a href="docs.html">文档</a><a href="about.html">关于</a></nav>
+<nav id="nav"><a href="#home" class="active">首页</a><a href="#features">核心特性</a><a href="#paths">工作原理</a><a href="#topology">组网拓扑</a><a href="#mesh">多云案例</a><a href="#admin">管理界面</a><a href="#start">下载</a><a href="docs.html">文档</a><a href="about.html">关于</a></nav>
 <a class="language" href="index.en.html" lang="en" hreflang="en">English</a>
 <a class="button repo" aria-label="GitHub" href="https://github.com/fly-speed/sgate"><svg><use href="#github"/></svg>GitHub<svg class="small"><use href="#out"/></svg></a>
 <button id="menu" aria-label="导航菜单" aria-controls="nav" aria-expanded="false"><svg><path d="M1 4h18M1 10h18M1 16h18"/></svg></button>
@@ -99,7 +100,7 @@
 <a class="version" href="#start"><i></i>sgate v2.0.1 <span>开源 · Apache-2.0</span> ›</a>
 <h1>TCP 代理与 VPN<br><em>跨地域多云组网</em></h1>
 <p>用本地端口访问远端数据库，让同事通过 VPN IP 直连，或把不同云上的服务节点连成一个内网。用浏览器管理接入权限，查看流量和每一跳的实际路径。</p>
-<div class="actions"><a class="button primary" href="#start">快速开始<svg><use href="#arrow"/></svg></a><a class="button" href="docs.html"><svg><use href="#book"/></svg>查看文档</a></div>
+<div class="actions"><a class="button primary" href="#start">下载<svg><use href="#arrow"/></svg></a><a class="button" href="docs.html"><svg><use href="#book"/></svg>查看文档</a></div>
 <div class="platforms"><span>客户端支持</span>
 <b><svg viewBox="0 0 24 24"><path d="M17.4 12.6c0-2.6 2.2-4 2.3-4.1-1.3-1.9-3.3-2.2-4-2.2-1.7-.2-3.3 1-4.1 1-.9 0-2.2-1-3.6-1C6.2 6.4 4.5 7.4 3.5 9c-2 3.4-.5 8.5 1.4 11.3 1 1.4 2 2.8 3.5 2.7 1.4 0 2-1 3.8-1s2.3 1 3.9 1c1.6 0 2.6-1.4 3.5-2.8a12 12 0 0 0 1.6-3.3c-.1 0-3.8-1.4-3.8-4.3M15.7 4.5A5.4 5.4 0 0 0 17 .5a5.6 5.6 0 0 0-3.6 1.9A5.1 5.1 0 0 0 12 6.1a4.6 4.6 0 0 0 3.7-1.6"/></svg>macOS</b>
 <b><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 1C6 1 8 8 6 10L2 18l-1 3 7 2 2-2h4l2 2 7-2-1-3-4-8C16 8 18 1 12 1M9 7a1 1.6 0 1 1 2 0 1 1.6 0 1 1-2 0m4 0a1 1.6 0 1 1 2 0 1 1.6 0 1 1-2 0M9 9l3-1 3 1-3 2zm0 2q3 3 6 0l2 6q-5 6-10 0Z"/></svg>Linux</b>
@@ -203,15 +204,19 @@
 <a id="preview" href="sgate-client-overview.png?v=2.0.1" target="_blank" rel="noopener"><img loading="lazy" width="2160" height="1575" src="sgate-client-overview.png?v=2.0.1" alt="客户端实时概览，点击查看原图"></a><p class="caption">sgate v2.0.1 · 本地代理流量演示。点击截图查看原图。</p>
 </div></section>
 <section id="start"><div class="wrap">
-<h2>快速开始 · 本机 TCP 代理</h2><p>从 GitHub 构建安装包，或使用已有安装包直接进入第 2 步。</p>
+<h2>下载 sgate v2.0.1</h2><p>按系统和处理器选择安装包，同时下载同一行的 SHA256 文件。将两个文件保存在同一目录，校验通过后再解压。</p>
 <div class="steps">
-<h3>01　从源码打包</h3><p>以 Ubuntu amd64 为例。请先安装 Git、Go 1.24 或更高版本、Make、Bash 和 OpenSSL。安装包和校验文件会写入 <code>dist/</code>。</p>
-<pre><code>git clone https://github.com/fly-speed/sgate.git
-cd sgate
-./package/package-release.sh ubuntu amd64</code></pre>
-<h3>02　安装与配置</h3><p>按<a href="docs.html#install">安装指南</a>核对校验值、安装程序，配置两端匹配的凭据与共享密钥，并通过各自的 Web 管理界面初始化管理员。</p>
-<h3>03　验证代理</h3><p>按<a href="docs.html#proxy">TCP 代理示例</a>启动本地测试服务、添加端口映射并验证响应，再按需配置 VPN 接入或多站点组网。</p>
-<div class="links"><a href="docs.html#install">安装与部署 →</a><a href="docs.html#vpn">VPN 配置 →</a><a href="docs.html#faq">常见问题 →</a></div>
+<div class="builds">
+<div class="build"><strong>Ubuntu</strong><small>客户端与服务端 · .tar.gz</small><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-amd64.tar.gz" aria-label="Ubuntu Intel / AMD x64 tar.gz">Intel / AMD x64 ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-amd64.tar.gz.sha256" aria-label="Ubuntu Intel / AMD x64 SHA256">SHA256</a></div><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-arm64.tar.gz" aria-label="Ubuntu ARM64 tar.gz">ARM64 ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-arm64.tar.gz.sha256" aria-label="Ubuntu ARM64 SHA256">SHA256</a></div></div>
+<div class="build"><strong>macOS</strong><small>客户端与服务端 · .tar.gz</small><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-amd64.tar.gz" aria-label="macOS Intel Mac tar.gz">Intel Mac ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-amd64.tar.gz.sha256" aria-label="macOS Intel Mac SHA256">SHA256</a></div><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-arm64.tar.gz" aria-label="macOS Apple Silicon tar.gz">Apple Silicon ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-arm64.tar.gz.sha256" aria-label="macOS Apple Silicon SHA256">SHA256</a></div></div>
+<div class="build"><strong>Windows</strong><small>仅客户端 · .zip</small><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-amd64.zip" aria-label="Windows Intel / AMD x64 zip">Intel / AMD x64 ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-amd64.zip.sha256" aria-label="Windows Intel / AMD x64 SHA256">SHA256</a></div><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-arm64.zip" aria-label="Windows ARM64 zip">ARM64 ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-arm64.zip.sha256" aria-label="Windows ARM64 SHA256">SHA256</a></div></div>
+</div>
+<div class="links"><a href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/SHA256SUMS">全部 SHA256 校验值 · SHA256SUMS</a><a href="https://github.com/fly-speed/sgate/releases/tag/v2.0.1">发行说明 ↗</a></div>
+<h3>校验与安装</h3>
+<p>Ubuntu 使用 <code>sha256sum -c</code>，macOS 使用 <code>shasum -a 256 -c</code> 校验，解压后进入安装目录运行 <code>PREFIX="$HOME/.local/sgate" ./install.sh all</code>。Windows 使用 PowerShell 校验后解压，首次运行 <code>install.cmd</code>，再打开 <code>bin/sgate-control.exe</code>。</p>
+<div class="links"><a href="docs.html#verify">查看各平台校验与安装命令 →</a></div>
+<h3>验证代理</h3><p>按<a href="docs.html#proxy">TCP 代理示例</a>启动本地测试服务、添加端口映射并验证响应，再按需配置 VPN 接入或多站点组网。</p>
+<div class="links"><a href="docs.html#source">源码打包 →</a><a href="docs.html#vpn">VPN 配置 →</a><a href="docs.html#faq">常见问题 →</a></div>
 </div></div></section>
 </main>
 <footer><div class="wrap bar"><a class="brand" href="#home"><img src="logo.svg" alt="">sgate</a><a href="about.html#contact">联系我们</a><a href="https://github.com/fly-speed/sgate/blob/main/LICENSE">Apache-2.0</a></div></footer>

@@ -2,7 +2,7 @@
 
 **TCP 端口代理 · IPv4 VPN · 跨地域服务节点组网**
 
-[English](README.en.md) · [官网](https://sgate.cc/) · [发行版](https://github.com/fly-speed/sgate/releases) · [GitHub](https://github.com/fly-speed/sgate) · [Issues](https://github.com/fly-speed/sgate/issues) · [Apache-2.0](LICENSE)
+[English](README.en.md) · [官网](https://sgate.cc/) · [发行版](https://github.com/fly-speed/sgate/releases/tag/v2.0.1) · [GitHub](https://github.com/fly-speed/sgate) · [Issues](https://github.com/fly-speed/sgate/issues) · [Apache-2.0](LICENSE)
 
 sgate 是一套用 Go 编写的开源网络工具。你可以用它访问办公室里的一台开发机，让远程同事通过 VPN IP 互访，或把分布在不同云上的服务节点连成一个可路由的 IPv4 内网。客户端和服务端均提供 Web 管理界面。
 
@@ -14,35 +14,59 @@ sgate 是一套用 Go 编写的开源网络工具。你可以用它访问办公�
 
 `sgate-client` 和 `sgate-server` 可以单独运行代理、同时运行代理与 VPN，或只运行 VPN。对应的 `vpn-mode` 分别是 `disabled`、`both`、`only`。新安装默认关闭 VPN。服务节点组网是服务端 VPN 的可选功能。
 
-## 安装
+## 下载与安装 v2.0.1
 
-| 平台 | 客户端 | 服务端 | 安装方式 |
+按系统和处理器选择安装包，同时下载同一行的 SHA256 文件。将两个文件保存在同一目录，校验通过后再解压。
+
+| 平台 | 架构 | 安装包 | 校验文件 |
 | --- | --- | --- | --- |
-| Linux / Ubuntu、macOS | 支持 | 支持 | tar.gz 安装包或源码构建 |
-| Windows | 支持 | — | 安装程序或便携包，含桌面控制窗口 |
+| Ubuntu · 客户端与服务端 | Intel / AMD x64 | [amd64.tar.gz](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-amd64.tar.gz) | [SHA256](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-amd64.tar.gz.sha256) |
+| Ubuntu · 客户端与服务端 | ARM64 | [arm64.tar.gz](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-arm64.tar.gz) | [SHA256](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-arm64.tar.gz.sha256) |
+| macOS · 客户端与服务端 | Intel Mac | [amd64.tar.gz](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-amd64.tar.gz) | [SHA256](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-amd64.tar.gz.sha256) |
+| macOS · 客户端与服务端 | Apple Silicon | [arm64.tar.gz](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-arm64.tar.gz) | [SHA256](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-arm64.tar.gz.sha256) |
+| Windows · 仅客户端 | Intel / AMD x64 | [amd64.zip](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-amd64.zip) | [SHA256](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-amd64.zip.sha256) |
+| Windows · 仅客户端 | ARM64 | [arm64.zip](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-arm64.zip) | [SHA256](https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-arm64.zip.sha256) |
 
-如果已有安装包和校验文件，请在它们所在的目录执行下方安装命令。也可以从 GitHub 克隆源码，自行生成这两个文件。需要 Git、Go 1.24 或更高版本、Make、Bash 和 OpenSSL。
+[SHA256SUMS](https://github.com/fly-speed/sgate/releases/download/v2.0.1/SHA256SUMS) · [发行说明](https://github.com/fly-speed/sgate/releases/tag/v2.0.1) · [安装与首次登录](https://sgate.cc/docs.html#install)
+
+在下载目录运行以下命令。示例使用 Ubuntu x64 或 Apple Silicon，其他架构请把第一行改为实际文件名。安装需要 Bash 和 OpenSSL。
+
+**Ubuntu**
 
 ```sh
-git clone https://github.com/fly-speed/sgate.git
-cd sgate
-./package/package-release.sh ubuntu amd64
-cd dist
+file=sgate-2.0.1-ubuntu-amd64.tar.gz
+sha256sum -c "$file.sha256" &&
+  tar -xzf "$file" &&
+  cd "${file%.tar.gz}" &&
+  PREFIX="$HOME/.local/sgate" ./install.sh all
 ```
 
-以下以 **2.0.1、Ubuntu amd64** 为例。在 Apple Silicon 或 Intel Mac 上打包时，将 `ubuntu amd64` 分别改为 `macos arm64` 或 `macos amd64`，并相应修改下方包名。
+**macOS**
 
 ```sh
-pkg=sgate-2.0.1-ubuntu-amd64
-sha256sum -c "$pkg.tar.gz.sha256"
-tar -xzf "$pkg.tar.gz"
-cd "$pkg"
-PREFIX="$HOME/.local/sgate" ./install.sh all
+file=sgate-2.0.1-macos-arm64.tar.gz
+shasum -a 256 -c "$file.sha256" &&
+  tar -xzf "$file" &&
+  cd "${file%.tar.gz}" &&
+  PREFIX="$HOME/.local/sgate" ./install.sh all
 ```
 
-macOS 使用 `shasum -a 256 -c "$pkg.tar.gz.sha256"` 校验。只装一端可将 `all` 换成 `client` 或 `server`。系统级安装用 `sudo ./install.sh`，默认目录为 `/opt/soft/sgate`。安装脚本保留已有配置和密钥，不会自动启动或重启进程。
+默认在 `~/.local/sgate` 安装两端。只装一端时，将 `all` 改成 `client` 或 `server`。系统级安装可把最后一行换成 `sudo ./install.sh all`，默认路径为 `/opt/soft/sgate`。安装时生成本机密钥，升级保留已有配置和密钥，服务需手动启动。
 
-**Windows** 用户可从开始菜单打开 **sgate Client**，或将便携包解压到个人目录，首次先运行 `install.cmd`，再运行 `bin\sgate-control.exe`。使用 VPN 需要管理员权限。项目的 Windows 打包脚本会把对应架构的 `wintun.dll` 放在客户端程序旁。[Windows 客户端指南](docs/vpn.md#windows-客户端)
+**Windows**
+
+在下载目录打开 PowerShell。ARM64 设备请将文件名中的 `amd64` 改为 `arm64`。校验失败时停止安装，重新下载。
+
+```powershell
+$file = "sgate-client-2.0.1-windows-amd64.zip"
+$expected = ((Get-Content "$file.sha256" -Raw) -split '\s+')[0]
+if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) {
+    throw "SHA256 mismatch"
+}
+"SHA256 OK"
+```
+
+看到 `SHA256 OK` 后，将 ZIP 解压到新的个人目录。打开解压后的客户端文件夹，首次运行 `install.cmd` 初始化本机密钥，再打开 `bin\sgate-control.exe`。启用 VPN 需要管理员权限。请保留同目录的 `wintun.dll`，并通过管理页导入服务端配置或设置匹配的凭据。
 
 > **首次启动前**，检查 `conf/sgate-server.cf` 中的 `app_cpu_affinity` 和 `app_timer_slack_us`。2.0.1 模板启用了 Linux 专用设置。macOS 请分别设为 `-1` 和 `0`。Linux 上没有可用的逻辑 CPU 2 时，也应将 CPU 绑定设为 `-1`。检查管理端口的监听范围，模板中的 `0.0.0.0` 会监听所有 IPv4 接口。
 
@@ -190,12 +214,16 @@ TURN 还需配置对外可达的 IP 并放行中继端口范围。QUIC 与原生
 
 ## 源码构建与文档
 
-需要 Go 1.24 或更新版本及 Make。在仓库根目录运行以下命令。
+需要 Go 1.24 或更新版本及 Make。从源码构建时执行以下命令。
 
 ```sh
+git clone https://github.com/fly-speed/sgate.git
+cd sgate
 make build
 make test
 ```
+
+如需自行生成 Ubuntu x64 安装包，运行 `./package/package-release.sh ubuntu amd64`，使用 `dist/` 中随包生成的校验文件。
 
 首次通过 Make 构建或测试时，Bash 和 OpenSSL 会在本地生成测试证书及私钥。直接运行 Go 测试前请先执行 `make test-identities`。不同工作区的测试证书不互信，正式部署请替换本机生成的测试凭据。
 

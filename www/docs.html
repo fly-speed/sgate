@@ -45,7 +45,7 @@
 }
 </script>
 <link rel="icon" href="logo.svg">
-<link rel="stylesheet" href="style.css?v=2.0.1">
+<link rel="stylesheet" href="style.css?v=2.0.1-downloads">
 <link rel="stylesheet" href="docs.css">
 <script defer src="language.js?v=2.0.1"></script>
 <script defer src="copy.js?v=2.0.1"></script>
@@ -76,22 +76,42 @@
 <p class="note">连接多个站点时，使用<a href="#mesh">服务节点组网</a>。每个节点管理自己的子网，节点间通过直连或授权中继转发。<a href="/#topology">查看模拟拓扑 →</a></p>
 </section>
 <section id="install">
-<h2>安装与启动</h2>
-<p>服务端支持 macOS 和 Linux，客户端还支持 Windows。下面使用安装包和 Web 管理界面，完成安装后可按<a href="#proxy">TCP 代理示例</a>验证本机转发。</p>
-<h3>macOS 与 Ubuntu</h3>
-<p>在干净的 Git 工作区中运行打包脚本。需要 Git、Go 1.24 或更高版本、Make、Bash 和 OpenSSL。已有安装包时可跳过打包步骤。</p>
-<pre><code>git clone https://github.com/fly-speed/sgate.git
+<h2>下载与安装 v2.0.1</h2>
+<p>按系统和处理器选择安装包，同时下载同一行的 SHA256 文件。将两个文件保存在同一目录，校验通过后再解压。</p>
+<div class="builds">
+<div class="build"><strong>Ubuntu</strong><small>客户端与服务端 · .tar.gz</small><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-amd64.tar.gz" aria-label="Ubuntu Intel / AMD x64 tar.gz">Intel / AMD x64 ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-amd64.tar.gz.sha256" aria-label="Ubuntu Intel / AMD x64 SHA256">SHA256</a></div><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-arm64.tar.gz" aria-label="Ubuntu ARM64 tar.gz">ARM64 ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-arm64.tar.gz.sha256" aria-label="Ubuntu ARM64 SHA256">SHA256</a></div></div>
+<div class="build"><strong>macOS</strong><small>客户端与服务端 · .tar.gz</small><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-amd64.tar.gz" aria-label="macOS Intel Mac tar.gz">Intel Mac ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-amd64.tar.gz.sha256" aria-label="macOS Intel Mac SHA256">SHA256</a></div><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-arm64.tar.gz" aria-label="macOS Apple Silicon tar.gz">Apple Silicon ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-arm64.tar.gz.sha256" aria-label="macOS Apple Silicon SHA256">SHA256</a></div></div>
+<div class="build"><strong>Windows</strong><small>仅客户端 · .zip</small><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-amd64.zip" aria-label="Windows Intel / AMD x64 zip">Intel / AMD x64 ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-amd64.zip.sha256" aria-label="Windows Intel / AMD x64 SHA256">SHA256</a></div><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-arm64.zip" aria-label="Windows ARM64 zip">ARM64 ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-arm64.zip.sha256" aria-label="Windows ARM64 SHA256">SHA256</a></div></div>
+</div>
+<div class="links"><a href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/SHA256SUMS">全部 SHA256 校验值 · SHA256SUMS</a><a href="https://github.com/fly-speed/sgate/releases/tag/v2.0.1">发行说明 ↗</a></div>
+<div id="verify">
+<p>在下载目录运行以下命令。示例使用 Ubuntu x64 或 Apple Silicon，其他架构请把第一行改为实际文件名。安装需要 Bash 和 OpenSSL。</p>
+<h3>Ubuntu</h3>
+<pre><code>file=sgate-2.0.1-ubuntu-amd64.tar.gz
+sha256sum -c "$file.sha256" &amp;&amp;
+  tar -xzf "$file" &amp;&amp;
+  cd "${file%.tar.gz}" &amp;&amp;
+  PREFIX="$HOME/.local/sgate" ./install.sh all</code></pre>
+<h3>macOS</h3>
+<pre><code>file=sgate-2.0.1-macos-arm64.tar.gz
+shasum -a 256 -c "$file.sha256" &amp;&amp;
+  tar -xzf "$file" &amp;&amp;
+  cd "${file%.tar.gz}" &amp;&amp;
+  PREFIX="$HOME/.local/sgate" ./install.sh all</code></pre>
+<p>默认在 <code>~/.local/sgate</code> 安装两端。只装一端时，将 <code>all</code> 改成 <code>client</code> 或 <code>server</code>。系统级安装可把最后一行换成 <code>sudo ./install.sh all</code>，默认路径为 <code>/opt/soft/sgate</code>。安装时生成本机密钥，升级保留已有配置和密钥，服务需手动启动。</p>
+<h3>Windows</h3>
+<p>在下载目录打开 PowerShell。ARM64 设备请将文件名中的 <code>amd64</code> 改为 <code>arm64</code>。校验失败时停止安装，重新下载。</p>
+<pre><code>$file = "sgate-client-2.0.1-windows-amd64.zip"
+$expected = ((Get-Content "$file.sha256" -Raw) -split '\s+')[0]
+if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) {
+    throw "SHA256 mismatch"
+}
+"SHA256 OK"</code></pre>
+<p>看到 <code>SHA256 OK</code> 后，将 ZIP 解压到新的个人目录。打开解压后的客户端文件夹，首次运行 <code>install.cmd</code> 初始化本机密钥，再打开 <code>bin\sgate-control.exe</code>。启用 VPN 需要管理员权限。请保留同目录的 <code>wintun.dll</code>，并通过管理页导入服务端配置或设置匹配的凭据。</p>
+</div>
+<details id="source"><summary>可选：从源码打包</summary><p>如需自行打包，请安装 Git、Go 1.24 或更高版本、Make、Bash 和 OpenSSL。以下命令在 dist 目录生成当前源码的 Ubuntu x64 包。请使用本次构建生成的校验文件。</p><pre><code>git clone https://github.com/fly-speed/sgate.git
 cd sgate
-./package/package-release.sh macos arm64
-cd dist</code></pre>
-<p>打包参数为平台和架构，例如 <code>ubuntu amd64</code>。Apple Silicon 选 arm64，Intel Mac 选 amd64。以下以 Apple Silicon 为例。Ubuntu 请换用对应的 ubuntu 包和 <code>sha256sum -c</code>。</p>
-<pre><code>shasum -a 256 -c sgate-2.0.1-macos-arm64.tar.gz.sha256</code></pre>
-<p>校验通过后，安装到当前用户目录。安装脚本会保留已有配置和密钥，安装后需要手动启动。</p>
-<pre><code>tar -xzf sgate-2.0.1-macos-arm64.tar.gz
-cd sgate-2.0.1-macos-arm64
-PREFIX="$HOME/.local/sgate" ./install.sh all</code></pre>
-<h3>Windows 客户端</h3>
-<p>运行安装包并从开始菜单打开 sgate Client。便携包可直接运行 <code>bin/sgate-control.exe</code>。启用 VPN 时需要管理员权限，并将对应架构的 <code>wintun.dll</code> 放在 <code>sgate-client.exe</code> 同目录。普通 TCP 代理无需加载 Wintun。</p>
+./package/package-release.sh ubuntu amd64</code></pre></details>
 <h3>启动两端与首次登录</h3>
 <p class="note">先检查 <code>conf/sgate-server.cf</code>。在 macOS 上设置 <code>app_cpu_affinity = -1</code> 和 <code>app_timer_slack_us = 0</code>，关闭 Linux 专用选项。Linux 上若逻辑 CPU 2 不可用，也请关闭 CPU 绑定。本机验证时，将服务端 <code>master_service</code> 设为 <code>127.0.0.1|8081</code>，客户端 <code>admin_listen</code> 设为 <code>127.0.0.1:9081</code>。</p>
 <p>在同一台 macOS 或 Ubuntu 机器验证时，把安装目录下 <code>conf/sgate-server.cf</code> 和 <code>conf/sgate-client.cf</code> 中的示例密码改为相同的自选密码。两端共用 <code>conf/sgate.key</code>。分别在两个终端执行以下命令。</p>

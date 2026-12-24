@@ -65,6 +65,7 @@
         "Windows"
       ],
       "softwareVersion": "2.0.1",
+      "downloadUrl": "https://github.com/fly-speed/sgate/releases/tag/v2.0.1",
       "sameAs": "https://github.com/fly-speed/sgate",
       "license": "https://github.com/fly-speed/sgate/blob/main/LICENSE",
       "screenshot": "https://sgate.cc/sgate-client-overview.en.png"
@@ -73,7 +74,7 @@
 }
 </script>
 <link rel="icon" href="logo.svg">
-<link rel="stylesheet" href="style.css?v=2.0.1">
+<link rel="stylesheet" href="style.css?v=2.0.1-downloads">
 <script defer src="language.js?v=2.0.1"></script>
 <script defer src="copy.js?v=2.0.1"></script>
 <script defer src="site.js?v=2.0.1"></script>
@@ -88,7 +89,7 @@
 </svg>
 <header><div class="wrap bar">
 <a class="brand" href="#home"><img src="logo.svg" alt="">sgate</a>
-<nav id="nav"><a href="#home" class="active">Home</a><a href="#features">Features</a><a href="#paths">Paths</a><a href="#topology">Topology</a><a href="#mesh">Use case</a><a href="#admin">Console</a><a href="#start">Quick start</a><a href="docs.en.html">Docs</a><a href="about.en.html">About</a></nav>
+<nav id="nav"><a href="#home" class="active">Home</a><a href="#features">Features</a><a href="#paths">Paths</a><a href="#topology">Topology</a><a href="#mesh">Use case</a><a href="#admin">Console</a><a href="#start">Download</a><a href="docs.en.html">Docs</a><a href="about.en.html">About</a></nav>
 <a class="language" href="/" lang="zh-CN" hreflang="zh-CN">简体中文</a>
 <a class="button repo" aria-label="GitHub" href="https://github.com/fly-speed/sgate"><svg><use href="#github"/></svg>GitHub<svg class="small"><use href="#out"/></svg></a>
 <button id="menu" aria-label="Navigation menu" aria-controls="nav" aria-expanded="false"><svg><path d="M1 4h18M1 10h18M1 16h18"/></svg></button>
@@ -99,7 +100,7 @@
 <a class="version" href="#start"><i></i>sgate v2.0.1 <span>Open source · Apache-2.0</span> ›</a>
 <h1>TCP forwarding,<br><em>VPN &amp; cloud mesh</em></h1>
 <p>Reach a remote database on a local port, connect peers directly over a VPN or link servers across clouds. Manage access and inspect traffic and routes hop by hop in your browser.</p>
-<div class="actions"><a class="button primary" href="#start">Get started<svg><use href="#arrow"/></svg></a><a class="button" href="docs.en.html"><svg><use href="#book"/></svg>Read docs</a></div>
+<div class="actions"><a class="button primary" href="#start">Download<svg><use href="#arrow"/></svg></a><a class="button" href="docs.en.html"><svg><use href="#book"/></svg>Read docs</a></div>
 <div class="platforms"><span>Clients</span>
 <b><svg viewBox="0 0 24 24"><path d="M17.4 12.6c0-2.6 2.2-4 2.3-4.1-1.3-1.9-3.3-2.2-4-2.2-1.7-.2-3.3 1-4.1 1-.9 0-2.2-1-3.6-1C6.2 6.4 4.5 7.4 3.5 9c-2 3.4-.5 8.5 1.4 11.3 1 1.4 2 2.8 3.5 2.7 1.4 0 2-1 3.8-1s2.3 1 3.9 1c1.6 0 2.6-1.4 3.5-2.8a12 12 0 0 0 1.6-3.3c-.1 0-3.8-1.4-3.8-4.3M15.7 4.5A5.4 5.4 0 0 0 17 .5a5.6 5.6 0 0 0-3.6 1.9A5.1 5.1 0 0 0 12 6.1a4.6 4.6 0 0 0 3.7-1.6"/></svg>macOS</b>
 <b><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 1C6 1 8 8 6 10L2 18l-1 3 7 2 2-2h4l2 2 7-2-1-3-4-8C16 8 18 1 12 1M9 7a1 1.6 0 1 1 2 0 1 1.6 0 1 1-2 0m4 0a1 1.6 0 1 1 2 0 1 1.6 0 1 1-2 0M9 9l3-1 3 1-3 2zm0 2q3 3 6 0l2 6q-5 6-10 0Z"/></svg>Linux</b>
@@ -203,15 +204,19 @@
 <a id="preview" href="sgate-client-overview.en.png?v=2.0.1" target="_blank" rel="noopener"><img loading="lazy" width="2160" height="1575" src="sgate-client-overview.en.png?v=2.0.1" alt="Client overview, open full image"></a><p class="caption">sgate v2.0.1 · Local proxy traffic. Click the screenshot to view it at full size.</p>
 </div></section>
 <section id="start"><div class="wrap">
-<h2>Quick start · Local TCP forwarding</h2><p>Build a package from GitHub or skip to step 2 if you already have one.</p>
+<h2>Download sgate v2.0.1</h2><p>Choose your operating system and processor. Save the archive and the SHA256 file from the same row in one folder. Verify the checksum before extracting.</p>
 <div class="steps">
-<h3>01　Build from source</h3><p>This example targets Ubuntu amd64. Install Git, Go 1.24 or later, Make, Bash and OpenSSL. The archive and checksum appear in <code>dist/</code>.</p>
-<pre><code>git clone https://github.com/fly-speed/sgate.git
-cd sgate
-./package/package-release.sh ubuntu amd64</code></pre>
-<h3>02　Install and configure</h3><p>Follow the <a href="docs.en.html#install">installation guide</a> to verify the archive, install the programs and configure matching credentials and shared keys. Set up administrators through each web console.</p>
-<h3>03　Verify forwarding</h3><p>Follow the <a href="docs.en.html#proxy">TCP forwarding example</a> to start a local test service, add a port mapping and check the response. Then configure VPN access or multi-site networking as needed.</p>
-<div class="links"><a href="docs.en.html#install">Install and deploy →</a><a href="docs.en.html#vpn">VPN setup →</a><a href="docs.en.html#faq">FAQ →</a></div>
+<div class="builds">
+<div class="build"><strong>Ubuntu</strong><small>Client and server · .tar.gz</small><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-amd64.tar.gz" aria-label="Ubuntu Intel / AMD x64 tar.gz">Intel / AMD x64 ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-amd64.tar.gz.sha256" aria-label="Ubuntu Intel / AMD x64 SHA256">SHA256</a></div><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-arm64.tar.gz" aria-label="Ubuntu ARM64 tar.gz">ARM64 ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-ubuntu-arm64.tar.gz.sha256" aria-label="Ubuntu ARM64 SHA256">SHA256</a></div></div>
+<div class="build"><strong>macOS</strong><small>Client and server · .tar.gz</small><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-amd64.tar.gz" aria-label="macOS Intel Mac tar.gz">Intel Mac ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-amd64.tar.gz.sha256" aria-label="macOS Intel Mac SHA256">SHA256</a></div><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-arm64.tar.gz" aria-label="macOS Apple Silicon tar.gz">Apple Silicon ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-2.0.1-macos-arm64.tar.gz.sha256" aria-label="macOS Apple Silicon SHA256">SHA256</a></div></div>
+<div class="build"><strong>Windows</strong><small>Client only · .zip</small><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-amd64.zip" aria-label="Windows Intel / AMD x64 zip">Intel / AMD x64 ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-amd64.zip.sha256" aria-label="Windows Intel / AMD x64 SHA256">SHA256</a></div><div class="build-row"><a class="archive" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-arm64.zip" aria-label="Windows ARM64 zip">ARM64 ↓</a><a class="checksum" href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/sgate-client-2.0.1-windows-arm64.zip.sha256" aria-label="Windows ARM64 SHA256">SHA256</a></div></div>
+</div>
+<div class="links"><a href="https://github.com/fly-speed/sgate/releases/download/v2.0.1/SHA256SUMS">All checksums · SHA256SUMS</a><a href="https://github.com/fly-speed/sgate/releases/tag/v2.0.1">Release notes ↗</a></div>
+<h3>Verify and install</h3>
+<p>Verify with <code>sha256sum -c</code> on Ubuntu or <code>shasum -a 256 -c</code> on macOS. Extract and run <code>PREFIX="$HOME/.local/sgate" ./install.sh all</code>. On Windows, verify in PowerShell, extract the ZIP, run <code>install.cmd</code> once and open <code>bin/sgate-control.exe</code>.</p>
+<div class="links"><a href="docs.en.html#verify">Verification and installation commands →</a></div>
+<h3>Verify forwarding</h3><p>Follow the <a href="docs.en.html#proxy">TCP forwarding example</a> to start a local test service, add a port mapping and check the response. Then configure VPN access or multi-site networking as needed.</p>
+<div class="links"><a href="docs.en.html#source">Build from source →</a><a href="docs.en.html#vpn">VPN setup →</a><a href="docs.en.html#faq">FAQ →</a></div>
 </div></div></section>
 </main>
 <footer><div class="wrap bar"><a class="brand" href="#home"><img src="logo.svg" alt="">sgate</a><a href="about.en.html#contact">Contact</a><a href="https://github.com/fly-speed/sgate/blob/main/LICENSE">Apache-2.0</a></div></footer>
